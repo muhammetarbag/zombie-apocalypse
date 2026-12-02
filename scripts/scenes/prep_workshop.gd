@@ -58,7 +58,12 @@ var _attachment_cards: Dictionary = {}
 
 func _ready() -> void:
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
-	set_anchors_preset(Control.PRESET_FULL_RECT)
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var vp := get_viewport()
+	if vp != null:
+		size = vp.get_visible_rect().size
+		if not vp.size_changed.is_connected(_on_viewport_resized):
+			vp.size_changed.connect(_on_viewport_resized)
 	_selected_weapon_id = GameState.get_active_weapon_id()
 	_build_backdrop()
 	_build_layout()
@@ -68,7 +73,16 @@ func _ready() -> void:
 	_refresh()
 
 
+func _on_viewport_resized() -> void:
+	var vp := get_viewport()
+	if vp != null:
+		size = vp.get_visible_rect().size
+
+
 func _exit_tree() -> void:
+	var vp := get_viewport()
+	if vp != null and vp.size_changed.is_connected(_on_viewport_resized):
+		vp.size_changed.disconnect(_on_viewport_resized)
 	if GameState.state_changed.is_connected(_on_state_changed):
 		GameState.state_changed.disconnect(_on_state_changed)
 	if Loc.language_changed.is_connected(_on_language_changed):
@@ -462,7 +476,7 @@ func _refresh_barricade() -> void:
 		var next_name := Loc.t(next_key) if not next_key.is_empty() \
 			else String(next_data.get("name", ""))
 		var upgrade_cost := int(next_data.get("upgrade_cost", 0))
-		var upgrade := _action_button("%s  →  %s   %s" % [Loc.t("workshop.upgrade"),
+		var upgrade := _action_button("%s  ->  %s   %s" % [Loc.t("workshop.upgrade"),
 			next_name, Loc.t("workshop.cost", [upgrade_cost])], _on_upgrade_pressed)
 		upgrade.disabled = GameState.scrap < upgrade_cost
 		_barricade_body.add_child(upgrade)
@@ -500,11 +514,21 @@ func _refresh_skills() -> void:
 		name_label.add_theme_color_override("font_color", TEXT_MAIN)
 		top.add_child(name_label)
 
-		var pips := Label.new()
-		pips.text = "●".repeat(level) + "○".repeat(maxi(0, max_level - level))
-		pips.add_theme_font_size_override("font_size", 10)
-		pips.add_theme_color_override("font_color", ACCENT)
-		top.add_child(pips)
+		var pips_row := HBoxContainer.new()
+		pips_row.add_theme_constant_override("separation", 3)
+		pips_row.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		for pip_idx in max_level:
+			var pip := Panel.new()
+			pip.custom_minimum_size = Vector2(9.0, 9.0)
+			pip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			var pip_style := StyleBoxFlat.new()
+			pip_style.bg_color = ACCENT if pip_idx < level else Color(0.11, 0.16, 0.22, 0.95)
+			pip_style.border_color = ACCENT if pip_idx < level else Color(0.32, 0.44, 0.56, 0.65)
+			pip_style.set_border_width_all(1)
+			pip_style.set_corner_radius_all(2)
+			pip.add_theme_stylebox_override("panel", pip_style)
+			pips_row.add_child(pip)
+		top.add_child(pips_row)
 
 		var level_label := Label.new()
 		level_label.text = "%d/%d" % [level, max_level]

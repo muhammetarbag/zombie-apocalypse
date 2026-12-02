@@ -59,7 +59,7 @@ const MODEL_DEAD_TREE := "res://assets/models/dead_tree.glb"
 
 const SETTINGS_PANEL_PATH := "res://scripts/ui/settings_panel.gd"
 const ZOMBIE_INTEL_PATH := "res://scripts/ui/zombie_intel_panel.gd"
-const INTEL_TRIGGER_X := 13.8
+const INTEL_TRIGGER_X := 14.6
 
 const FIRE_POSITION := Vector3(-4.8, 0.0, -0.3)
 const FIRE_LIGHT_ENERGY := 3.5

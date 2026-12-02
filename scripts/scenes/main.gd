@@ -50,8 +50,8 @@ func _show_title() -> void:
 	_call_audio("start_menu_music")
 	_clear_screen()
 	var screen := _new_screen(TITLE_BG_JPG)
-	_build_language_switcher(screen)
 	var column := _menu_column(screen)
+	_build_language_switcher(screen)
 
 	_heading(column, Loc.t("app.title"), 54, ACCENT)
 	_subheading(column, Loc.t("title.tagline"), 13, TEXT_DIM)
@@ -379,6 +379,7 @@ func _new_screen(background_path: String) -> Control:
 func _menu_column(screen: Control) -> VBoxContainer:
 	var center := CenterContainer.new()
 	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	screen.add_child(center)
 
 	var column := VBoxContainer.new()
