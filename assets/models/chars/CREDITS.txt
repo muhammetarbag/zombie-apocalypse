@@ -1,0 +1,33 @@
+# Real 3D Skeletal Characters — Credits & Licenses
+
+All 7 characters in `assets/models/chars/` are derived from artist-created CC0, MIT, and CC-BY 3.0 3D models, normalized in Blender 5.3.0 (`tools/prepare_real_chars.py`) to stand at Y=0.0, face +X in Godot, use <=512px JPEG (q=82) embedded textures, and contain rigged glTF skins + standardized animations.
+
+1. **char_player.glb** & **char_ally.glb**
+   - Source: Three.js `Soldier.glb` (Mixamo Vanguard character)
+   - URL: https://raw.githubusercontent.com/mrdoob/three.js/dev/examples/models/gltf/Soldier.glb
+   - License: MIT License (Three.js examples)
+   - Notes: `char_ally.glb` uses an olive-drab/brown tactical recolor and amber visor; added `Melee` (player) and `Fire` (ally) animations.
+
+2. **zombie_walker.glb**
+   - Source: OpenGameArt — *Male City Zombie* (`InfectedCityMan.fbx` + Mixamo animations)
+   - URL: https://opengameart.org/sites/default/files/Male%20City%20Zombie.7z
+   - License: CC0 (Public Domain)
+   - Notes: Decimated to ~6.5K triangles with 512px JPEG PBR textures (BaseColor, Normal, ORM) and `Walk`, `Attack`, `Hit`, `Death` animations.
+
+3. **zombie_runner.glb**
+   - Source: OpenGameArt — *New Thin Zombie* (`new_thin_zom.zip`)
+   - URL: https://opengameart.org/sites/default/files/new_thin_zom.zip
+   - License: CC-BY 3.0
+   - Notes: Lean crouched sprinter (1.72m) with `Run`, `Walk`, `Attack`, `Hit`, `Death` animations.
+
+4. **zombie_spitter.glb** & **zombie_bloater.glb**
+   - Source: OpenGameArt — *Hazmat Zombie* (`hazmat.blend`)
+   - URL: https://opengameart.org/sites/default/files/hazmat.blend
+   - License: CC0 (Public Domain)
+   - Notes: `zombie_spitter.glb` (1.76m) features a toxic green suit tint and emissive acid sac; `zombie_bloater.glb` (1.90m) features a swollen torso and emissive amber-green gas blisters, both with `Walk`, `Attack`, `Hit`, `Death`.
+
+5. **zombie_brute.glb**
+   - Source: OpenGameArt — *Zombie* (`Zombie.zip` / `Zombie.blend`)
+   - URL: https://opengameart.org/sites/default/files/Zombie.zip
+   - License: CC0 (Public Domain)
+   - Notes: Scaled to 2.25m with broadened shoulders/torso, auto-rigged with an 18-bone humanoid Armature, and keyframed `Walk`, `Attack`, `Hit`, `Death` animations.

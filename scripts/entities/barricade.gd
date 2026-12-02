@@ -24,8 +24,16 @@ const COVER_HEIGHT_STEEL := 1.08
 const COVER_HEIGHT_RAZOR := 1.15
 const COVER_HEIGHT_SHOCK := 1.18
 const TOP_CAP_DEPTH := 0.16
-const WOOD_TEXTURE := "res://assets/textures/tex_wood_steel.jpg"
-const BUNKER_TEXTURE := "res://assets/textures/tex_bunker_wall.jpg"
+const WOOD_TEXTURE := "res://assets/textures/pbr_wood_albedo.jpg"
+const WOOD_NORMAL := "res://assets/textures/pbr_wood_normal.png"
+const WOOD_ROUGH := "res://assets/textures/pbr_wood_roughness.jpg"
+const METAL_TEXTURE := "res://assets/textures/pbr_metal_albedo.jpg"
+const METAL_NORMAL := "res://assets/textures/pbr_metal_normal.png"
+const METAL_ROUGH := "res://assets/textures/pbr_metal_roughness.jpg"
+const CONCRETE_TEXTURE := "res://assets/textures/pbr_concrete_albedo.jpg"
+const CONCRETE_NORMAL := "res://assets/textures/pbr_concrete_normal.png"
+const CONCRETE_ROUGH := "res://assets/textures/pbr_concrete_roughness.jpg"
+const MODEL_CEMENT_BAGS := "res://assets/models/pbr/pbr_cement_bags.glb"
 
 var tier: int = 0
 var hp: float = 300.0
@@ -119,10 +127,10 @@ func _rebuild() -> void:
 	_shock_light = null
 	_shock_material = null
 
-	_wood_material = _make_material(WOOD_TEXTURE, Vector2(2.4, 1.2), Color(0.78, 0.62, 0.44), 0.0, 0.62)
-	_steel_material = _make_material(BUNKER_TEXTURE, Vector2(1.6, 1.0), Color(0.74, 0.78, 0.84), 0.55, 0.38)
-	_concrete_material = _make_material(BUNKER_TEXTURE, Vector2(2.4, 1.4), Color(0.76, 0.76, 0.74), 0.08, 0.70)
-	_sandbag_material = _make_material(WOOD_TEXTURE, Vector2(1.0, 1.0), Color(0.70, 0.60, 0.44), 0.0, 0.84)
+	_wood_material = _make_material(WOOD_TEXTURE, Vector2(2.4, 1.2), Color(0.86, 0.74, 0.58), 0.0, 0.72, WOOD_NORMAL, WOOD_ROUGH)
+	_steel_material = _make_material(METAL_TEXTURE, Vector2(1.8, 1.0), Color(0.80, 0.84, 0.88), 0.62, 0.44, METAL_NORMAL, METAL_ROUGH)
+	_concrete_material = _make_material(CONCRETE_TEXTURE, Vector2(2.4, 1.4), Color(0.82, 0.82, 0.80), 0.06, 0.78, CONCRETE_NORMAL, CONCRETE_ROUGH)
+	_sandbag_material = _make_material(CONCRETE_TEXTURE, Vector2(1.2, 1.2), Color(0.74, 0.66, 0.50), 0.0, 0.88, CONCRETE_NORMAL, "")
 	_wire_material = _make_material("", Vector2.ONE, Color(0.72, 0.75, 0.80), 0.85, 0.32)
 	_rivet_material = _make_material("", Vector2.ONE, Color(0.90, 0.92, 0.95), 0.90, 0.24)
 
@@ -138,6 +146,7 @@ func _rebuild() -> void:
 
 	_build_gate_frame()
 	_build_hideout_fence()
+	_build_pbr_sandbags()
 
 
 func _build_gate_frame() -> void:
@@ -327,16 +336,49 @@ func _add_torus(inner: float, outer: float, pos: Vector3, material: Material) ->
 	return node
 
 
-func _make_material(texture_path: String, uv_scale: Vector2, tint: Color, metallic: float, roughness: float) -> StandardMaterial3D:
+func _build_pbr_sandbags() -> void:
+	if not ResourceLoader.exists(MODEL_CEMENT_BAGS):
+		return
+	var packed := ResourceLoader.load(MODEL_CEMENT_BAGS)
+	if not (packed is PackedScene):
+		return
+	for entry in [
+		{"pos": Vector3(0.44, 0.0, -1.75), "yaw": 84.0},
+		{"pos": Vector3(0.46, 0.0, 0.10), "yaw": 95.0},
+		{"pos": Vector3(0.44, 0.0, 1.85), "yaw": 80.0},
+	]:
+		var inst := (packed as PackedScene).instantiate()
+		if inst is Node3D:
+			var n := inst as Node3D
+			n.position = entry["pos"] as Vector3
+			n.rotation_degrees = Vector3(0.0, float(entry["yaw"]), 0.0)
+			_body.add_child(n)
+		elif inst != null:
+			inst.queue_free()
+
+
+func _make_material(texture_path: String, uv_scale: Vector2, tint: Color, metallic: float,
+		roughness: float, normal_path: String = "", rough_path: String = "") -> StandardMaterial3D:
 	var material := StandardMaterial3D.new()
 	material.albedo_color = tint
 	material.metallic = metallic
 	material.roughness = roughness
+	material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	if not texture_path.is_empty():
 		var texture := _load_texture(texture_path)
 		if texture != null:
 			material.albedo_texture = texture
 			material.uv1_scale = Vector3(uv_scale.x, uv_scale.y, 1.0)
+	if not normal_path.is_empty():
+		var norm := _load_texture(normal_path)
+		if norm != null:
+			material.normal_enabled = true
+			material.normal_texture = norm
+			material.normal_scale = 0.85
+	if not rough_path.is_empty():
+		var rough := _load_texture(rough_path)
+		if rough != null:
+			material.roughness_texture = rough
 	return material
 
 

@@ -9,6 +9,8 @@ extends Node3D
 signal fired(origin: Vector3, target_pos: Vector3, weapon_id: String)
 
 const SPRITE_PATH := "res://assets/sprites/ally.png"
+const CHAR_MODEL_PATH := "res://assets/models/chars/char_ally.glb"
+const CHAR_ANIM_LIB := "ally_anims"
 const SPRITE_WORLD_HEIGHT := 1.78
 const EYE_HEIGHT := 1.35
 const MAX_RANGE := 22.0
@@ -22,6 +24,15 @@ var is_alive: bool = true
 var stats: Dictionary = {}
 
 var _sprite: Sprite3D = null
+var _char_root: Node3D = null
+var _char_anim: AnimationPlayer = null
+var _char_skeleton: Skeleton3D = null
+var _bone_arm_r: int = -1
+var _bone_fore_r: int = -1
+var _bone_arm_l: int = -1
+var _bone_fore_l: int = -1
+var _fire_anim_timer: float = 0.0
+var _char_state: String = ""
 var _shadow: Node3D = null
 var _grip: Node3D = null
 var _muzzle_light: OmniLight3D = null
@@ -43,7 +54,7 @@ func setup(data: Dictionary, lane_z: float) -> void:
 	fire_rate_mult = maxf(0.2, float(data.get("fire_rate_mult", 1.0)))
 	stats = GameData.get_effective_weapon_stats(weapon_id, [])
 	position = Vector3(GameData.ALLY_X, 0.0, clampf(lane_z, GameData.LANE_MIN_Z, GameData.LANE_MAX_Z))
-	_build_sprite()
+	_build_body()
 	_build_shadow()
 	_build_grip()
 	_build_muzzle_light()
@@ -56,6 +67,7 @@ func tick_ai(delta: float, zombies: Array) -> void:
 	_cooldown = maxf(0.0, _cooldown - delta)
 	_flash = maxf(0.0, _flash - delta * 9.0)
 	_recoil = maxf(0.0, _recoil - delta * 6.0)
+	_fire_anim_timer = maxf(0.0, _fire_anim_timer - delta)
 	_bob += delta * 2.2
 	var target := _pick_target(zombies)
 	if target == null:
@@ -88,6 +100,7 @@ func _fire_at(target: Zombie) -> void:
 	_cooldown = 1.0 / maxf(0.2, float(stats.get("fire_rate", 2.0)) * fire_rate_mult)
 	_flash = 1.0
 	_recoil = 1.0
+	_play_ally_fire()
 	var damage := float(stats.get("damage", 8.0))
 	var is_headshot := target.check_hit(hit_point, 0.10) == "head"
 	if is_headshot:
@@ -115,7 +128,15 @@ func _pick_target(zombies: Array) -> Zombie:
 func _apply_pose() -> void:
 	if _grip != null:
 		_grip.basis = _basis_along_x(_aim_dir)
-		_grip.position = Vector3(0.0, 1.24, 0.0) - _aim_dir * (_recoil * 0.05)
+		_grip.position = Vector3(0.08, 1.32, 0.14) - _aim_dir * (_recoil * 0.05)
+	if _char_root != null and is_instance_valid(_char_root):
+		var flat := Vector3(_aim_dir.x, 0.0, _aim_dir.z)
+		if flat.length_squared() > 0.0001:
+			var yaw := clampf(atan2(-flat.z, flat.x), -0.45, 0.45)
+			_char_root.rotation = Vector3(0.0, yaw, 0.0)
+		if _fire_anim_timer <= 0.0:
+			_play_ally_idle()
+		_pose_ally_arms()
 	if _sprite != null and is_instance_valid(_sprite):
 		_sprite.flip_h = _aim_dir.x < -0.02
 		_sprite.position.y = absf(sin(_bob)) * 0.015 - _recoil * 0.02
@@ -125,6 +146,91 @@ func _apply_pose() -> void:
 func _update_light() -> void:
 	if _muzzle_light != null:
 		_muzzle_light.light_energy = _flash * 5.0
+
+
+func _build_body() -> void:
+	if ResourceLoader.exists(CHAR_MODEL_PATH):
+		var packed := ResourceLoader.load(CHAR_MODEL_PATH)
+		if packed is PackedScene:
+			var inst := (packed as PackedScene).instantiate()
+			if inst is Node3D:
+				_char_root = inst as Node3D
+				_char_root.name = "RiggedAlly"
+				add_child(_char_root)
+				_setup_ally_rig(_char_root)
+				return
+			elif inst != null:
+				inst.queue_free()
+	_build_sprite()
+
+
+func _setup_ally_rig(root: Node3D) -> void:
+	_char_anim = null
+	_char_skeleton = null
+	var stack: Array[Node] = [root]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		if n is AnimationPlayer and _char_anim == null:
+			_char_anim = n as AnimationPlayer
+		elif n is Skeleton3D and _char_skeleton == null:
+			_char_skeleton = n as Skeleton3D
+		elif n is MeshInstance3D:
+			(n as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		for c in n.get_children():
+			stack.append(c)
+	if _char_skeleton != null:
+		_bone_arm_r = _char_skeleton.find_bone("mixamorig_RightArm")
+		_bone_fore_r = _char_skeleton.find_bone("mixamorig_RightForeArm")
+		_bone_arm_l = _char_skeleton.find_bone("mixamorig_LeftArm")
+		_bone_fore_l = _char_skeleton.find_bone("mixamorig_LeftForeArm")
+	_play_ally_idle()
+	_pose_ally_arms()
+
+
+func _ally_anim_key(anim_name: String, loop: bool) -> String:
+	if _char_anim == null or not is_instance_valid(_char_anim) or not _char_anim.has_animation(anim_name):
+		return ""
+	if not _char_anim.has_animation_library(CHAR_ANIM_LIB):
+		_char_anim.add_animation_library(CHAR_ANIM_LIB, AnimationLibrary.new())
+	var lib := _char_anim.get_animation_library(CHAR_ANIM_LIB)
+	if lib != null and not lib.has_animation(anim_name):
+		var src := _char_anim.get_animation(anim_name)
+		if src != null:
+			var copy: Animation = src.duplicate()
+			copy.loop_mode = Animation.LOOP_LINEAR if loop else Animation.LOOP_NONE
+			lib.add_animation(anim_name, copy)
+	var key := CHAR_ANIM_LIB + "/" + anim_name
+	return key if _char_anim.has_animation(key) else ""
+
+
+func _play_ally_idle() -> void:
+	var key := _ally_anim_key("Idle", true)
+	if key.is_empty() or _char_state == key:
+		return
+	_char_state = key
+	_char_anim.play(key, 0.14)
+
+
+func _play_ally_fire() -> void:
+	var key := _ally_anim_key("Fire", false)
+	if key.is_empty():
+		return
+	_char_state = key
+	_fire_anim_timer = 0.28
+	_char_anim.play(key, 0.05)
+
+
+func _pose_ally_arms() -> void:
+	if _char_skeleton == null or not is_instance_valid(_char_skeleton):
+		return
+	if _bone_arm_r >= 0:
+		_char_skeleton.set_bone_pose_rotation(_bone_arm_r, Quaternion.from_euler(Vector3(1.22, 0.0, -0.24)))
+	if _bone_fore_r >= 0:
+		_char_skeleton.set_bone_pose_rotation(_bone_fore_r, Quaternion.from_euler(Vector3(0.0, 0.0, 0.34)))
+	if _bone_arm_l >= 0:
+		_char_skeleton.set_bone_pose_rotation(_bone_arm_l, Quaternion.from_euler(Vector3(1.16, 0.0, 0.42)))
+	if _bone_fore_l >= 0:
+		_char_skeleton.set_bone_pose_rotation(_bone_fore_l, Quaternion.from_euler(Vector3(0.0, 0.0, -0.38)))
 
 
 func _build_sprite() -> void:

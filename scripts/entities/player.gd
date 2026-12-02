@@ -1,12 +1,15 @@
 class_name Player
 extends Node3D
 
-## 3D side-view survivor. The body is the shaded transparent Sprite3D cutout of
-## `player_base.png` (barrel-free) with a soft contact shadow, a real SpotLight3D
-## flashlight that follows the aim, and the active Blender GLB weapon mounted on
-## a `WeaponPivot` at shoulder/hand height. The pivot swings smoothly toward the
-## cursor, kicks back on every shot, and `get_muzzle_pos()` resolves the exact
-## world-space barrel tip of the rotated model.
+## 3D side-view survivor. The body is the rigged `char_player.glb` soldier
+## (`Skeleton3D` + `AnimationPlayer`, feet on Y=0, facing +X) playing `Idle`,
+## `Walk` and one-shot `Melee`, with real cast shadows. If the `.glb` is missing
+## from the pack the old shaded `player_base.png` Sprite3D cutout is built
+## instead, so the actor never disappears. Both bodies carry the real
+## SpotLight3D flashlight that follows the aim and the active Blender GLB weapon
+## mounted on a `WeaponPivot` at shoulder/hand height. The pivot swings smoothly
+## toward the cursor, kicks back on every shot, and `get_muzzle_pos()` resolves
+## the exact world-space barrel tip of the rotated model.
 
 signal weapon_fired(weapon_id: String, origin: Vector3, dir: Vector3, stats: Dictionary)
 signal melee_swung(origin: Vector3, range_m: float, damage: float)
@@ -21,6 +24,22 @@ const SPRITE_WALK_SHEET_PATH := "res://assets/sprites/anim/player_walk_sheet.png
 const SPRITE_WALK_FRAMES := 4
 const WALK_ANIM_FPS := 9.0
 const SPRITE_WORLD_HEIGHT := 1.85
+
+## Rigged 3D survivor. Probed with `ResourceLoader.exists()` before every load so
+## a `.glb` missing from the WebGL2 `.pck` degrades to the sprite instead of
+## aborting the scene.
+const CHAR_MODEL_PATH := "res://assets/models/chars/char_player.glb"
+const CHAR_ANIM_LIB := "char_anims"
+const CHAR_ANIM_IDLE := "Idle"
+const CHAR_ANIM_WALK := "Walk"
+const CHAR_ANIM_RUN := "Run"
+const CHAR_ANIM_MELEE := "Melee"
+## Upper-body twist toward the aim direction: 18 degrees in radians.
+const CHAR_YAW_LIMIT := 0.3141592653589793
+const CHAR_YAW_TURN := 9.0
+const CHAR_MELEE_BLEND := 0.08
+const CHAR_STATE_BLEND := 0.16
+
 const WEAPON_MODEL_PATTERN := "res://assets/models/wpn_%s.glb"
 const WEAPON_MODEL_SCALE := 1.22
 const WEAPON_PIVOT_POS := Vector3(0.24, 1.28, 0.16)
@@ -106,6 +125,16 @@ var moving: bool = false
 
 var _ready_built: bool = false
 var _sprite: Sprite3D = null
+var _char_root: Node3D = null
+var _char_anim: AnimationPlayer = null
+var _char_skeleton: Skeleton3D = null
+var _bone_arm_r: int = -1
+var _bone_fore_r: int = -1
+var _bone_arm_l: int = -1
+var _bone_fore_l: int = -1
+var _char_state: String = ""
+var _char_yaw: float = 0.0
+var _char_melee_timer: float = 0.0
 var _shadow: Node3D = null
 var _weapon_pivot: Node3D = null
 var _weapon_model: Node3D = null
@@ -146,7 +175,7 @@ var _trigger_held: bool = false
 func setup() -> void:
 	_clear_rig()
 	position = Vector3(GameData.PLAYER_X, 0.0, 0.0)
-	_build_sprite()
+	_build_body()
 	_build_shadow()
 	_build_flashlight()
 	_build_aim_line()
@@ -294,6 +323,7 @@ func try_melee() -> bool:
 		return false
 	_melee_cd = MELEE_COOLDOWN
 	_melee_vis = 1.0
+	_play_char_melee()
 	var dir := get_aim_dir()
 	var origin := get_muzzle_pos()
 	if _melee_flash != null:
@@ -350,6 +380,7 @@ func _process(delta: float) -> void:
 	_tick_bob(delta)
 	_tick_weapon_pivot(delta)
 	_tick_arms()
+	_tick_character(delta)
 	_update_aim_visuals()
 
 
@@ -537,6 +568,205 @@ func _place_beam(node: MeshInstance3D, start: Vector3, finish: Vector3) -> void:
 	node.global_transform = Transform3D(Basis(right, beam_dir * length, up2), mid)
 
 
+## Body build order: the rigged 3D soldier first, the legacy cutout only when the
+## `.glb` is absent from the pack (WebGL2 builds ship a `.pck`, so the probe has
+## to happen through `ResourceLoader.exists`).
+func _build_body() -> void:
+	if _build_character():
+		return
+	_build_sprite()
+
+
+func _build_character() -> bool:
+	var scene := _load_model_scene(CHAR_MODEL_PATH)
+	if scene == null:
+		push_warning("Player: %s missing, falling back to Sprite3D body" % CHAR_MODEL_PATH)
+		return false
+	var instance: Node = scene.instantiate()
+	if not (instance is Node3D):
+		push_warning("Player: %s root is not a Node3D" % CHAR_MODEL_PATH)
+		if instance != null:
+			instance.free()
+		return false
+	var root := instance as Node3D
+	root.name = "CharacterRoot"
+	root.position = Vector3.ZERO
+	root.rotation = Vector3.ZERO
+	add_child(root)
+	_char_root = root
+	_char_yaw = 0.0
+	_enable_character_shadows(root)
+	_char_skeleton = _find_skeleton(root)
+	_bone_arm_r = _char_skeleton.find_bone("mixamorig_RightArm") if _char_skeleton != null else -1
+	_bone_fore_r = _char_skeleton.find_bone("mixamorig_RightForeArm") if _char_skeleton != null else -1
+	_bone_arm_l = _char_skeleton.find_bone("mixamorig_LeftArm") if _char_skeleton != null else -1
+	_bone_fore_l = _char_skeleton.find_bone("mixamorig_LeftForeArm") if _char_skeleton != null else -1
+	_char_anim = _find_animation_player(root)
+	if _char_anim == null:
+		push_warning("Player: %s has no AnimationPlayer" % CHAR_MODEL_PATH)
+	else:
+		_char_anim.playback_default_blend_time = CHAR_STATE_BLEND
+		# Pre-mint the looped locomotion clips and the one-shot melee swing so the
+		# first input already plays the right clip without a hitch.
+		_char_anim_key(CHAR_ANIM_IDLE, true)
+		_char_anim_key(CHAR_ANIM_WALK, true)
+		_char_anim_key(CHAR_ANIM_RUN, true)
+		_char_anim_key(CHAR_ANIM_MELEE, false)
+	_char_state = ""
+	_char_melee_timer = 0.0
+	_play_char_state(CHAR_ANIM_IDLE, 1.0)
+	return true
+
+
+func _enable_character_shadows(node: Node) -> void:
+	if node is MeshInstance3D:
+		(node as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	for child in node.get_children():
+		_enable_character_shadows(child)
+
+
+func _find_animation_player(node: Node) -> AnimationPlayer:
+	if node is AnimationPlayer:
+		return node as AnimationPlayer
+	for child in node.get_children():
+		var found := _find_animation_player(child)
+		if found != null:
+			return found
+	return null
+
+
+func _find_skeleton(node: Node) -> Skeleton3D:
+	if node is Skeleton3D:
+		return node as Skeleton3D
+	for child in node.get_children():
+		var found := _find_skeleton(child)
+		if found != null:
+			return found
+	return null
+
+
+func _pose_character_arm_bones() -> void:
+	if _char_skeleton == null or not is_instance_valid(_char_skeleton):
+		return
+	# Raise the Soldier's own armored 3D arms to grip the active weapon cleanly.
+	var r_arm := Vector3(1.18, 0.0, -0.32)
+	var r_fore := Vector3(0.0, 0.0, 0.38)
+	var l_arm := Vector3(1.12, 0.0, 0.42)
+	var l_fore := Vector3(0.0, 0.0, -0.45)
+	match weapon_id:
+		"pistol":
+			r_arm = Vector3(1.32, 0.0, -0.18)
+			r_fore = Vector3(0.0, 0.0, 0.14)
+			l_arm = Vector3(1.26, 0.0, 0.34)
+			l_fore = Vector3(0.0, 0.0, -0.28)
+		"rpg":
+			# Hoisted high onto the right shoulder for authentic RPG stance.
+			r_arm = Vector3(1.92, 0.0, -0.28)
+			r_fore = Vector3(0.0, 0.0, 0.92)
+			l_arm = Vector3(1.62, 0.0, 0.42)
+			l_fore = Vector3(0.0, 0.0, -0.78)
+		"shotgun", "rifle", "assault_rifle":
+			r_arm = Vector3(1.20, 0.0, -0.30)
+			r_fore = Vector3(0.0, 0.0, 0.48)
+			l_arm = Vector3(1.18, 0.0, 0.48)
+			l_fore = Vector3(0.0, 0.0, -0.42)
+		"smg":
+			r_arm = Vector3(1.15, 0.0, -0.26)
+			r_fore = Vector3(0.0, 0.0, 0.56)
+			l_arm = Vector3(1.12, 0.0, 0.46)
+			l_fore = Vector3(0.0, 0.0, -0.58)
+	if _bone_arm_r >= 0:
+		_char_skeleton.set_bone_pose_rotation(_bone_arm_r, Quaternion.from_euler(r_arm))
+	if _bone_fore_r >= 0:
+		_char_skeleton.set_bone_pose_rotation(_bone_fore_r, Quaternion.from_euler(r_fore))
+	if _bone_arm_l >= 0:
+		_char_skeleton.set_bone_pose_rotation(_bone_arm_l, Quaternion.from_euler(l_arm))
+	if _bone_fore_l >= 0:
+		_char_skeleton.set_bone_pose_rotation(_bone_fore_l, Quaternion.from_euler(l_fore))
+
+
+## The imported glTF animations are shared resources, so looping has to be set on
+## a per-instance duplicate inside our own library instead of mutating the pack.
+func _char_anim_key(anim_name: String, loop: bool) -> String:
+	if _char_anim == null or not is_instance_valid(_char_anim):
+		return ""
+	if not _char_anim.has_animation(anim_name):
+		return ""
+	if not _char_anim.has_animation_library(CHAR_ANIM_LIB):
+		_char_anim.add_animation_library(CHAR_ANIM_LIB, AnimationLibrary.new())
+	var library := _char_anim.get_animation_library(CHAR_ANIM_LIB)
+	if library == null:
+		return ""
+	if not library.has_animation(anim_name):
+		var source := _char_anim.get_animation(anim_name)
+		if source == null:
+			return ""
+		var copy: Animation = source.duplicate()
+		copy.loop_mode = Animation.LOOP_LINEAR if loop else Animation.LOOP_NONE
+		library.add_animation(anim_name, copy)
+	var key := CHAR_ANIM_LIB + "/" + anim_name
+	if not _char_anim.has_animation(key):
+		return ""
+	return key
+
+
+func _play_char_state(anim_name: String, speed_scale: float = 1.0) -> void:
+	var key := _char_anim_key(anim_name, true)
+	if key.is_empty():
+		return
+	if _char_state == key and _char_anim.is_playing():
+		_char_anim.speed_scale = speed_scale
+		return
+	_char_state = key
+	_char_anim.speed_scale = speed_scale
+	_char_anim.play(key, CHAR_STATE_BLEND)
+
+
+func _play_char_melee() -> void:
+	var key := _char_anim_key(CHAR_ANIM_MELEE, false)
+	if key.is_empty():
+		return
+	var anim := _char_anim.get_animation(key)
+	_char_state = key
+	_char_anim.speed_scale = 1.0
+	_char_anim.play(key, CHAR_MELEE_BLEND)
+	_char_melee_timer = anim.length if anim != null else 0.45
+
+
+## Turns the soldier toward the aim line: the model faces +X, so going right is
+## yaw 0 and going left is a full 180-degree flip, with the upper body leaning up
+## to 18 degrees off that facing toward the cursor.
+func _tick_character(delta: float) -> void:
+	if _char_root == null or not is_instance_valid(_char_root):
+		return
+	var dir := get_aim_dir()
+	var target := _character_yaw_for(dir)
+	_char_yaw = lerp_angle(_char_yaw, target, clampf(delta * CHAR_YAW_TURN, 0.0, 1.0))
+	_char_root.rotation = Vector3(0.0, _char_yaw, 0.0)
+	_char_melee_timer = maxf(0.0, _char_melee_timer - delta)
+	if _char_anim == null or not is_instance_valid(_char_anim):
+		return
+	if _char_melee_timer > 0.0:
+		return
+	if moving:
+		_play_char_state(CHAR_ANIM_WALK, clampf(0.85 + absf(_velocity_z) * 0.14, 0.85, 1.55))
+	else:
+		_play_char_state(CHAR_ANIM_IDLE, 1.0)
+	_pose_character_arm_bones()
+
+
+func _character_yaw_for(dir: Vector3) -> float:
+	var flat := Vector3(dir.x, 0.0, dir.z)
+	if flat.length_squared() < 0.0001:
+		return _char_yaw
+	var yaw := atan2(-flat.z, flat.x)
+	var facing := 0.0
+	if absf(angle_difference(0.0, yaw)) > PI * 0.5:
+		facing = PI
+	var lean := clampf(angle_difference(facing, yaw), -CHAR_YAW_LIMIT, CHAR_YAW_LIMIT)
+	return facing + lean
+
+
 func _build_sprite() -> void:
 	var sheet := _load_texture(SPRITE_WALK_SHEET_PATH)
 	_using_walk_sheet = sheet != null
@@ -677,6 +907,8 @@ func _build_weapon_pivot() -> void:
 func _build_arms() -> void:
 	_arms_root = Node3D.new()
 	_arms_root.name = "ArmsRoot"
+	# Only show procedural fallback arms when the rigged 3D Soldier isn't present.
+	_arms_root.visible = (_char_root == null)
 	add_child(_arms_root)
 
 	var jacket := StandardMaterial3D.new()
@@ -976,6 +1208,11 @@ func _clear_rig() -> void:
 		remove_child(child)
 		child.queue_free()
 	_sprite = null
+	_char_root = null
+	_char_anim = null
+	_char_state = ""
+	_char_yaw = 0.0
+	_char_melee_timer = 0.0
 	_shadow = null
 	_weapon_pivot = null
 	_weapon_model = null

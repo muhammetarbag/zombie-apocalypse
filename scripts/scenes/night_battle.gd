@@ -57,6 +57,46 @@ const MODEL_BUS_STOP := "res://assets/models/bus_stop.glb"
 const MODEL_BARRIERS := "res://assets/models/street_barriers.glb"
 const MODEL_DEAD_TREE := "res://assets/models/dead_tree.glb"
 
+## Level 3: Poly Haven CC0 1K PBR texture sets (albedo JPG + normal PNG + roughness).
+const PBR_ASPHALT_ALBEDO := "res://assets/textures/pbr_asphalt_albedo.jpg"
+const PBR_ASPHALT_NORMAL := "res://assets/textures/pbr_asphalt_normal.png"
+const PBR_ASPHALT_ROUGH := "res://assets/textures/pbr_asphalt_roughness.jpg"
+const PBR_CONCRETE_ALBEDO := "res://assets/textures/pbr_concrete_albedo.jpg"
+const PBR_CONCRETE_NORMAL := "res://assets/textures/pbr_concrete_normal.png"
+const PBR_CONCRETE_ROUGH := "res://assets/textures/pbr_concrete_roughness.jpg"
+const PBR_WOOD_ALBEDO := "res://assets/textures/pbr_wood_albedo.jpg"
+const PBR_WOOD_NORMAL := "res://assets/textures/pbr_wood_normal.png"
+const PBR_WOOD_ROUGH := "res://assets/textures/pbr_wood_roughness.jpg"
+const PBR_METAL_ALBEDO := "res://assets/textures/pbr_metal_albedo.jpg"
+const PBR_METAL_NORMAL := "res://assets/textures/pbr_metal_normal.png"
+const PBR_METAL_ROUGH := "res://assets/textures/pbr_metal_roughness.jpg"
+
+## Level 3: ten Poly Haven photogrammetry props (pivot at bottom-centre, Y = 0).
+const MODEL_PBR_BARREL_STOVE := "res://assets/models/pbr/pbr_barrel_stove.glb"
+const MODEL_PBR_BARREL := "res://assets/models/pbr/pbr_barrel.glb"
+const MODEL_PBR_AMMO_BOX := "res://assets/models/pbr/pbr_ammo_box.glb"
+const MODEL_PBR_MEDICAL_BOX := "res://assets/models/pbr/pbr_medical_box.glb"
+const MODEL_PBR_JERRYCAN := "res://assets/models/pbr/pbr_jerrycan.glb"
+const MODEL_PBR_STORAGE_CART := "res://assets/models/pbr/pbr_storage_cart.glb"
+const MODEL_PBR_CEMENT_BAGS := "res://assets/models/pbr/pbr_cement_bags.glb"
+const MODEL_PBR_ROAD_BARRIER := "res://assets/models/pbr/pbr_road_barrier.glb"
+const MODEL_PBR_COVERED_CAR := "res://assets/models/pbr/pbr_covered_car.glb"
+const MODEL_PBR_DEAD_TREE := "res://assets/models/pbr/pbr_dead_tree.glb"
+
+## Level 1: custom WebGL2-safe shaders.
+const SHADER_WET_PUDDLE := "res://assets/shaders/wet_puddle.gdshader"
+const SHADER_LIGHT_SHAFT := "res://assets/shaders/light_shaft.gdshader"
+const SHADER_SCREEN_POST := "res://assets/shaders/screen_post.gdshader"
+
+## Post overlay sits UNDER the HUD canvas layer (10) so HUD text stays crisp.
+const POST_FX_LAYER := 5
+const SHAFT_HEIGHT := 4.5
+const SHAFT_TOP_RADIUS := 0.18
+const SHAFT_BOTTOM_RADIUS := 2.1
+const BEAM_WARM := Color(1.0, 0.82, 0.55)
+const BEAM_SODIUM := Color(0.78, 0.88, 1.0)
+const DANGER_HP_RATIO := 0.35
+
 const SETTINGS_PANEL_PATH := "res://scripts/ui/settings_panel.gd"
 const ZOMBIE_INTEL_PATH := "res://scripts/ui/zombie_intel_panel.gd"
 const INTEL_TRIGGER_X := 14.6
@@ -120,6 +160,11 @@ var _city_fire_lights: Array[OmniLight3D] = []
 var _city_fire_materials: Array[StandardMaterial3D] = []
 var _flames: Array[MeshInstance3D] = []
 var _embers: Array[Dictionary] = []
+var _post_layer: CanvasLayer = null
+var _post_rect: ColorRect = null
+var _post_material: ShaderMaterial = null
+var _danger_pulse: float = 0.0
+var _danger_applied: float = -1.0
 
 var _day: int = 1
 var _running: bool = false
@@ -161,6 +206,7 @@ func start_night(day: int) -> void:
 	_build_world()
 	_build_entities()
 	_build_hud()
+	_build_post_fx()
 	_build_pause_layer()
 	_build_settings_layer()
 
@@ -217,6 +263,7 @@ func _process(delta: float) -> void:
 	_tick_actors(delta)
 	_check_first_encounter_intel()
 	_update_hud()
+	_update_post_fx(delta)
 	_check_wave_cleared()
 
 
@@ -255,6 +302,7 @@ func _build_world() -> void:
 	_build_skyline()
 	_build_street_props()
 	_build_street_details()
+	_build_pbr_props()
 	_build_vfx()
 
 
@@ -325,23 +373,9 @@ func _build_world_environment() -> void:
 
 
 func _build_ground() -> void:
-	var asphalt_texture := _load_texture(ASPHALT_TEX)
-	var asphalt_normal := _load_texture(ASPHALT_NORMAL)
-	var asphalt_rough := _load_texture(ASPHALT_ROUGH)
-	var asphalt := StandardMaterial3D.new()
-	asphalt.albedo_texture = asphalt_texture
-	asphalt.albedo_color = Color(1.0, 1.0, 1.0) if asphalt_texture != null else Color(0.13, 0.15, 0.17)
-	asphalt.roughness = 0.24
-	asphalt.metallic = 0.28
-	if asphalt_normal != null:
-		asphalt.normal_enabled = true
-		asphalt.normal_texture = asphalt_normal
-		asphalt.normal_scale = 0.85
-	if asphalt_rough != null:
-		asphalt.roughness_texture = asphalt_rough
-		asphalt.roughness = 0.75
-	asphalt.uv1_scale = Vector3(8.0, 2.0, 1.0)
-	asphalt.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	# Real Poly Haven asphalt: albedo + normal (scale 1.0) + roughness map, wet-tuned.
+	var asphalt := _make_pbr_material(PBR_ASPHALT_ALBEDO, PBR_ASPHALT_NORMAL, PBR_ASPHALT_ROUGH,
+		Color(1.0, 1.0, 1.0), Vector3(8.0, 3.0, 1.0), 0.75, 1.0, 0.28)
 
 	var street := MeshInstance3D.new()
 	var street_mesh := PlaneMesh.new()
@@ -352,14 +386,10 @@ func _build_ground() -> void:
 	street.name = "WetAsphalt"
 	_world_root.add_child(street)
 
-	var concrete := StandardMaterial3D.new()
-	concrete.albedo_texture = asphalt_texture
-	concrete.albedo_color = Color(0.32, 0.35, 0.40) if asphalt_texture != null else Color(0.14, 0.16, 0.18)
-	concrete.roughness = 0.88
-	concrete.uv1_scale = Vector3(8.0, 1.5, 1.0)
-	var curb_material := StandardMaterial3D.new()
-	curb_material.albedo_color = Color(0.17, 0.19, 0.22)
-	curb_material.roughness = 0.75
+	var concrete := _make_pbr_material(PBR_CONCRETE_ALBEDO, PBR_CONCRETE_NORMAL,
+		PBR_CONCRETE_ROUGH, Color(0.78, 0.79, 0.80), Vector3(10.0, 1.6, 1.0), 0.92, 1.0)
+	var curb_material := _make_pbr_material(PBR_CONCRETE_ALBEDO, PBR_CONCRETE_NORMAL,
+		PBR_CONCRETE_ROUGH, Color(0.44, 0.46, 0.50), Vector3(12.0, 1.0, 1.0), 0.95, 0.9)
 
 	_world_root.add_child(_make_box(Vector3(34.0, 0.18, 3.4), Vector3(15.5, 0.09, -4.45), concrete, "FarSidewalk"))
 	_world_root.add_child(_make_box(Vector3(34.0, 0.18, 3.4), Vector3(15.5, 0.09, 4.45), concrete, "NearSidewalk"))
@@ -374,26 +404,7 @@ func _build_ground() -> void:
 			Vector3(0.9 + float(index) * 1.9, 0.014, 0.0), paint, "LaneDash%d" % index)
 		_world_root.add_child(dash)
 
-	var puddle := StandardMaterial3D.new()
-	puddle.albedo_color = Color(0.08, 0.12, 0.18, 0.72)
-	puddle.roughness = 0.05
-	puddle.metallic = 0.45
-	puddle.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	var puddle_spots := [
-		Vector3(0.4, 0.016, 1.6), Vector3(4.8, 0.016, -1.2),
-		Vector3(9.4, 0.016, 1.9), Vector3(13.2, 0.016, -1.8),
-		Vector3(2.0, 0.016, -2.1),
-	]
-	for index in puddle_spots.size():
-		var puddle_mesh := MeshInstance3D.new()
-		var plane := PlaneMesh.new()
-		plane.size = Vector2(3.0 + float(index % 3), 1.5 + float(index % 2) * 0.6)
-		puddle_mesh.mesh = plane
-		puddle_mesh.material_override = puddle
-		puddle_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		puddle_mesh.position = puddle_spots[index]
-		puddle_mesh.name = "Puddle%d" % index
-		_world_root.add_child(puddle_mesh)
+	_build_puddles()
 
 	var metal := StandardMaterial3D.new()
 	metal.albedo_color = Color(0.16, 0.17, 0.19)
@@ -415,21 +426,9 @@ func _build_ground() -> void:
 func _build_hideout_yard() -> void:
 	# The closed concrete box is gone: an open, warm gravel courtyard fenced at
 	# the back reads as a lived-in camp while the camera keeps a clear view in.
-	var bunker_texture := _load_texture(BUNKER_TEX)
-	var bunker_normal := _load_texture(BUNKER_NORMAL)
-	var bunker_rough := _load_texture(BUNKER_ROUGH)
-	var yard_material := StandardMaterial3D.new()
-	yard_material.albedo_texture = bunker_texture
-	yard_material.albedo_color = Color(0.94, 0.82, 0.64) if bunker_texture != null else Color(0.24, 0.19, 0.14)
-	yard_material.roughness = 0.88
-	if bunker_normal != null:
-		yard_material.normal_enabled = true
-		yard_material.normal_texture = bunker_normal
-		yard_material.normal_scale = 0.80
-	if bunker_rough != null:
-		yard_material.roughness_texture = bunker_rough
-	yard_material.uv1_scale = Vector3(4.0, 5.0, 1.0)
-	yard_material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	# Warm planks and poured concrete instead of the flat bunker wall texture.
+	var yard_material := _make_pbr_material(PBR_WOOD_ALBEDO, PBR_WOOD_NORMAL, PBR_WOOD_ROUGH,
+		Color(1.0, 0.86, 0.68), Vector3(4.0, 5.0, 1.0), 0.88, 0.9)
 
 	var yard := MeshInstance3D.new()
 	var plane := PlaneMesh.new()
@@ -458,18 +457,13 @@ func _build_hideout_yard() -> void:
 		patch.name = "YardGravel%d" % index
 		_world_root.add_child(patch)
 
-	var concrete := StandardMaterial3D.new()
-	concrete.albedo_texture = bunker_texture
-	concrete.albedo_color = Color(0.84, 0.82, 0.78) if bunker_texture != null else Color(0.24, 0.25, 0.26)
-	concrete.roughness = 0.86
-	concrete.uv1_scale = Vector3(3.0, 1.0, 1.0)
+	var concrete := _make_pbr_material(PBR_CONCRETE_ALBEDO, PBR_CONCRETE_NORMAL,
+		PBR_CONCRETE_ROUGH, Color(0.80, 0.78, 0.74), Vector3(3.0, 1.0, 1.0), 0.90, 1.0)
 	_world_root.add_child(_make_box(Vector3(0.45, 0.70, 13.0),
 		Vector3(HIDEOUT_BACK_X, 0.35, 0.0), concrete, "HideoutBackBase"))
 
-	var sheet := StandardMaterial3D.new()
-	sheet.albedo_color = Color(0.27, 0.28, 0.30)
-	sheet.metallic = 0.62
-	sheet.roughness = 0.58
+	var sheet := _make_pbr_material(PBR_METAL_ALBEDO, PBR_METAL_NORMAL, PBR_METAL_ROUGH,
+		Color(0.72, 0.72, 0.74), Vector3(2.0, 3.0, 1.0), 0.58, 1.0, 0.62)
 	for index in 9:
 		var lean := float(index % 2) * 0.06 - 0.03
 		var panel := _make_box(Vector3(0.08, 1.90, 1.38),
@@ -478,10 +472,8 @@ func _build_hideout_yard() -> void:
 		panel.rotation_degrees = Vector3(0.0, float(index % 2) * 2.0 - 1.0, 0.0)
 		_world_root.add_child(panel)
 
-	var post_material := StandardMaterial3D.new()
-	post_material.albedo_color = Color(0.19, 0.20, 0.22)
-	post_material.metallic = 0.7
-	post_material.roughness = 0.5
+	var post_material := _make_pbr_material(PBR_METAL_ALBEDO, PBR_METAL_NORMAL,
+		PBR_METAL_ROUGH, Color(0.50, 0.51, 0.54), Vector3(1.0, 3.0, 1.0), 0.50, 1.0, 0.70)
 	for index in 10:
 		var post := MeshInstance3D.new()
 		var post_mesh := CylinderMesh.new()
@@ -556,8 +548,10 @@ func _build_hideout_props() -> void:
 	var placements: Array[Dictionary] = [
 		{"path": MODEL_CARAVAN, "pos": Vector3(-6.7, 0.0, -2.0), "yaw": 14.0,
 			"fallback": Vector3(4.6, 2.3, 2.1)},
-		{"path": MODEL_FIRE_BARREL, "pos": FIRE_POSITION, "yaw": 0.0,
-			"fallback": Vector3(0.76, 1.05, 0.76)},
+		# The burn barrel is now the scanned Poly Haven barrel stove; the v5 drum
+		# stays as the fallback so the campfire never loses its body.
+		{"path": MODEL_PBR_BARREL_STOVE, "pos": FIRE_POSITION, "yaw": 0.0,
+			"fallback": Vector3(0.76, 1.05, 0.76), "fallback_path": MODEL_FIRE_BARREL},
 		{"path": MODEL_WORKBENCH, "pos": Vector3(-7.4, 0.0, 1.45), "yaw": -28.0,
 			"fallback": Vector3(2.2, 1.55, 0.95)},
 		{"path": MODEL_BARRELS, "pos": Vector3(-4.4, 0.0, 1.85), "yaw": 24.0,
@@ -581,6 +575,8 @@ func _build_hideout_props() -> void:
 		anchor.rotation_degrees = Vector3(0.0, float(entry["yaw"]), 0.0)
 		_world_root.add_child(anchor)
 		var model := _instantiate_glb(String(entry["path"]))
+		if model == null and entry.has("fallback_path"):
+			model = _instantiate_glb(String(entry["fallback_path"]))
 		if model == null:
 			model = _hideout_placeholder(entry["fallback"] as Vector3, index)
 		if model != null:
@@ -673,6 +669,10 @@ func _build_hideout_lights() -> void:
 	_world_root.add_child(_gate_light)
 	_gate_light.position = Vector3(BARRICADE_X, 4.2, 0.2)
 	_gate_light.look_at(Vector3(BARRICADE_X + 1.7, 0.85, 0.2), Vector3.UP)
+
+	# Warm amber volumetric cone hanging under the gate floodlight.
+	_make_light_shaft(Vector3(BARRICADE_X, 4.2, 0.2), Vector3(BARRICADE_X + 1.7, 0.04, 0.2),
+		BEAM_WARM, 0.26, "GateLightShaft")
 
 	var fill := OmniLight3D.new()
 	fill.name = "HideoutFill"
@@ -910,11 +910,22 @@ func _build_streetlamps() -> void:
 		spot.spot_attenuation = 1.1
 		spot.shadow_enabled = false
 		_world_root.add_child(spot)
+		# Cold sodium haze cone on the first three lamps only: the near-kerb lamp
+		# stays beamless so the foreground never washes out.
+		var shaft: ShaderMaterial = null
+		var beam_intensity := 0.0
+		if index < 3:
+			beam_intensity = 0.22 + 0.02 * float(index)
+			shaft = _make_light_shaft(Vector3(x + 0.86, 4.70, z + 0.10 * arm_sign),
+				Vector3(x + 1.45, 0.04, z - 1.6 * arm_sign), BEAM_SODIUM, beam_intensity,
+				"LampShaft%d" % index)
 		_lamp_lights.append({
 			"light": spot,
 			"energy": float(entry["energy"]),
 			"broken": bool(entry["broken"]),
 			"phase": float(index) * 1.7,
+			"shaft": shaft,
+			"shaft_intensity": beam_intensity,
 		})
 
 		var pool := MeshInstance3D.new()
@@ -996,6 +1007,10 @@ func _build_street_props() -> void:
 	_world_root.add_child(_watchtower_light)
 	_watchtower_light.look_at(Vector3(BARRICADE_X + 2.0, 0.4, 0.2), Vector3.UP)
 
+	# Warm amber conic beam from the tower head down the KAPI throat.
+	_make_light_shaft(WATCHTOWER_HEAD, Vector3(BARRICADE_X + 2.0, 0.04, 0.2),
+		BEAM_WARM, 0.30, "WatchtowerLightShaft")
+
 
 func _build_street_details() -> void:
 	# Nothing tall or wide lives in the foreground any more: only low kerb
@@ -1018,6 +1033,228 @@ func _build_vfx() -> void:
 	_vfx = VfxManager.new()
 	_vfx.name = "VfxManager"
 	_world_root.add_child(_vfx)
+
+
+# ------------------------------------------------------- shaders & PBR assets
+
+## Street + kerb puddles. Flat planes carrying the wet_puddle shader: its FBM
+## mask dies well inside the quad and the yaw differs per puddle, so no straight
+## rectangular edge can ever read on the asphalt.
+func _build_puddles() -> void:
+	var shader: Shader = null
+	if ResourceLoader.exists(SHADER_WET_PUDDLE):
+		shader = load(SHADER_WET_PUDDLE) as Shader
+	var fallback := StandardMaterial3D.new()
+	fallback.albedo_color = Color(0.08, 0.12, 0.18, 0.72)
+	fallback.roughness = 0.05
+	fallback.metallic = 0.45
+	fallback.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+
+	var spots: Array[Dictionary] = [
+		{"pos": Vector3(0.30, 0.018, -1.55), "size": Vector2(3.8, 2.4), "yaw": -13.0,
+			"radius": 0.68, "density": 4.2, "speed": 1.45, "strength": 1.05, "softness": 0.24},
+		{"pos": Vector3(1.70, 0.018, 1.30), "size": Vector2(4.6, 2.4), "yaw": 8.0,
+			"radius": 0.70, "density": 3.0, "speed": 1.05, "strength": 0.95, "softness": 0.22},
+		{"pos": Vector3(5.60, 0.018, -1.15), "size": Vector2(5.2, 2.8), "yaw": -9.0,
+			"radius": 0.64, "density": 3.6, "speed": 1.25, "strength": 1.0, "softness": 0.26},
+		{"pos": Vector3(9.90, 0.018, 1.05), "size": Vector2(4.1, 2.5), "yaw": 14.0,
+			"radius": 0.72, "density": 2.7, "speed": 0.95, "strength": 0.90, "softness": 0.20},
+		{"pos": Vector3(13.60, 0.018, -1.25), "size": Vector2(4.8, 2.6), "yaw": -5.0,
+			"radius": 0.66, "density": 3.9, "speed": 1.35, "strength": 1.02, "softness": 0.24},
+		{"pos": Vector3(18.40, 0.018, 0.95), "size": Vector2(5.0, 2.7), "yaw": 19.0,
+			"radius": 0.62, "density": 3.3, "speed": 1.15, "strength": 0.88, "softness": 0.26},
+	]
+	for index in spots.size():
+		var entry: Dictionary = spots[index]
+		var puddle := MeshInstance3D.new()
+		var plane := PlaneMesh.new()
+		plane.size = entry["size"] as Vector2
+		puddle.mesh = plane
+		puddle.material_override = fallback
+		if shader != null:
+			puddle.material_override = _make_puddle_material(shader, entry)
+		puddle.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		puddle.position = entry["pos"] as Vector3
+		puddle.rotation_degrees = Vector3(0.0, float(entry["yaw"]), 0.0)
+		puddle.name = "Puddle%d" % index
+		_world_root.add_child(puddle)
+
+
+func _make_puddle_material(shader: Shader, entry: Dictionary) -> ShaderMaterial:
+	var material := ShaderMaterial.new()
+	material.shader = shader
+	material.set_shader_parameter("puddle_tint", Color(0.026, 0.033, 0.045))
+	material.set_shader_parameter("puddle_opacity", 0.94)
+	material.set_shader_parameter("puddle_radius", float(entry["radius"]))
+	material.set_shader_parameter("edge_softness", float(entry["softness"]))
+	material.set_shader_parameter("edge_warp", 0.22)
+	material.set_shader_parameter("ripple_density", float(entry["density"]))
+	material.set_shader_parameter("ripple_speed", float(entry["speed"]))
+	material.set_shader_parameter("ripple_strength", float(entry["strength"]))
+	return material
+
+
+## Real Poly Haven PBR set (albedo + normal + roughness) resolved through
+## ResourceLoader; a missing file just leaves a tinted flat surface behind.
+func _make_pbr_material(albedo_path: String, normal_path: String, roughness_path: String,
+		tint: Color, uv_scale: Vector3, roughness: float, normal_strength: float = 1.0,
+		metallic: float = 0.0) -> StandardMaterial3D:
+	var material := StandardMaterial3D.new()
+	var albedo := _load_texture(albedo_path)
+	material.albedo_texture = albedo
+	material.albedo_color = tint if albedo != null else tint.darkened(0.62)
+	var normal := _load_texture(normal_path)
+	if normal != null:
+		material.normal_enabled = true
+		material.normal_texture = normal
+		material.normal_scale = normal_strength
+	var rough := _load_texture(roughness_path)
+	if rough != null:
+		material.roughness_texture = rough
+	material.roughness = roughness
+	material.metallic = metallic
+	material.uv1_scale = uv_scale
+	material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	return material
+
+
+## Conic light shaft: CylinderMesh (top = lamp, bottom = ground) with the
+## additive light_shaft shader. The mesh height is stretched to reach the
+## ground while cone_height stays the mesh height, so the falloff stays right.
+## Returns the material so a flickering lamp can dim its own beam.
+func _make_light_shaft(tip: Vector3, ground_target: Vector3, beam_color: Color,
+		intensity: float, shaft_name: String) -> ShaderMaterial:
+	if not ResourceLoader.exists(SHADER_LIGHT_SHAFT):
+		return null
+	var shader := load(SHADER_LIGHT_SHAFT) as Shader
+	if shader == null:
+		return null
+
+	var cone := CylinderMesh.new()
+	cone.top_radius = SHAFT_TOP_RADIUS
+	cone.bottom_radius = SHAFT_BOTTOM_RADIUS
+	cone.height = SHAFT_HEIGHT
+	cone.radial_segments = 22
+	cone.rings = 1
+	cone.cap_top = false
+	cone.cap_bottom = false
+
+	var beam_dir := ground_target - tip
+	if beam_dir.length_squared() < 0.0001:
+		beam_dir = Vector3.DOWN
+	beam_dir = beam_dir.normalized()
+	var length := maxf(tip.distance_to(ground_target), 0.6)
+
+	var material := ShaderMaterial.new()
+	material.shader = shader
+	material.set_shader_parameter("beam_color", beam_color)
+	material.set_shader_parameter("beam_intensity", clampf(intensity, 0.22, 0.34))
+	material.set_shader_parameter("cone_height", SHAFT_HEIGHT)
+	material.set_shader_parameter("opacity", 0.30)
+	material.set_shader_parameter("falloff_power", 1.7)
+	material.set_shader_parameter("edge_power", 1.6)
+	material.set_shader_parameter("mist_strength", 0.28)
+	material.set_shader_parameter("rain_shimmer", 0.22)
+
+	var shaft := MeshInstance3D.new()
+	shaft.name = shaft_name
+	shaft.mesh = cone
+	shaft.material_override = material
+	shaft.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Local +Y runs from the ground up to the lamp, so -Y is the beam direction.
+	var y_axis := -beam_dir
+	var reference := Vector3.FORWARD if absf(y_axis.dot(Vector3.UP)) > 0.985 else Vector3.UP
+	var x_axis := reference.cross(y_axis).normalized()
+	var z_axis := x_axis.cross(y_axis).normalized()
+	shaft.transform = Transform3D(Basis(x_axis, y_axis, z_axis), tip + beam_dir * length * 0.5)
+	shaft.scale = Vector3(1.0, length / SHAFT_HEIGHT, 1.0)
+	_world_root.add_child(shaft)
+	return material
+
+
+## Ten Poly Haven photogrammetry props. The camp clutter stays inside the
+## courtyard; the street props sit behind the far kerb (z <= -3.4) so the
+## combat lane from the gate to the spawn never closes up.
+func _build_pbr_props() -> void:
+	var placements: Array[Dictionary] = [
+		# --- Hideout courtyard ---
+		{"path": MODEL_PBR_BARREL, "pos": Vector3(-5.95, 0.0, 2.55), "yaw": 24.0},
+		{"path": MODEL_PBR_BARREL, "pos": Vector3(-9.95, 0.0, -1.60), "yaw": -51.0},
+		{"path": MODEL_PBR_AMMO_BOX, "pos": Vector3(-2.05, 0.0, 2.90), "yaw": -18.0},
+		{"path": MODEL_PBR_MEDICAL_BOX, "pos": Vector3(-7.05, 0.0, 2.15), "yaw": 11.0},
+		{"path": MODEL_PBR_JERRYCAN, "pos": Vector3(-4.35, 0.0, -0.95), "yaw": 37.0},
+		{"path": MODEL_PBR_JERRYCAN, "pos": Vector3(-5.35, 0.0, 0.45), "yaw": -22.0},
+		{"path": MODEL_PBR_STORAGE_CART, "pos": Vector3(-6.25, 0.0, 3.75), "yaw": 8.0},
+		{"path": MODEL_PBR_CEMENT_BAGS, "pos": Vector3(-1.95, 0.0, -3.25), "yaw": 14.0},
+		{"path": MODEL_PBR_CEMENT_BAGS, "pos": Vector3(-2.15, 0.0, 3.15), "yaw": -27.0},
+		# --- Far kerb dressing (never in the combat lane) ---
+		{"path": MODEL_PBR_COVERED_CAR, "pos": Vector3(14.60, 0.0, -5.00), "yaw": -7.0},
+		{"path": MODEL_PBR_ROAD_BARRIER, "pos": Vector3(0.40, 0.0, -3.55), "yaw": 6.0},
+		{"path": MODEL_PBR_ROAD_BARRIER, "pos": Vector3(3.90, 0.0, -3.60), "yaw": -9.0},
+		{"path": MODEL_PBR_DEAD_TREE, "pos": Vector3(0.60, 0.0, -5.15), "yaw": 38.0},
+		{"path": MODEL_PBR_DEAD_TREE, "pos": Vector3(16.40, 0.0, -5.05), "yaw": -23.0},
+		{"path": MODEL_PBR_BARREL, "pos": Vector3(13.90, 0.0, -4.55), "yaw": 41.0},
+	]
+	for index in placements.size():
+		var entry: Dictionary = placements[index]
+		_add_pbr_prop(String(entry["path"]), entry["pos"] as Vector3, float(entry["yaw"]),
+			"PbrProp%d" % index)
+
+
+func _add_pbr_prop(path: String, pos: Vector3, yaw: float, node_name: String) -> void:
+	var model := _instantiate_glb(path)
+	if model == null:
+		return
+	var anchor := Node3D.new()
+	anchor.name = node_name
+	anchor.position = pos
+	anchor.rotation_degrees = Vector3(0.0, yaw, 0.0)
+	_world_root.add_child(anchor)
+	anchor.add_child(model)
+
+
+## Cinematic post overlay on its own CanvasLayer below the HUD (layer 5 vs 10),
+## so the vignette never blurs the HUD text.
+func _build_post_fx() -> void:
+	if not ResourceLoader.exists(SHADER_SCREEN_POST):
+		return
+	var shader := load(SHADER_SCREEN_POST) as Shader
+	if shader == null:
+		return
+	_post_layer = CanvasLayer.new()
+	_post_layer.name = "PostFxLayer"
+	_post_layer.layer = POST_FX_LAYER
+	_post_layer.process_mode = Node.PROCESS_MODE_ALWAYS
+	add_child(_post_layer)
+
+	_post_material = ShaderMaterial.new()
+	_post_material.shader = shader
+	_post_material.set_shader_parameter("danger_pulse", 0.0)
+
+	_post_rect = ColorRect.new()
+	_post_rect.name = "ScreenPost"
+	_post_rect.color = Color(1.0, 1.0, 1.0, 1.0)
+	_post_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_post_rect.material = _post_material
+	_post_layer.add_child(_post_rect)
+	_post_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+
+## Below 35% barricade HP the red heartbeat border eases in, 0.0 -> 1.0, and
+## eases back out once the wall is patched up.
+func _update_post_fx(delta: float) -> void:
+	if _post_material == null:
+		return
+	var target := 0.0
+	if _barricade != null and is_instance_valid(_barricade) and _barricade.max_hp > 0.0:
+		var ratio := clampf(_barricade.hp / maxf(_barricade.max_hp, 1.0), 0.0, 1.0)
+		if ratio < DANGER_HP_RATIO:
+			target = clampf((DANGER_HP_RATIO - ratio) / DANGER_HP_RATIO, 0.0, 1.0)
+			target *= 0.84 + 0.16 * sin(_clock * 2.6)
+	_danger_pulse = lerpf(_danger_pulse, target, clampf(delta * 2.8, 0.0, 1.0))
+	if absf(_danger_pulse - _danger_applied) > 0.002:
+		_danger_applied = _danger_pulse
+		_post_material.set_shader_parameter("danger_pulse", _danger_pulse)
 
 
 # ------------------------------------------------------------------- entities
@@ -1190,6 +1427,14 @@ func _update_lamp_flicker() -> void:
 			light.light_energy = base * (0.35 + 0.65 * wave)
 		else:
 			light.light_energy = base
+		# A dying lamp drags its own light shaft down with it.
+		var shaft: ShaderMaterial = null
+		if entry.has("shaft"):
+			shaft = entry["shaft"] as ShaderMaterial
+		if shaft != null:
+			var beam := float(entry.get("shaft_intensity", 0.0))
+			shaft.set_shader_parameter("beam_intensity",
+				beam * clampf(light.light_energy / maxf(base, 0.001), 0.0, 1.1))
 
 	if _fire_light != null and is_instance_valid(_fire_light):
 		var flicker := 0.84 + 0.11 * sin(_clock * 11.3) + 0.05 * sin(_clock * 27.7 + 1.1)
@@ -1274,6 +1519,9 @@ func _on_weapon_fired(weapon_id: String, origin: Vector3, dir: Vector3, stats: D
 
 	var reduced := bool(stats.get("has_flash_hider", false))
 	_vfx.spawn_muzzle_flash(origin, direction, reduced)
+	# Ballistic weapons kick a real brass casing out of the port; the RPG does not.
+	if not is_rocket:
+		_vfx.spawn_shell_casing(origin, direction)
 	_vfx.add_screen_shake(clampf(float(stats.get("recoil", 1.0)) * 0.02, 0.01, 0.14))
 	var sfx := String(stats.get("sfx", weapon_id))
 	if sfx.is_empty():
@@ -1291,6 +1539,7 @@ func _on_melee_swung(origin: Vector3, range_m: float, damage: float) -> void:
 			zombie.take_damage(damage, false, 2.0)
 			if _vfx != null:
 				_vfx.spawn_blood(body, (body - origin).normalized(), false)
+				_vfx.spawn_blood_decal(body, 0.85)
 	AudioManager.play_sfx("melee", 0.08, -2.0)
 	if _vfx != null:
 		_vfx.add_screen_shake(0.05)
@@ -1306,6 +1555,8 @@ func _on_hit_zombie(zombie: Zombie, pos: Vector3, damage: float, is_headshot: bo
 		direction = (pos - _camera.position).normalized()
 	if _vfx != null:
 		_vfx.spawn_blood(pos, direction, is_headshot)
+		# Persistent asphalt splatter: small spatter on hits, big pools on kills.
+		_vfx.spawn_blood_decal(pos, 0.95 if is_headshot else 0.72)
 	if is_headshot:
 		_vfx.add_screen_shake(0.06)
 		_spawn_popup(zombie.get_head_world_pos() + Vector3.UP * 0.20,
@@ -1370,7 +1621,8 @@ func _on_zombie_died(zombie: Zombie, was_headshot: bool, scrap_reward: int) -> v
 			if _vfx != null:
 				_vfx.spawn_blood(zombie.get_body_world_pos(), Vector3(0.0, 0.35, 0.0),
 					was_headshot)
-			_free_later(zombie, 0.4)
+				_vfx.spawn_blood_decal(zombie.get_body_world_pos(), 1.35)
+			_free_later(zombie, 0.95)
 	_kills += 1
 	if was_headshot:
 		_headshots += 1
@@ -1973,3 +2225,8 @@ func _teardown() -> void:
 	_hud = null
 	_pause_layer = null
 	_pause_root = null
+	_post_layer = null
+	_post_rect = null
+	_post_material = null
+	_danger_pulse = 0.0
+	_danger_applied = -1.0

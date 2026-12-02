@@ -27,6 +27,7 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	_update_rain(delta)
 	_update_particles(delta)
+	_update_shell_casings(delta)
 	_shake = maxf(0.0, _shake - delta * 2.4)
 
 
@@ -343,3 +344,223 @@ func _safe_dir(dir: Vector3) -> Vector3:
 func _random_cone(spread: float) -> Vector3:
 	return Vector3(randf_range(-spread, spread), randf_range(-spread, spread),
 		randf_range(-spread, spread))
+
+
+# ---------------------------------------------------------------------------
+# Level 1 additions: persistent asphalt blood decals + bouncing brass casings.
+# ---------------------------------------------------------------------------
+
+const MAX_BLOOD_DECALS := 60
+const MAX_SHELL_CASINGS := 35
+const BLOOD_DECAL_Y := 0.022
+const CASING_FLOOR_Y := 0.03
+const CASING_GRAVITY := -12.0
+const CASING_LIFE := 4.6
+const BLOOD_MESH_VARIANTS := 6
+
+var _blood_decals: Array[MeshInstance3D] = []
+var _blood_meshes: Array[ArrayMesh] = []
+var _blood_material: StandardMaterial3D = null
+var _shell_casings: Array[Dictionary] = []
+var _casing_mesh: CylinderMesh = null
+var _casing_material: StandardMaterial3D = null
+
+
+## Persistent glossy dark-crimson splatter flat on the asphalt (Y = 0.022).
+## Organic outline plus satellite droplets, random spin/scale, and the oldest
+## decal is recycled cleanly once the 60-slot pool is full.
+func spawn_blood_decal(world_pos: Vector3, scale_mult: float = 1.0) -> void:
+	if _blood_material == null or _blood_meshes.is_empty():
+		_build_blood_resources()
+	var decal := MeshInstance3D.new()
+	decal.name = "BloodDecal"
+	decal.mesh = _blood_meshes[randi() % _blood_meshes.size()]
+	decal.material_override = _blood_material
+	decal.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	decal.position = Vector3(world_pos.x, BLOOD_DECAL_Y, world_pos.z)
+	decal.rotation = Vector3(0.0, randf_range(0.0, TAU), 0.0)
+	var size := clampf(scale_mult, 0.35, 2.4) * randf_range(0.85, 1.3)
+	var flat := Vector3(size, 1.0, size * randf_range(0.82, 1.16))
+	decal.scale = flat * 0.88
+	add_child(decal)
+	var pop := create_tween()
+	pop.tween_property(decal, "scale", flat, 0.22).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	_blood_decals.append(decal)
+	while _blood_decals.size() > MAX_BLOOD_DECALS:
+		var oldest: MeshInstance3D = _blood_decals.pop_front()
+		if is_instance_valid(oldest):
+			oldest.queue_free()
+
+
+## Brass casing kicked out of the barrel: sideways and up, gravity, bounces on
+## the Hideout floor (Y = 0.03), spins while flying and settles flat. Pooled at
+## 35; it fades out and is recycled after a few seconds.
+func spawn_shell_casing(origin: Vector3, aim_dir: Vector3) -> void:
+	if _casing_mesh == null or _casing_material == null:
+		_build_casing_resources()
+	var direction := _safe_dir(aim_dir)
+	var casing := MeshInstance3D.new()
+	casing.name = "ShellCasing"
+	casing.mesh = _casing_mesh
+	var material := _casing_material.duplicate() as StandardMaterial3D
+	casing.material_override = material
+	casing.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	casing.position = Vector3(origin.x, maxf(origin.y, CASING_FLOOR_Y + 0.02), origin.z)
+	casing.rotation = Vector3(randf_range(0.0, TAU), randf_range(0.0, TAU), randf_range(0.0, TAU))
+	add_child(casing)
+
+	var side := direction.cross(Vector3.UP)
+	if side.length_squared() < 0.001:
+		side = Vector3.RIGHT
+	side = side.normalized()
+	if randf() < 0.5:
+		side = -side
+	var velocity: Vector3 = side * randf_range(1.2, 2.7) \
+		+ Vector3.UP * randf_range(1.5, 3.1) \
+		+ direction * randf_range(-0.5, 0.7)
+	_shell_casings.append({
+		"node": casing,
+		"material": material,
+		"velocity": velocity,
+		"spin": Vector3(randf_range(-17.0, 17.0), randf_range(-13.0, 13.0),
+			randf_range(-17.0, 17.0)),
+		"life": CASING_LIFE,
+		"resting": false,
+	})
+	while _shell_casings.size() > MAX_SHELL_CASINGS:
+		var stale: Dictionary = _shell_casings.pop_front()
+		var stale_node := stale["node"] as MeshInstance3D
+		if stale_node != null and is_instance_valid(stale_node):
+			stale_node.queue_free()
+
+
+func _build_blood_resources() -> void:
+	_blood_material = StandardMaterial3D.new()
+	_blood_material.albedo_color = Color(0.24, 0.02, 0.03, 0.94)
+	_blood_material.roughness = 0.16
+	_blood_material.metallic = 0.08
+	_blood_material.metallic_specular = 0.7
+	_blood_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_blood_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_blood_material.disable_receive_shadows = true
+	_blood_material.render_priority = 1
+	_blood_meshes.clear()
+	for variant in BLOOD_MESH_VARIANTS:
+		_blood_meshes.append(_build_blood_mesh(variant))
+
+
+func _build_blood_mesh(variant: int) -> ArrayMesh:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 9127 + variant * 733
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	surface.set_normal(Vector3.UP)
+	var points := 22 + variant * 2
+	var base_radius := rng.randf_range(0.26, 0.36)
+	var lobe_a := rng.randf_range(0.07, 0.14)
+	var lobe_b := rng.randf_range(0.04, 0.09)
+	var freq_a := float(rng.randi_range(2, 3))
+	var freq_b := float(rng.randi_range(5, 7))
+	var phase_a := rng.randf_range(0.0, TAU)
+	var phase_b := rng.randf_range(0.0, TAU)
+	var outline: Array[Vector3] = []
+	for index in points:
+		var angle := TAU * float(index) / float(points)
+		var radius := base_radius
+		radius += lobe_a * sin(angle * freq_a + phase_a)
+		radius += lobe_b * cos(angle * freq_b + phase_b)
+		radius += rng.randf_range(-0.022, 0.022)
+		outline.append(Vector3(cos(angle) * radius, 0.0, sin(angle) * radius))
+	for index in points:
+		surface.add_vertex(Vector3.ZERO)
+		surface.add_vertex(outline[(index + 1) % points])
+		surface.add_vertex(outline[index])
+	_add_blood_droplets(surface, rng, base_radius)
+	return surface.commit()
+
+
+func _add_blood_droplets(surface: SurfaceTool, rng: RandomNumberGenerator,
+		base_radius: float) -> void:
+	var droplets := rng.randi_range(5, 9)
+	for index in droplets:
+		var angle := rng.randf_range(0.0, TAU)
+		var spread := rng.randf_range(0.06, 0.44)
+		var reach := base_radius + spread
+		var center := Vector3(cos(angle) * reach, 0.0, sin(angle) * reach)
+		var size := rng.randf_range(0.05, 0.085) * clampf(1.0 - spread * 1.5, 0.3, 1.0)
+		var segments := 7
+		for segment in segments:
+			var a0 := TAU * float(segment) / float(segments)
+			var a1 := TAU * float(segment + 1) / float(segments)
+			var jitter := rng.randf_range(0.8, 1.15)
+			var p0 := center + Vector3(cos(a0) * size * jitter, 0.0, sin(a0) * size * jitter)
+			var p1 := center + Vector3(cos(a1) * size, 0.0, sin(a1) * size)
+			surface.add_vertex(center)
+			surface.add_vertex(p1)
+			surface.add_vertex(p0)
+
+
+func _build_casing_resources() -> void:
+	_casing_mesh = CylinderMesh.new()
+	_casing_mesh.height = 0.026
+	_casing_mesh.top_radius = 0.0062
+	_casing_mesh.bottom_radius = 0.0068
+	_casing_mesh.radial_segments = 8
+	_casing_mesh.rings = 1
+	_casing_material = StandardMaterial3D.new()
+	_casing_material.albedo_color = Color(0.8, 0.63, 0.26, 1.0)
+	_casing_material.metallic = 0.75
+	_casing_material.roughness = 0.28
+	_casing_material.metallic_specular = 0.75
+	_casing_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_casing_material.emission_enabled = true
+	_casing_material.emission = Color(0.3, 0.21, 0.07)
+	_casing_material.emission_energy_multiplier = 0.45
+
+
+func _update_shell_casings(delta: float) -> void:
+	var index := _shell_casings.size() - 1
+	while index >= 0:
+		var entry: Dictionary = _shell_casings[index]
+		var casing := entry["node"] as MeshInstance3D
+		if casing == null or not is_instance_valid(casing):
+			_shell_casings.remove_at(index)
+			index -= 1
+			continue
+		var velocity: Vector3 = entry["velocity"]
+		var spin: Vector3 = entry["spin"]
+		if not bool(entry["resting"]):
+			velocity.y += CASING_GRAVITY * delta
+			casing.position += velocity * delta
+			casing.rotation += spin * delta
+			if casing.position.y <= CASING_FLOOR_Y:
+				casing.position.y = CASING_FLOOR_Y
+				if absf(velocity.y) > 0.55:
+					velocity.y = -velocity.y * 0.38
+					velocity.x *= 0.66
+					velocity.z *= 0.66
+					spin *= 0.55
+				else:
+					velocity = Vector3(velocity.x * 0.7, 0.0, velocity.z * 0.7)
+					spin *= 0.3
+					if velocity.length() < 0.35:
+						velocity = Vector3.ZERO
+						entry["resting"] = true
+		else:
+			casing.rotation.x = lerp_angle(casing.rotation.x, PI * 0.5, minf(1.0, delta * 6.0))
+			spin = spin.lerp(Vector3.ZERO, minf(1.0, delta * 4.0))
+			casing.rotation.y += spin.y * delta
+		entry["velocity"] = velocity
+		entry["spin"] = spin
+		var life := float(entry["life"]) - delta
+		entry["life"] = life
+		if life <= 0.0:
+			casing.queue_free()
+			_shell_casings.remove_at(index)
+			index -= 1
+			continue
+		if life < 0.6:
+			var material := entry["material"] as StandardMaterial3D
+			if material != null:
+				material.albedo_color.a = clampf(life / 0.6, 0.0, 1.0)
+		index -= 1

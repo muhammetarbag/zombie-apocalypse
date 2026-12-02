@@ -554,6 +554,210 @@ func _verify_v5_features() -> void:
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(settings_path))
 
 
+func _find_skeleton_in(node: Node) -> Skeleton3D:
+	if node is Skeleton3D:
+		return node as Skeleton3D
+	for child in node.get_children():
+		var found := _find_skeleton_in(child)
+		if found != null:
+			return found
+	return null
+
+
+func _find_anim_player_in(node: Node) -> AnimationPlayer:
+	if node is AnimationPlayer:
+		return node as AnimationPlayer
+	for child in node.get_children():
+		var found := _find_anim_player_in(child)
+		if found != null:
+			return found
+	return null
+
+
+func _verify_v6_graphics() -> void:
+	# 1. Level 1: 3 WebGL2-safe custom shaders
+	var shader_paths := [
+		"res://assets/shaders/wet_puddle.gdshader",
+		"res://assets/shaders/light_shaft.gdshader",
+		"res://assets/shaders/screen_post.gdshader",
+	]
+	for sp in shader_paths:
+		_check(_asset_exists(sp), "v6: Shader exists: " + sp)
+		var sh := load(sp) as Shader
+		_check(sh != null and not sh.code.is_empty(), "v6: Shader loaded with non-empty code: " + sp)
+		var smat := ShaderMaterial.new()
+		smat.shader = sh
+		_check(smat.shader == sh, "v6: ShaderMaterial bound: " + sp)
+
+	# 2. Level 3: 12 Poly Haven PBR textures + 10 PBR .glb props + CREDITS.txt
+	var pbr_textures := [
+		"res://assets/textures/pbr_asphalt_albedo.jpg",
+		"res://assets/textures/pbr_asphalt_normal.png",
+		"res://assets/textures/pbr_asphalt_roughness.jpg",
+		"res://assets/textures/pbr_concrete_albedo.jpg",
+		"res://assets/textures/pbr_concrete_normal.png",
+		"res://assets/textures/pbr_concrete_roughness.jpg",
+		"res://assets/textures/pbr_wood_albedo.jpg",
+		"res://assets/textures/pbr_wood_normal.png",
+		"res://assets/textures/pbr_wood_roughness.jpg",
+		"res://assets/textures/pbr_metal_albedo.jpg",
+		"res://assets/textures/pbr_metal_normal.png",
+		"res://assets/textures/pbr_metal_roughness.jpg",
+	]
+	for tex_path in pbr_textures:
+		_check(_asset_exists(tex_path), "v6: Poly Haven PBR texture exists: " + tex_path)
+
+	var pbr_props := [
+		"pbr_barrel_stove.glb",
+		"pbr_barrel.glb",
+		"pbr_ammo_box.glb",
+		"pbr_medical_box.glb",
+		"pbr_jerrycan.glb",
+		"pbr_storage_cart.glb",
+		"pbr_road_barrier.glb",
+		"pbr_covered_car.glb",
+		"pbr_dead_tree.glb",
+		"pbr_cement_bags.glb",
+	]
+	for prop_name in pbr_props:
+		var prop_path: String = "res://assets/models/pbr/" + String(prop_name)
+		_check(_asset_exists(prop_path), "v6: PBR prop GLB exists: " + String(prop_name))
+		var prop_scene := load(prop_path) as PackedScene
+		_check(prop_scene != null, "v6: PBR prop GLB loads as PackedScene: " + String(prop_name))
+
+	for credits_path in ["res://assets/models/pbr/CREDITS.txt", "res://assets/models/chars/CREDITS.txt"]:
+		_check(_asset_exists(credits_path), "v6: CREDITS.txt exists: " + credits_path)
+		if FileAccess.file_exists(credits_path):
+			var cf := FileAccess.open(credits_path, FileAccess.READ)
+			_check(cf != null and cf.get_length() > 50, "v6: CREDITS.txt is non-empty: " + credits_path)
+			if cf != null:
+				cf.close()
+
+	# 3. Level 2: 7 rigged 3D character GLBs (Skeleton3D + AnimationPlayer + expected animations)
+	var char_specs := {
+		"res://assets/models/chars/char_player.glb": ["Idle", "Walk", "Melee"],
+		"res://assets/models/chars/char_ally.glb": ["Idle", "Walk", "Fire"],
+		"res://assets/models/chars/zombie_walker.glb": ["Walk", "Attack", "Hit", "Death"],
+		"res://assets/models/chars/zombie_runner.glb": ["Run", "Attack", "Hit", "Death"],
+		"res://assets/models/chars/zombie_brute.glb": ["Walk", "Attack", "Hit", "Death"],
+		"res://assets/models/chars/zombie_spitter.glb": ["Walk", "Attack", "Hit", "Death"],
+		"res://assets/models/chars/zombie_bloater.glb": ["Walk", "Attack", "Hit", "Death"],
+	}
+	for glb_path in char_specs.keys():
+		_check(_asset_exists(glb_path), "v6: Rigged char GLB exists: " + glb_path)
+		var packed := load(glb_path) as PackedScene
+		_check(packed != null, "v6: Rigged char GLB loads as PackedScene: " + glb_path)
+		if packed != null:
+			var inst := packed.instantiate()
+			_check(inst is Node3D, "v6: Rigged char GLB instantiates as Node3D: " + glb_path)
+			if inst != null:
+				var skel := _find_skeleton_in(inst)
+				_check(skel != null and skel.get_bone_count() > 0, "v6: Skeleton3D with bones present: " + glb_path)
+				var ap := _find_anim_player_in(inst)
+				_check(ap != null, "v6: AnimationPlayer present: " + glb_path)
+				if ap != null:
+					var expected_anims: Array = char_specs[glb_path]
+					for anim_name in expected_anims:
+						_check(ap.has_animation(String(anim_name)), "v6: Animation '%s' present in %s" % [String(anim_name), glb_path])
+				inst.queue_free()
+
+	# 4. Player / Ally / 5 Zombie 3D rig + animation transitions
+	var player_s := load("res://scripts/entities/player.gd") as GDScript
+	if player_s != null:
+		var p: Node3D = player_s.new() as Node3D
+		if p != null:
+			root.add_child(p)
+			p.call("setup")
+			_check(p.get("_char_root") is Node3D, "v6: Player _char_root 3D rig built")
+			_check(p.get("_char_anim") is AnimationPlayer, "v6: Player _char_anim AnimationPlayer bound")
+			_check(str(p.get("_char_state")).ends_with("Idle"), "v6: Player initial char state is Idle")
+			p.call("_play_char_state", "Walk", 1.0)
+			_check(str(p.get("_char_state")).ends_with("Walk"), "v6: Player transitions to Walk animation")
+			p.call("_play_char_melee")
+			_check(str(p.get("_char_state")).ends_with("Melee"), "v6: Player transitions to Melee animation")
+			root.remove_child(p)
+			p.queue_free()
+
+	var ally_s := load("res://scripts/entities/ally.gd") as GDScript
+	if ally_s != null:
+		var al: Node3D = ally_s.new() as Node3D
+		if al != null:
+			root.add_child(al)
+			al.call("setup", {"weapon": "rifle", "damage_scale": 1.0}, 0.5)
+			_check(al.get("_grip") is Node3D, "v6: Ally 3D WeaponGrip built")
+			_check(al.call("get_muzzle_pos") is Vector3, "v6: Ally get_muzzle_pos returns Vector3")
+			if al.get("_char_root") != null:
+				_check(al.get("_char_anim") is AnimationPlayer, "v6: Ally 3D rig AnimationPlayer bound")
+			else:
+				_check(al.get("_sprite") is Sprite3D, "v6: Ally body fallback present")
+			al.call("tick_ai", 0.016, [])
+			root.remove_child(al)
+			al.queue_free()
+
+	var zombie_s := load("res://scripts/entities/zombie.gd") as GDScript
+	if zombie_s != null:
+		for zt in ["walker", "runner", "brute", "spitter", "bloater"]:
+			var z: Node3D = zombie_s.new() as Node3D
+			if z != null:
+				root.add_child(z)
+				z.call("setup", zt, Vector3(8.0, 0.0, 0.0), 1.0)
+				_check(z.get("_char_root") is Node3D, "v6: Zombie 3D rig built: " + zt)
+				_check(z.get("_char_anim") is AnimationPlayer, "v6: Zombie AnimationPlayer bound: " + zt)
+				var expected_loco := "Run" if zt == "runner" else "Walk"
+				_check(str(z.get("_char_state")) == expected_loco, "v6: Zombie initial locomotion '%s': %s" % [expected_loco, zt])
+				z.call("_play_char_attack")
+				_check(str(z.get("_char_state")) == "Attack", "v6: Zombie transitions to Attack: " + zt)
+				z.call("_play_char_death")
+				_check(str(z.get("_char_state")) == "Death", "v6: Zombie transitions to Death: " + zt)
+				root.remove_child(z)
+				z.queue_free()
+
+	# 5. VfxManager blood decal + 3D shell casing pools
+	var vfx_s := load("res://scripts/systems/vfx_manager.gd") as GDScript
+	if vfx_s != null:
+		var vfx: Node3D = vfx_s.new() as Node3D
+		if vfx != null:
+			root.add_child(vfx)
+			_check(vfx.has_method("spawn_blood_decal") and vfx.has_method("spawn_shell_casing"), "v6: VfxManager has blood decal & shell casing methods")
+			_check(int(vfx_s.get("MAX_BLOOD_DECALS")) == 60, "v6: VfxManager MAX_BLOOD_DECALS == 60")
+			_check(int(vfx_s.get("MAX_SHELL_CASINGS")) == 35, "v6: VfxManager MAX_SHELL_CASINGS == 35")
+			for i in 65:
+				vfx.call("spawn_blood_decal", Vector3(float(i) * 0.1, 0.0, 0.0), 1.0)
+			var decals: Array = vfx.get("_blood_decals")
+			_check(decals.size() == 60, "v6: VfxManager blood decal pool capped at 60")
+			for i in 40:
+				vfx.call("spawn_shell_casing", Vector3(-2.0, 1.2, 0.0), Vector3.RIGHT)
+			var casings: Array = vfx.get("_shell_casings")
+			_check(casings.size() == 35, "v6: VfxManager shell casing pool capped at 35")
+			vfx.call("_update_shell_casings", 0.05)
+			_check((vfx.get("_shell_casings") as Array).size() <= 35, "v6: VfxManager _update_shell_casings runs cleanly")
+			root.remove_child(vfx)
+			vfx.queue_free()
+
+	# 6. NightBattle PostFxLayer / puddle / light_shaft checks
+	var nb_s := load("res://scripts/scenes/night_battle.gd") as GDScript
+	if nb_s != null:
+		_check(int(nb_s.get("POST_FX_LAYER")) == 5, "v6: NightBattle POST_FX_LAYER == 5")
+		_check(str(nb_s.get("SHADER_WET_PUDDLE")) == "res://assets/shaders/wet_puddle.gdshader", "v6: NightBattle SHADER_WET_PUDDLE constant matches")
+		_check(str(nb_s.get("SHADER_LIGHT_SHAFT")) == "res://assets/shaders/light_shaft.gdshader", "v6: NightBattle SHADER_LIGHT_SHAFT constant matches")
+		_check(str(nb_s.get("SHADER_SCREEN_POST")) == "res://assets/shaders/screen_post.gdshader", "v6: NightBattle SHADER_SCREEN_POST constant matches")
+		var nb: Node3D = nb_s.new() as Node3D
+		if nb != null:
+			_check(nb.has_method("_build_puddles") and nb.has_method("_make_light_shaft") and nb.has_method("_build_post_fx"), "v6: NightBattle has puddle/shaft/postfx builders")
+			var wr := Node3D.new()
+			wr.name = "WorldRoot"
+			nb.add_child(wr)
+			nb.set("_world_root", wr)
+			nb.call("_build_puddles")
+			_check(wr.get_child_count() >= 5, "v6: NightBattle _build_puddles creates >= 5 puddles")
+			var shaft_mat: Variant = nb.call("_make_light_shaft", Vector3(0.0, 4.5, 0.0), Vector3(1.0, 0.0, 0.0), Color.WHITE, 0.28, "VerifyShaft")
+			_check(shaft_mat is ShaderMaterial and wr.get_node_or_null("VerifyShaft") != null, "v6: NightBattle _make_light_shaft creates ShaderMaterial & node")
+			nb.call("_build_post_fx")
+			var post_layer := nb.get_node_or_null("PostFxLayer") as CanvasLayer
+			_check(post_layer != null and post_layer.layer == 5, "v6: NightBattle PostFxLayer mounted at layer 5")
+			nb.queue_free()
+
+
 func _run_all() -> void:
 	_verify_assets()
 	var gd_s := _load_script("res://data/game_data.gd")
@@ -569,3 +773,4 @@ func _run_all() -> void:
 	)
 	_verify_systems_and_scenes()
 	await _verify_v5_features()
+	_verify_v6_graphics()

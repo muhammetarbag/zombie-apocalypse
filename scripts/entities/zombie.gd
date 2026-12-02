@@ -1,13 +1,16 @@
 class_name Zombie
 extends Node3D
 
-## 3D zombie built around the Gemini Neon transparent sprite cutouts. The body
-## sways and lurches while walking, flashes red when hit, pulses cyan while
-## stunned by the electrified barricade and carries a thin 3D health bar.
-## Head and body hit spheres are separate, with the head kept above the torso.
-## The 8-frame animation sheet drives real locomotion: frames 0..5 cycle while
-## the zombie advances at a type-specific cadence and frames 6..7 play the
-## lunge attack, with the static cutout as a fallback when the sheet is absent.
+## 3D zombie. The body is the rigged `zombie_<type>.glb` (`Skeleton3D` +
+## `AnimationPlayer`, feet on Y=0, modeled facing +X so the actor yaws it by PI
+## to face the barricade on -X). Locomotion plays `Walk` (or `Run` for the
+## runner) speed-matched to its actual m/s, the lunge plays `Attack`, damage
+## plays `Hit` with a red/white material flash on per-instance duplicated
+## materials, and death plays `Death` once and holds the crumpled body ~0.75s
+## before removal. Casts real shadows. If the `.glb` is missing from the pack the
+## old Gemini Neon cutout sheet drives the actor instead, so nothing disappears.
+## The hit spheres (`get_head_world_pos`, `get_body_world_pos`, `check_hit`) are
+## untouched math on top of the same `world_height`/`world_radius` stats.
 
 signal died(zombie: Zombie, was_headshot: bool, scrap_reward: int)
 signal spit_projectile(origin: Vector3, target_pos: Vector3, damage: float, speed: float)
@@ -42,6 +45,19 @@ const ANIM_WALK_FPS := {
 	"bloater": 5.5,
 }
 
+## Rigged character model. `zombie_<type>.glb` faces +X, so the actor turns it by
+## PI to face the barricade; every load is guarded by `ResourceLoader.exists`.
+const CHAR_MODEL_PATTERN := "res://assets/models/chars/zombie_%s.glb"
+const CHAR_FACING_YAW := PI
+const CHAR_ANIM_LIB := "char_anims"
+const CHAR_ANIM_WALK := "Walk"
+const CHAR_ANIM_RUN := "Run"
+const CHAR_ANIM_ATTACK := "Attack"
+const CHAR_ANIM_HIT := "Hit"
+const CHAR_ANIM_DEATH := "Death"
+const DEATH_ANIM_TIME := 0.75
+const CHAR_WALK_REF_SPEED := 1.45
+
 var zombie_type: String = "walker"
 var stats: Dictionary = {}
 var hp: float = 70.0
@@ -56,6 +72,12 @@ var anim_sheet_path: String = ""
 
 var _sprite: Sprite3D = null
 var _rim_sprite: Sprite3D = null
+var _char_root: Node3D = null
+var _char_anim: AnimationPlayer = null
+var _char_state: String = ""
+var _char_one_shot_len: float = 0.0
+var _skins: Array = []
+var _skin_active: bool = false
 var _shadow: Node3D = null
 var _bar_root: Node3D = null
 var _bar_fill: MeshInstance3D = null
@@ -122,7 +144,7 @@ func setup(p_type: String, spawn_pos: Vector3, hp_scale: float = 1.0) -> void:
 	_stun_flash = 0.0
 	_lunge = 0.0
 	_walk_phase = randf_range(0.0, TAU)
-	_build_sprite()
+	_build_body()
 	_build_shadow()
 	_build_health_bar()
 	_build_stun_light()
@@ -146,6 +168,8 @@ func take_damage(amount: float, is_headshot: bool = false, knockback: float = 0.
 		_lane_z = clampf(_lane_z, ROAD_MIN_Z, ROAD_MAX_Z)
 	if hp <= 0.0:
 		_die(is_headshot)
+	else:
+		_play_char_hit()
 
 
 func apply_stun(duration: float) -> void:
@@ -216,6 +240,7 @@ func tick_zombie(delta: float, barricade: Node) -> void:
 		if _attack_cd <= 0.0:
 			_attack_cd = _attack_interval
 			_lunge = 1.0
+			_play_char_attack()
 			var spit_speed := clampf(float(stats.get("projectile_speed", 8.0)) * 0.035, 6.0, 26.0)
 			spit_projectile.emit(
 				get_head_world_pos(),
@@ -228,6 +253,7 @@ func tick_zombie(delta: float, barricade: Node) -> void:
 		if _attack_cd <= 0.0:
 			_attack_cd = _attack_interval
 			_lunge = 1.0
+			_play_char_attack()
 			if barricade != null and is_instance_valid(barricade) and barricade.has_method("apply_damage"):
 				barricade.apply_damage(_attack_damage, self, global_position.z)
 			attacked.emit(self, global_position.z)
@@ -264,7 +290,9 @@ func _die(was_headshot: bool) -> void:
 		return
 	is_alive = false
 	hp = 0.0
-	_dead_timer = DEATH_TIME
+	_dead_timer = DEATH_ANIM_TIME if _char_root != null else DEATH_TIME
+	if _char_root != null:
+		_play_char_death()
 	if _sprite != null:
 		_death_rot = _sprite.rotation.z
 	if _rim_sprite != null:
@@ -305,6 +333,9 @@ func _apply_pose() -> void:
 
 
 func _tick_walk_anim(delta: float) -> void:
+	if _char_root != null and is_instance_valid(_char_root):
+		_tick_char_anim(delta)
+		return
 	if not _using_anim_sheet or _sprite == null or not is_instance_valid(_sprite):
 		return
 	if not is_alive:
@@ -329,6 +360,9 @@ func _set_frame(value: int) -> void:
 
 
 func _apply_tint() -> void:
+	if _char_root != null and is_instance_valid(_char_root):
+		_apply_char_tint()
+		return
 	if _sprite == null:
 		return
 	if not is_alive:
@@ -376,6 +410,171 @@ func _apply_stun_light() -> void:
 		return
 	var pulse := 0.5 + 0.5 * sin(_anim_t * 18.0)
 	_stun_light.light_energy = 1.2 + pulse * 1.8
+
+
+func _build_body() -> void:
+	var glb_path := CHAR_MODEL_PATTERN % zombie_type
+	if ResourceLoader.exists(glb_path):
+		var packed := ResourceLoader.load(glb_path)
+		if packed is PackedScene:
+			var inst := (packed as PackedScene).instantiate()
+			if inst is Node3D:
+				_char_root = inst as Node3D
+				_char_root.name = "RiggedBody"
+				_char_root.rotation.y = CHAR_FACING_YAW
+				add_child(_char_root)
+				_setup_char_rig(_char_root)
+				return
+			elif inst != null:
+				inst.queue_free()
+	_build_sprite()
+
+
+func _setup_char_rig(root: Node3D) -> void:
+	_char_anim = null
+	_skins.clear()
+	_skin_active = false
+	var stack: Array[Node] = [root]
+	while not stack.is_empty():
+		var node: Node = stack.pop_back()
+		if node is AnimationPlayer and _char_anim == null:
+			_char_anim = node as AnimationPlayer
+		elif node is MeshInstance3D:
+			var mi := node as MeshInstance3D
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+			_duplicate_mesh_materials(mi)
+		for child in node.get_children():
+			stack.append(child)
+	if _char_anim != null:
+		_configure_char_loops(_char_anim)
+		_play_char_locomotion()
+
+
+func _duplicate_mesh_materials(mi: MeshInstance3D) -> void:
+	var mesh := mi.mesh
+	if mesh == null:
+		return
+	for surf in mesh.get_surface_count():
+		var mat := mi.get_active_material(surf)
+		if mat is StandardMaterial3D:
+			var dup := (mat as StandardMaterial3D).duplicate() as StandardMaterial3D
+			mi.set_surface_override_material(surf, dup)
+			_skins.append({
+				"mat": dup,
+				"base_albedo": dup.albedo_color,
+				"base_em_enabled": dup.emission_enabled,
+				"base_em": dup.emission,
+				"base_em_energy": dup.emission_energy_multiplier,
+			})
+
+
+func _configure_char_loops(ap: AnimationPlayer) -> void:
+	for anim_name in [CHAR_ANIM_WALK, CHAR_ANIM_RUN]:
+		if ap.has_animation(anim_name):
+			var anim := ap.get_animation(anim_name)
+			if anim != null:
+				anim.loop_mode = Animation.LOOP_LINEAR
+	for anim_name in [CHAR_ANIM_ATTACK, CHAR_ANIM_HIT, CHAR_ANIM_DEATH]:
+		if ap.has_animation(anim_name):
+			var anim := ap.get_animation(anim_name)
+			if anim != null:
+				anim.loop_mode = Animation.LOOP_NONE
+
+
+func _play_char_locomotion() -> void:
+	if _char_anim == null or not is_instance_valid(_char_anim):
+		return
+	var target := CHAR_ANIM_RUN if (zombie_type == "runner" and _char_anim.has_animation(CHAR_ANIM_RUN)) else CHAR_ANIM_WALK
+	if not _char_anim.has_animation(target):
+		return
+	var speed_scale := clampf(_speed / CHAR_WALK_REF_SPEED, 0.75, 2.2)
+	if _char_state != target or not _char_anim.is_playing():
+		_char_state = target
+		_char_anim.play(target, 0.12, speed_scale)
+	else:
+		_char_anim.speed_scale = speed_scale
+
+
+func _play_char_attack() -> void:
+	if _char_anim == null or not is_instance_valid(_char_anim) or not is_alive:
+		return
+	if not _char_anim.has_animation(CHAR_ANIM_ATTACK):
+		return
+	_char_state = CHAR_ANIM_ATTACK
+	var anim := _char_anim.get_animation(CHAR_ANIM_ATTACK)
+	_char_one_shot_len = anim.length if anim != null else 0.45
+	_char_anim.play(CHAR_ANIM_ATTACK, 0.08, 1.15)
+
+
+func _play_char_hit() -> void:
+	if _char_anim == null or not is_instance_valid(_char_anim) or not is_alive:
+		return
+	if _char_state == CHAR_ANIM_ATTACK and _char_one_shot_len > 0.0:
+		return
+	if not _char_anim.has_animation(CHAR_ANIM_HIT):
+		return
+	_char_state = CHAR_ANIM_HIT
+	var anim := _char_anim.get_animation(CHAR_ANIM_HIT)
+	_char_one_shot_len = minf(anim.length if anim != null else 0.25, 0.28)
+	_char_anim.play(CHAR_ANIM_HIT, 0.05, 1.35)
+
+
+func _play_char_death() -> void:
+	if _char_anim == null or not is_instance_valid(_char_anim):
+		return
+	_char_state = CHAR_ANIM_DEATH
+	_char_one_shot_len = 0.0
+	if _char_anim.has_animation(CHAR_ANIM_DEATH):
+		_char_anim.play(CHAR_ANIM_DEATH, 0.08, 1.15)
+
+
+func _tick_char_anim(delta: float) -> void:
+	if _char_anim == null or not is_instance_valid(_char_anim) or not is_alive:
+		return
+	if _char_one_shot_len > 0.0:
+		_char_one_shot_len = maxf(0.0, _char_one_shot_len - delta)
+		if _char_one_shot_len > 0.0:
+			return
+	if stun_timer > 0.0:
+		_char_anim.speed_scale = 0.25
+		return
+	if _moving:
+		_play_char_locomotion()
+	elif _char_state != CHAR_ANIM_ATTACK:
+		_play_char_locomotion()
+		_char_anim.speed_scale = 0.35
+
+
+func _apply_char_tint() -> void:
+	var flash_amt := clampf(_flash, 0.0, 1.0)
+	var stun_amt := maxf(0.55 if stun_timer > 0.0 else 0.0, _stun_flash)
+	var active := flash_amt > 0.01 or stun_amt > 0.01
+	if not active and not _skin_active:
+		return
+	_skin_active = active
+	var pulse := 0.5 + 0.5 * sin(_anim_t * 16.0)
+	for entry in _skins:
+		var mat: StandardMaterial3D = entry["mat"]
+		if mat == null:
+			continue
+		if not active:
+			mat.albedo_color = entry["base_albedo"]
+			mat.emission_enabled = bool(entry["base_em_enabled"])
+			mat.emission = entry["base_em"]
+			mat.emission_energy_multiplier = float(entry["base_em_energy"])
+			continue
+		var col: Color = entry["base_albedo"]
+		if flash_amt > 0.01:
+			col = col.lerp(Color(1.0, 0.35, 0.30), flash_amt * 0.75)
+			mat.emission_enabled = true
+			mat.emission = Color(1.0, 0.32, 0.25)
+			mat.emission_energy_multiplier = flash_amt * 1.4
+		if stun_amt > 0.01:
+			col = col.lerp(Color(0.35, 0.95, 1.0), stun_amt * (0.45 + pulse * 0.35))
+			mat.emission_enabled = true
+			mat.emission = Color(0.35, 0.95, 1.0)
+			mat.emission_energy_multiplier = stun_amt * (0.8 + pulse * 0.8)
+		mat.albedo_color = col
 
 
 func _build_sprite() -> void:
@@ -510,6 +709,13 @@ func _clear_rig() -> void:
 		remove_child(child)
 		child.queue_free()
 	_sprite = null
+	_rim_sprite = null
+	_char_root = null
+	_char_anim = null
+	_char_state = ""
+	_char_one_shot_len = 0.0
+	_skins.clear()
+	_skin_active = false
 	_shadow = null
 	_bar_root = null
 	_bar_fill = null

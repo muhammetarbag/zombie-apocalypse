@@ -1,0 +1,21 @@
+Poly Haven CC0 1.0 Universal Assets — Credits
+License: CC0 1.0 Universal (Public Domain Dedication)
+https://creativecommons.org/publicdomain/zero/1.0/
+
+=== 3D Models (assets/models/pbr/) ===
+- pbr_barrel_stove.glb <- Poly Haven ID: barrel_stove | https://polyhaven.com/a/barrel_stove | CC0 (Hideout burn barrel stove)
+- pbr_barrel.glb <- Poly Haven ID: barrel_03 | https://polyhaven.com/a/barrel_03 | CC0 (Rusted steel oil drum)
+- pbr_ammo_box.glb <- Poly Haven ID: ammo_box | https://polyhaven.com/a/ammo_box | CC0 (Military ammo crate)
+- pbr_medical_box.glb <- Poly Haven ID: medical_box | https://polyhaven.com/a/medical_box | CC0 (Hideout medkit box)
+- pbr_jerrycan.glb <- Poly Haven ID: metal_jerrycan | https://polyhaven.com/a/metal_jerrycan | CC0 (Metal fuel jerrycan)
+- pbr_storage_cart.glb <- Poly Haven ID: industrial_storage_cart | https://polyhaven.com/a/industrial_storage_cart | CC0 (Industrial storage cart)
+- pbr_road_barrier.glb <- Poly Haven ID: concrete_road_barrier | https://polyhaven.com/a/concrete_road_barrier | CC0 (Concrete Jersey road barrier)
+- pbr_covered_car.glb <- Poly Haven ID: covered_car | https://polyhaven.com/a/covered_car | CC0 (Abandoned tarp-covered car)
+- pbr_dead_tree.glb <- Poly Haven ID: dead_tree_trunk | https://polyhaven.com/a/dead_tree_trunk | CC0 (Photogrammetry dead tree trunk)
+- pbr_cement_bags.glb <- Poly Haven ID: compost_bags | https://polyhaven.com/a/compost_bags | CC0 (Stacked cement/sandbags)
+
+=== PBR Textures (assets/textures/) ===
+- pbr_asphalt_{albedo.jpg,normal.png,roughness.jpg} <- Poly Haven ID: asphalt_05 | https://polyhaven.com/a/asphalt_05 | CC0 (Scanned Asphalt Surface)
+- pbr_concrete_{albedo.jpg,normal.png,roughness.jpg} <- Poly Haven ID: dirty_concrete | https://polyhaven.com/a/dirty_concrete | CC0 (Weathered Dirty Concrete)
+- pbr_wood_{albedo.jpg,normal.png,roughness.jpg} <- Poly Haven ID: weathered_brown_planks | https://polyhaven.com/a/weathered_brown_planks | CC0 (Weathered Brown Wood Planks)
+- pbr_metal_{albedo.jpg,normal.png,roughness.jpg} <- Poly Haven ID: rust_coarse_01 | https://polyhaven.com/a/rust_coarse_01 | CC0 (Coarse Rusted Metal)
