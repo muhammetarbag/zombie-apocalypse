@@ -11,7 +11,7 @@ const LANE_MAX_Y := 665.0
 const HIDEOUT_BACK_X := -10.5
 const SHELTER_WALL_X := HIDEOUT_BACK_X
 const ALLY_X := -3.4
-const PLAYER_X := -2.3
+const PLAYER_X := -2.55
 const BARRICADE_X := -1.2
 const SPAWN_X := 14.5
 const LANE_MIN_Z := -2.35
@@ -346,6 +346,7 @@ const ZOMBIES: Dictionary = {
 		"projectile_speed": 0.0,
 		"armor": 0.0,
 		"sprite_path": "res://assets/sprites/zombie_walker.png",
+		"anim_sheet_path": "res://assets/sprites/anim/zombie_walker_sheet.png",
 		"world_height": 1.82,
 		"world_radius": 0.42,
 		"world_speed": 1.45,
@@ -374,6 +375,7 @@ const ZOMBIES: Dictionary = {
 		"projectile_speed": 0.0,
 		"armor": 0.0,
 		"sprite_path": "res://assets/sprites/zombie_runner.png",
+		"anim_sheet_path": "res://assets/sprites/anim/zombie_runner_sheet.png",
 		"world_height": 1.68,
 		"world_radius": 0.38,
 		"world_speed": 3.1,
@@ -402,6 +404,7 @@ const ZOMBIES: Dictionary = {
 		"projectile_speed": 0.0,
 		"armor": 0.35,
 		"sprite_path": "res://assets/sprites/zombie_brute.png",
+		"anim_sheet_path": "res://assets/sprites/anim/zombie_brute_sheet.png",
 		"world_height": 2.45,
 		"world_radius": 0.68,
 		"world_speed": 1.05,
@@ -430,6 +433,7 @@ const ZOMBIES: Dictionary = {
 		"projectile_speed": 360.0,
 		"armor": 0.0,
 		"sprite_path": "res://assets/sprites/zombie_spitter.png",
+		"anim_sheet_path": "res://assets/sprites/anim/zombie_spitter_sheet.png",
 		"world_height": 1.78,
 		"world_radius": 0.42,
 		"world_speed": 1.35,
@@ -458,6 +462,7 @@ const ZOMBIES: Dictionary = {
 		"projectile_speed": 0.0,
 		"armor": 0.1,
 		"sprite_path": "res://assets/sprites/zombie_bloater.png",
+		"anim_sheet_path": "res://assets/sprites/anim/zombie_bloater_sheet.png",
 		"world_height": 2.05,
 		"world_radius": 0.58,
 		"world_speed": 1.1,

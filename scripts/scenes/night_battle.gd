@@ -17,15 +17,16 @@ const AIM_PLANE_Y := 1.15
 const BULLET_SPEED := 92.0
 const ROCKET_SPEED := 26.0
 
-## High-angle diagonal isometric camera: Hideout upper-left, angled KAPI gate
-## in center, wide rainy street extending lower-right.
-const CAMERA_POSITION := Vector3(5.8, 11.4, 12.6)
-const CAMERA_TARGET := Vector3(-0.6, 0.35, 0.0)
+## Balanced elevated oblique camera: the warm Hideout camp holds the upper-left,
+## the angled KAPI gate sits just left of centre and the rainy street opens up
+## across the lower-right without the over-twisted diagonal yaw of the first pass.
+const CAMERA_POSITION := Vector3(2.8, 9.4, 13.6)
+const CAMERA_TARGET := Vector3(-0.4, 0.45, 0.0)
 const CAMERA_FOV := 38.0
 
 const HIDEOUT_BACK_X := -10.5
 const ALLY_X := -3.4
-const PLAYER_X := -2.3
+const PLAYER_X := -2.55
 const BARRICADE_X := -1.2
 const SPAWN_X := 14.5
 const LANE_MIN_Z := -2.35
@@ -44,11 +45,31 @@ const MODEL_CARAVAN := "res://assets/models/caravan.glb"
 const MODEL_FIRE_BARREL := "res://assets/models/fire_barrel.glb"
 const MODEL_WORKBENCH := "res://assets/models/workbench.glb"
 const MODEL_BARRELS := "res://assets/models/barrels_cluster.glb"
+const MODEL_WATCHTOWER := "res://assets/models/watchtower.glb"
+const MODEL_CAMP_TENT := "res://assets/models/camp_tent_gear.glb"
+const MODEL_WRECKED_CAR := "res://assets/models/wrecked_car.glb"
+const MODEL_DUMPSTER := "res://assets/models/street_dumpster.glb"
+const MODEL_BUS_STOP := "res://assets/models/bus_stop.glb"
+const MODEL_BARRIERS := "res://assets/models/street_barriers.glb"
+const MODEL_DEAD_TREE := "res://assets/models/dead_tree.glb"
+
+const SETTINGS_PANEL_PATH := "res://scripts/ui/settings_panel.gd"
 
 const FIRE_POSITION := Vector3(-4.8, 0.0, -0.3)
 const FIRE_LIGHT_ENERGY := 3.5
 const FIRE_LIGHT_RANGE := 9.0
 const EMBER_COUNT := 22
+
+## The lookout stands behind the gate line and throws a warm cone down the KAPI
+## throat, so the tower is not just a silhouette but an active guard post.
+const WATCHTOWER_POS := Vector3(-3.6, 0.0, -3.5)
+const WATCHTOWER_HEAD := Vector3(-3.6, 5.05, -3.5)
+const WATCHTOWER_LIGHT_ENERGY := 3.6
+
+## Dim amber four-way hazards on the abandoned wreck at the far kerb.
+const HAZARD_POS := Vector3(5.2, 1.12, -4.1)
+const HAZARD_LIGHT_ENERGY := 1.8
+const HAZARD_RANGE := 4.8
 
 const PANEL_BG := Color(0.03, 0.05, 0.08, 0.9)
 const PANEL_EDGE := Color(0.34, 0.66, 0.8, 0.4)
@@ -68,6 +89,8 @@ var _spawner: WaveSpawner = null
 var _hud: BattleHUD = null
 var _pause_layer: CanvasLayer = null
 var _pause_root: Control = null
+var _settings_layer: CanvasLayer = null
+var _settings_panel: Control = null
 
 var _allies: Array[Ally] = []
 var _zombies: Array[Zombie] = []
@@ -76,6 +99,11 @@ var _lamp_lights: Array[Dictionary] = []
 var _fire_light: OmniLight3D = null
 var _caravan_light: OmniLight3D = null
 var _gate_light: SpotLight3D = null
+var _watchtower_light: SpotLight3D = null
+var _hazard_light: OmniLight3D = null
+var _hazard_material: StandardMaterial3D = null
+var _city_fire_lights: Array[OmniLight3D] = []
+var _city_fire_materials: Array[StandardMaterial3D] = []
 var _flames: Array[MeshInstance3D] = []
 var _embers: Array[Dictionary] = []
 
@@ -120,6 +148,7 @@ func start_night(day: int) -> void:
 	_build_entities()
 	_build_hud()
 	_build_pause_layer()
+	_build_settings_layer()
 
 	AudioManager.start_rain()
 	_running = true
@@ -133,12 +162,16 @@ func start_night(day: int) -> void:
 	if _hud != null:
 		_hud.update_hud(_hud_data())
 		_hud.show_banner("NIGHT %d" % _day, subtitle, 2.8)
+	_sync_cursor()
 
 
 func _exit_tree() -> void:
 	var tree := get_tree()
 	if tree != null:
 		tree.paused = false
+	# Leaving the battle must always hand the OS pointer back, even mid-fight.
+	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+	_show_cursor()
 	AudioManager.stop_rain()
 
 
@@ -164,7 +197,10 @@ func _unhandled_input(event: InputEvent) -> void:
 	if not key.pressed or key.echo:
 		return
 	if key.keycode == KEY_ESCAPE and not _finishing:
-		_set_paused(not get_tree().paused)
+		if _settings_open():
+			_close_settings()
+		else:
+			_set_paused(not get_tree().paused)
 		get_viewport().set_input_as_handled()
 
 
@@ -185,6 +221,7 @@ func _build_world() -> void:
 	_build_ruins()
 	_build_streetlamps()
 	_build_skyline()
+	_build_street_props()
 	_build_street_details()
 	_build_vfx()
 
@@ -478,6 +515,14 @@ func _build_hideout_props() -> void:
 			"fallback": Vector3(1.9, 1.15, 1.3)},
 		{"path": MODEL_BARRELS, "pos": Vector3(-8.8, 0.0, -0.2), "yaw": -58.0,
 			"fallback": Vector3(1.9, 1.15, 1.3)},
+		# Guard post looking straight down the KAPI throat (yaw 34 deg faces the gate).
+		{"path": MODEL_WATCHTOWER, "pos": WATCHTOWER_POS, "yaw": 34.0,
+			"fallback": Vector3(1.9, 5.0, 1.9)},
+		# Tarp lean-to with the solar panel, battery box and rain collector.
+		{"path": MODEL_CAMP_TENT, "pos": Vector3(-8.8, 0.0, 2.2), "yaw": -12.0,
+			"fallback": Vector3(3.4, 1.75, 2.9)},
+		{"path": MODEL_DEAD_TREE, "pos": Vector3(-9.8, 0.0, -3.9), "yaw": 47.0,
+			"fallback": Vector3(1.2, 3.1, 1.2)},
 	]
 	for index in placements.size():
 		var entry: Dictionary = placements[index]
@@ -860,6 +905,51 @@ func _build_skyline() -> void:
 	_world_root.add_child(backdrop)
 
 
+func _build_street_props() -> void:
+	var placements: Array[Dictionary] = [
+		{"path": MODEL_WRECKED_CAR, "pos": Vector3(5.2, 0.0, -4.1), "yaw": 12.0},
+		{"path": MODEL_DUMPSTER, "pos": Vector3(1.6, 0.0, -4.2), "yaw": -24.0},
+		{"path": MODEL_BUS_STOP, "pos": Vector3(9.8, 0.0, -4.3), "yaw": 0.0},
+		{"path": MODEL_BARRIERS, "pos": Vector3(7.5, 0.0, -3.4), "yaw": 8.0},
+		{"path": MODEL_BARRIERS, "pos": Vector3(12.4, 0.0, -3.7), "yaw": -14.0},
+		{"path": MODEL_DEAD_TREE, "pos": Vector3(3.3, 0.0, -4.7), "yaw": 31.0},
+		{"path": MODEL_DEAD_TREE, "pos": Vector3(11.8, 0.0, -4.8), "yaw": -52.0},
+		{"path": MODEL_BARRIERS, "pos": Vector3(3.6, 0.0, 4.4), "yaw": 176.0},
+		{"path": MODEL_BARRIERS, "pos": Vector3(9.2, 0.0, 4.5), "yaw": -172.0},
+	]
+	for index in placements.size():
+		var entry: Dictionary = placements[index]
+		var model := _instantiate_glb(String(entry["path"]))
+		if model == null:
+			continue
+		var anchor := Node3D.new()
+		anchor.name = "StreetProp%d" % index
+		anchor.position = entry["pos"] as Vector3
+		anchor.rotation_degrees = Vector3(0.0, float(entry["yaw"]), 0.0)
+		_world_root.add_child(anchor)
+		anchor.add_child(model)
+
+	_hazard_light = OmniLight3D.new()
+	_hazard_light.name = "WreckHazardLight"
+	_hazard_light.position = HAZARD_POS
+	_hazard_light.light_color = Color(1.0, 0.56, 0.14)
+	_hazard_light.light_energy = HAZARD_LIGHT_ENERGY
+	_hazard_light.omni_range = HAZARD_RANGE
+	_hazard_light.shadow_enabled = false
+	_world_root.add_child(_hazard_light)
+
+	_watchtower_light = SpotLight3D.new()
+	_watchtower_light.name = "WatchtowerSpotlight"
+	_watchtower_light.position = WATCHTOWER_HEAD
+	_watchtower_light.light_color = Color(1.0, 0.88, 0.68)
+	_watchtower_light.light_energy = WATCHTOWER_LIGHT_ENERGY
+	_watchtower_light.spot_range = 16.0
+	_watchtower_light.spot_angle = 44.0
+	_watchtower_light.shadow_enabled = false
+	_world_root.add_child(_watchtower_light)
+	_watchtower_light.look_at(Vector3(BARRICADE_X + 2.0, 0.4, 0.2), Vector3.UP)
+
+
 func _build_street_details() -> void:
 	# Nothing tall or wide lives in the foreground any more: only low kerb
 	# clutter outside the walking lane so the horde path stays fully clear.
@@ -1061,6 +1151,9 @@ func _update_lamp_flicker() -> void:
 		_caravan_light.light_energy = 2.2 * (0.96 + 0.04 * sin(_clock * 1.7))
 	if _gate_light != null and is_instance_valid(_gate_light):
 		_gate_light.light_energy = 4.2 * (0.99 + 0.01 * sin(_clock * 5.1))
+	if _hazard_light != null and is_instance_valid(_hazard_light):
+		var blink_on := fmod(_clock, 1.4) < 0.65
+		_hazard_light.light_energy = HAZARD_LIGHT_ENERGY if blink_on else 0.08
 
 
 func _tick_actors(delta: float) -> void:
@@ -1151,7 +1244,7 @@ func _on_melee_swung(origin: Vector3, range_m: float, damage: float) -> void:
 			zombie.take_damage(damage, false, 2.0)
 			if _vfx != null:
 				_vfx.spawn_blood(body, (body - origin).normalized(), false)
-	AudioManager.play_sfx("melee_swing", 0.08, -2.0)
+	AudioManager.play_sfx("melee", 0.08, -2.0)
 	if _vfx != null:
 		_vfx.add_screen_shake(0.05)
 
@@ -1174,7 +1267,7 @@ func _on_hit_zombie(zombie: Zombie, pos: Vector3, damage: float, is_headshot: bo
 	else:
 		_spawn_popup(zombie.get_body_world_pos() + Vector3.UP * 0.25,
 			"%d" % int(round(damage)), Color(0.90, 0.93, 0.97))
-		AudioManager.play_sfx("flesh_hit", 0.12, -4.0)
+		AudioManager.play_sfx("zombie_hit", 0.12, -4.0)
 
 
 func _on_rocket_exploded(pos: Vector3, radius: float, damage: float) -> void:
@@ -1239,7 +1332,7 @@ func _on_zombie_died(zombie: Zombie, was_headshot: bool, scrap_reward: int) -> v
 	GameState.total_kills += 1
 	if scrap_reward > 0:
 		GameState.add_scrap(scrap_reward)
-	AudioManager.play_sfx("zombie_die", 0.12, -3.0)
+	AudioManager.play_sfx("zombie_hit", 0.14, -4.0)
 
 
 func _on_spit_projectile(origin: Vector3, target_pos: Vector3, damage: float,
@@ -1258,7 +1351,7 @@ func _on_acid_hit_barricade(pos: Vector3, damage: float) -> void:
 		_barricade.apply_damage(damage, null, pos.z)
 	if _vfx != null:
 		_vfx.spawn_barricade_sparks(pos, false)
-	AudioManager.play_sfx("acid_splash", 0.12, -3.0)
+	AudioManager.play_sfx("barricade_hit", 0.12, -3.0)
 
 
 func _on_barricade_damaged(hp_value: float, max_hp_value: float, hit_pos: Vector3) -> void:
@@ -1322,7 +1415,7 @@ func _on_reload_finished() -> void:
 
 
 func _on_dry_fired() -> void:
-	AudioManager.play_sfx("empty_click", 0.05, -1.0)
+	AudioManager.play_sfx("dry_fire", 0.05, -1.0)
 	if _hud != null:
 		_hud.show_banner("NO AMMO", "PRESS R TO RELOAD", 0.7)
 
@@ -1330,7 +1423,7 @@ func _on_dry_fired() -> void:
 func _on_weapon_swapped(_slot_index: int, _weapon_id: String) -> void:
 	_reload_time_left = 0.0
 	_reload_duration = 0.0
-	AudioManager.play_sfx("weapon_swap", 0.08, -4.0)
+	AudioManager.play_sfx("reload", 0.10, -6.0)
 
 
 # --------------------------------------------------------------- night flow
@@ -1352,11 +1445,12 @@ func _finish_victory() -> void:
 		return
 	_finishing = true
 	_running = false
+	_show_cursor()
 	if _hud != null:
 		_hud.show_banner("NIGHT %d HELD" % _day,
 			"%d KILLS  -  %d HEADSHOTS  -  %d SCRAP" % [_kills, _headshots, _scrap_earned],
 			2.6)
-	AudioManager.play_sfx("night_survived", 0.04, -2.0)
+	AudioManager.play_sfx("wave_horn", 0.04, -3.0)
 	await get_tree().create_timer(3.0).timeout
 	AudioManager.stop_rain()
 	night_survived.emit(_kills, _headshots, _scrap_earned)
@@ -1367,11 +1461,12 @@ func _finish_defeat() -> void:
 		return
 	_finishing = true
 	_running = false
+	_show_cursor()
 	if _vfx != null:
 		_vfx.add_screen_shake(0.9)
 	if _hud != null:
 		_hud.show_banner("THE BARRICADE FELL", "NIGHT %d IS LOST" % _day, 2.6)
-	AudioManager.play_sfx("shelter_fallen", 0.0, 0.0)
+	AudioManager.play_sfx("wave_horn", 0.02, -2.0)
 	await get_tree().create_timer(2.4).timeout
 	AudioManager.stop_rain()
 	shelter_fallen.emit()
@@ -1380,9 +1475,68 @@ func _finish_defeat() -> void:
 func _set_paused(paused: bool) -> void:
 	get_tree().paused = paused
 	if _pause_root != null:
-		_pause_root.visible = paused
-	if _hud != null:
-		_hud.set_cursor_visible(paused)
+		_pause_root.visible = paused and not _settings_open()
+	_sync_cursor()
+
+
+func _build_settings_layer() -> void:
+	_settings_layer = CanvasLayer.new()
+	_settings_layer.name = "SettingsLayer"
+	_settings_layer.layer = 30
+	_settings_layer.process_mode = Node.PROCESS_MODE_ALWAYS
+	add_child(_settings_layer)
+	_settings_panel = null
+
+
+func _settings_open() -> bool:
+	return _settings_panel != null and is_instance_valid(_settings_panel)
+
+
+func _open_settings() -> void:
+	if _settings_open():
+		return
+	if not ResourceLoader.exists(SETTINGS_PANEL_PATH):
+		return
+	var script_res := load(SETTINGS_PANEL_PATH) as GDScript
+	if script_res == null:
+		return
+	var panel: Node = script_res.new()
+	if not (panel is Control):
+		if panel != null:
+			panel.queue_free()
+		return
+	get_tree().paused = true
+	if _pause_root != null:
+		_pause_root.visible = false
+	_settings_panel = panel as Control
+	if _settings_panel.has_signal("closed"):
+		_settings_panel.connect("closed", _close_settings)
+	add_child(_settings_panel)
+	_show_cursor()
+
+
+func _close_settings() -> void:
+	if _settings_panel != null and is_instance_valid(_settings_panel):
+		_settings_panel.queue_free()
+	_settings_panel = null
+	if _pause_root != null:
+		_pause_root.visible = false
+	get_tree().paused = false
+	_sync_cursor()
+
+
+func _show_cursor() -> void:
+	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+	if _hud != null and is_instance_valid(_hud):
+		_hud.set_cursor_visible(true)
+
+
+func _sync_cursor() -> void:
+	var tree := get_tree()
+	var menu_visible := (not _running) or _finishing or _settings_open() or (tree != null and tree.paused)
+	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE if menu_visible else Input.MOUSE_MODE_HIDDEN)
+	if _hud != null and is_instance_valid(_hud):
+		_hud.set_cursor_visible(menu_visible)
 
 
 func _restart_night() -> void:
@@ -1406,6 +1560,8 @@ func _build_hud() -> void:
 	_hud.name = "BattleHUD"
 	_hud.process_mode = Node.PROCESS_MODE_ALWAYS
 	add_child(_hud)
+	if _hud.has_signal("settings_requested"):
+		_hud.connect("settings_requested", _open_settings)
 	_hud.set_cursor_visible(false)
 
 
@@ -1536,6 +1692,7 @@ func _build_pause_layer() -> void:
 	column.add_child(status)
 
 	column.add_child(_pause_button("RESUME", func() -> void: _set_paused(false), true))
+	column.add_child(_pause_button("SETTINGS", _open_settings, false))
 	column.add_child(_pause_button("RESTART NIGHT", _restart_night, false))
 	column.add_child(_pause_button("MAIN MENU", _return_to_title, false))
 

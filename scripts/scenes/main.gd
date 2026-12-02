@@ -9,6 +9,7 @@ const TITLE_BG_PNG := "res://assets/art/bg_title.png"
 const NIGHT_BG_JPG := "res://assets/art/bg_night_street.jpg"
 const NIGHT_BG_PNG := "res://assets/art/bg_night_street.png"
 const MAX_WIDTH := 660.0
+const SETTINGS_PANEL_SCRIPT := preload("res://scripts/ui/settings_panel.gd")
 
 const TEXT_MAIN := Color(0.90, 0.95, 0.99, 1.0)
 const TEXT_DIM := Color(0.58, 0.68, 0.76, 1.0)
@@ -17,6 +18,7 @@ const DANGER := Color(0.95, 0.36, 0.30, 1.0)
 const COLD := Color(0.55, 0.76, 0.92, 1.0)
 
 var _battle: NightBattle = null
+var _settings_panel: Control = null
 
 
 func _ready() -> void:
@@ -24,6 +26,11 @@ func _ready() -> void:
 
 
 func show_title() -> void:
+	_show_title()
+
+
+func _show_title() -> void:
+	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 	_clear_screen()
 	var screen := _new_screen(TITLE_BG_JPG)
 	var column := _menu_column(screen)
@@ -46,6 +53,7 @@ func show_title() -> void:
 	_menu_button(column, "NEW GAME", _start_new_game, true)
 	var continue_button := _menu_button(column, "CONTINUE", _continue_game, false)
 	continue_button.disabled = not GameState.has_save()
+	_menu_button(column, "SETTINGS", _open_settings, false)
 	_menu_button(column, "QUIT", _quit_game, false)
 	_spacer(column, 12)
 	_subheading(column, "W/S MOVE   AIM MOUSE   FIRE LMB   RELOAD R   SWAP Q   MELEE SPACE   PAUSE ESC",
@@ -53,6 +61,11 @@ func show_title() -> void:
 
 
 func show_workshop() -> void:
+	_show_workshop()
+
+
+func _show_workshop() -> void:
+	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 	_clear_screen()
 	var workshop := PrepWorkshop.new()
 	workshop.name = "PrepWorkshop"
@@ -101,6 +114,7 @@ func _on_shelter_fallen() -> void:
 
 func _show_victory(kills: int, headshots: int, scrap_earned: int,
 		show_last_stand: bool = true) -> void:
+	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 	_clear_screen()
 	var screen := _new_screen(TITLE_BG_JPG)
 	var column := _menu_column(screen)
@@ -117,6 +131,7 @@ func _show_victory(kills: int, headshots: int, scrap_earned: int,
 			% [GameState.total_kills, GameState.total_headshots, GameState.scrap])
 	_spacer(column, 20)
 	_menu_button(column, "CONTINUE ENDLESS MODE", _start_endless, true)
+	_menu_button(column, "SETTINGS", _open_settings, false)
 	_menu_button(column, "MAIN MENU", show_title, false)
 
 
@@ -126,6 +141,7 @@ func _start_endless() -> void:
 
 
 func _show_game_over() -> void:
+	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 	_clear_screen()
 	var screen := _new_screen(TITLE_BG_JPG)
 	var column := _menu_column(screen)
@@ -136,6 +152,7 @@ func _show_game_over() -> void:
 		+ "Scrap banked: %d   -   Kills: %d" % [GameState.scrap, GameState.total_kills])
 	_spacer(column, 20)
 	_menu_button(column, "RETRY NIGHT %d" % GameState.day, _retry_night, true)
+	_menu_button(column, "SETTINGS", _open_settings, false)
 	_menu_button(column, "MAIN MENU", show_title, false)
 
 
@@ -144,6 +161,24 @@ func _retry_night() -> void:
 		GameState.barricade_hp = GameState.barricade_max_hp
 	GameState.save_game()
 	_start_battle()
+
+
+func _open_settings() -> void:
+	if _settings_panel != null and is_instance_valid(_settings_panel):
+		_settings_panel.show()
+		return
+	var panel: Control = SETTINGS_PANEL_SCRIPT.new()
+	panel.name = "SettingsPanel"
+	add_child(panel)
+	panel.closed.connect(_on_settings_closed.bind(panel))
+	_settings_panel = panel
+
+
+func _on_settings_closed(panel: Control) -> void:
+	if _settings_panel == panel:
+		_settings_panel = null
+	if is_instance_valid(panel):
+		panel.queue_free()
 
 
 func _quit_game() -> void:
@@ -164,6 +199,7 @@ func _status_line() -> String:
 
 func _clear_screen() -> void:
 	_battle = null
+	_settings_panel = null
 	for child in get_children():
 		remove_child(child)
 		child.queue_free()

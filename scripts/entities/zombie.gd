@@ -5,6 +5,9 @@ extends Node3D
 ## sways and lurches while walking, flashes red when hit, pulses cyan while
 ## stunned by the electrified barricade and carries a thin 3D health bar.
 ## Head and body hit spheres are separate, with the head kept above the torso.
+## The 8-frame animation sheet drives real locomotion: frames 0..5 cycle while
+## the zombie advances at a type-specific cadence and frames 6..7 play the
+## lunge attack, with the static cutout as a fallback when the sheet is absent.
 
 signal died(zombie: Zombie, was_headshot: bool, scrap_reward: int)
 signal spit_projectile(origin: Vector3, target_pos: Vector3, damage: float, speed: float)
@@ -13,6 +16,20 @@ signal exploded(pos: Vector3, radius: float, damage: float, source_zombie: Zombi
 const HEALTH_BAR_WIDTH := 0.92
 const BAR_OFFSET_Y := 0.24
 const DEATH_TIME := 0.9
+
+const ANIM_SHEET_PATTERN := "res://assets/sprites/anim/zombie_%s_sheet.png"
+const ANIM_SHEET_FRAMES := 8
+const ANIM_WALK_FRAMES := 6
+const ANIM_ATTACK_START := 6
+const ANIM_ATTACK_SWITCH := 0.62
+const ANIM_LUNGE_THRESHOLD := 0.25
+const ANIM_WALK_FPS := {
+	"walker": 6.5,
+	"runner": 13.0,
+	"brute": 5.0,
+	"spitter": 7.5,
+	"bloater": 5.5,
+}
 
 var zombie_type: String = "walker"
 var stats: Dictionary = {}
@@ -24,6 +41,7 @@ var stun_timer: float = 0.0
 var world_height: float = 1.82
 var world_radius: float = 0.42
 var sprite_path: String = ""
+var anim_sheet_path: String = ""
 
 var _sprite: Sprite3D = null
 var _shadow: Node3D = null
@@ -38,6 +56,10 @@ var _attack_damage: float = 12.0
 var _attack_range: float = 0.75
 var _walk_phase: float = 0.0
 var _anim_t: float = 0.0
+var _using_anim_sheet: bool = false
+var _walk_fps: float = 6.5
+var _anim_accum: float = 0.0
+var _moving: bool = false
 var _flash: float = 0.0
 var _stun_flash: float = 0.0
 var _lunge: float = 0.0
@@ -60,6 +82,10 @@ func setup(p_type: String, spawn_pos: Vector3, hp_scale: float = 1.0) -> void:
 	world_height = float(stats.get("world_height", 1.82))
 	world_radius = float(stats.get("world_radius", 0.42))
 	sprite_path = String(stats.get("sprite_path", ""))
+	anim_sheet_path = String(stats.get("anim_sheet_path", ANIM_SHEET_PATTERN % zombie_type))
+	_walk_fps = float(ANIM_WALK_FPS.get(zombie_type, 6.5))
+	_anim_accum = 0.0
+	_moving = false
 	_speed = float(stats.get("world_speed", 1.45))
 	_attack_interval = maxf(0.2, float(stats.get("attack_interval", 1.1)))
 	_attack_damage = float(stats.get("attack_damage", 12.0))
@@ -90,7 +116,7 @@ func take_damage(amount: float, is_headshot: bool = false, knockback: float = 0.
 		applied *= 1.0 - clampf(float(stats.get("armor", 0.0)), 0.0, 0.85)
 	hp = maxf(0.0, hp - applied)
 	_flash = 1.0
-	_lunge = maxf(_lunge, 0.35 if is_headshot else 0.20)
+	_lunge = maxf(_lunge, 0.22 if is_headshot else 0.14)
 	_apply_bar()
 	if knockback > 0.0:
 		position.x = minf(GameData.SPAWN_X, position.x + knockback * 0.06)
@@ -141,6 +167,7 @@ func tick_zombie(delta: float, barricade: Node) -> void:
 	if stun_timer > 0.0:
 		stun_timer = maxf(0.0, stun_timer - delta)
 		_walk_phase += delta * 9.0
+		_moving = false
 		return
 
 	var barricade_x := GameData.BARRICADE_X
@@ -151,6 +178,7 @@ func tick_zombie(delta: float, barricade: Node) -> void:
 	if ranged:
 		stop_x = barricade_x + _attack_range + world_radius
 	var moving := position.x > stop_x + 0.01
+	_moving = moving
 	if moving:
 		position.x = maxf(stop_x, position.x - _speed * delta)
 		position.z = lerpf(position.z, 0.0, clampf(delta * 1.2, 0.0, 1.0))
@@ -188,6 +216,7 @@ func _process(delta: float) -> void:
 			queue_free()
 			return
 	_apply_pose()
+	_tick_walk_anim(delta)
 	_apply_tint()
 	_apply_bar()
 	_apply_stun_light()
@@ -234,6 +263,28 @@ func _apply_pose() -> void:
 	_sprite.rotation.z = sway - _lunge * 0.10
 	_sprite.position.y = walking * (0.02 + _speed * 0.010) - _lunge * 0.04
 	_sprite.position.x = -_lunge * 0.08
+
+
+func _tick_walk_anim(delta: float) -> void:
+	if not _using_anim_sheet or _sprite == null or not is_instance_valid(_sprite):
+		return
+	if not is_alive:
+		return
+	if _lunge > ANIM_LUNGE_THRESHOLD:
+		_set_frame(ANIM_ATTACK_START + (0 if _lunge > ANIM_ATTACK_SWITCH else 1))
+		return
+	if _moving and stun_timer <= 0.0:
+		_anim_accum = fmod(_anim_accum + delta * _walk_fps, float(ANIM_WALK_FRAMES))
+		_set_frame(int(_anim_accum) % ANIM_WALK_FRAMES)
+		return
+	_anim_accum = 0.0
+	_set_frame(0)
+
+
+func _set_frame(value: int) -> void:
+	if _sprite == null or not is_instance_valid(_sprite) or _sprite.frame == value:
+		return
+	_sprite.frame = value
 
 
 func _apply_tint() -> void:
@@ -287,13 +338,22 @@ func _apply_stun_light() -> void:
 
 
 func _build_sprite() -> void:
-	var texture := _load_texture(sprite_path)
+	var sheet := _load_texture(anim_sheet_path)
+	_using_anim_sheet = sheet != null
+	var texture := sheet
+	if texture == null:
+		texture = _load_texture(sprite_path)
+		if texture != null:
+			push_warning("Zombie: %s missing, falling back to %s" % [anim_sheet_path, sprite_path])
 	if texture == null:
 		push_warning("Zombie: sprite not found at %s" % sprite_path)
 		return
 	var sprite := Sprite3D.new()
 	sprite.name = "Body"
 	sprite.texture = texture
+	sprite.hframes = ANIM_SHEET_FRAMES if _using_anim_sheet else 1
+	sprite.vframes = 1
+	sprite.frame = 0
 	sprite.pixel_size = world_height / float(maxi(1, texture.get_height()))
 	sprite.offset = Vector2(0.0, float(texture.get_height()) * 0.5)
 	sprite.centered = true

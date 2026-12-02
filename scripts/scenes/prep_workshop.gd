@@ -17,6 +17,7 @@ const BACKDROP_PNG := "res://assets/art/bg_night_street.png"
 const TITLE_BACKDROP_JPG := "res://assets/art/bg_title.jpg"
 const REPAIR_RATIO := 0.25
 const REPAIR_BASE_COST := 12
+const SETTINGS_PANEL_SCRIPT := preload("res://scripts/ui/settings_panel.gd")
 
 const TEXT_MAIN := Color(0.88, 0.94, 0.98, 1.0)
 const TEXT_DIM := Color(0.56, 0.66, 0.74, 1.0)
@@ -31,10 +32,12 @@ var _barricade_body: VBoxContainer = null
 var _survivor_body: VBoxContainer = null
 var _weapon_list: VBoxContainer = null
 var _defend_button: Button = null
+var _settings_panel: Control = null
 var _refresh_queued: bool = false
 
 
 func _ready() -> void:
+	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	_build_backdrop()
 	_build_layout()
@@ -126,6 +129,17 @@ func _build_header() -> Control:
 	_night_label.add_theme_font_size_override("font_size", 12)
 	_night_label.add_theme_color_override("font_color", TEXT_DIM)
 	readout.add_child(_night_label)
+
+	var settings_button := Button.new()
+	settings_button.text = "SETTINGS"
+	settings_button.custom_minimum_size = Vector2(104.0, 36.0)
+	settings_button.add_theme_font_size_override("font_size", 12)
+	settings_button.add_theme_color_override("font_color", TEXT_MAIN)
+	settings_button.add_theme_stylebox_override("normal", _button_style(Color(0.14, 0.19, 0.25)))
+	settings_button.add_theme_stylebox_override("hover", _button_style(Color(0.2, 0.27, 0.33)))
+	settings_button.add_theme_stylebox_override("pressed", _button_style(Color(0.1, 0.15, 0.19)))
+	settings_button.pressed.connect(_on_settings_pressed)
+	row.add_child(settings_button)
 
 	var menu := Button.new()
 	menu.text = "MAIN MENU"
@@ -601,6 +615,24 @@ func _on_buy_attachment(weapon_id: String, att_id: String) -> void:
 func _on_defend_pressed() -> void:
 	GameState.save_game()
 	start_next_night.emit()
+
+
+func _on_settings_pressed() -> void:
+	if _settings_panel != null and is_instance_valid(_settings_panel):
+		_settings_panel.show()
+		return
+	var panel: Control = SETTINGS_PANEL_SCRIPT.new()
+	panel.name = "SettingsPanel"
+	add_child(panel)
+	panel.closed.connect(_on_settings_closed.bind(panel))
+	_settings_panel = panel
+
+
+func _on_settings_closed(panel: Control) -> void:
+	if _settings_panel == panel:
+		_settings_panel = null
+	if is_instance_valid(panel):
+		panel.queue_free()
 
 
 func _on_main_menu_pressed() -> void:

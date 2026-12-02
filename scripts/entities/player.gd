@@ -17,6 +17,9 @@ signal weapon_swapped(slot_index: int, weapon_id: String)
 
 const SPRITE_PATH := "res://assets/sprites/player_base.png"
 const SPRITE_FALLBACK_PATH := "res://assets/sprites/player.png"
+const SPRITE_WALK_SHEET_PATH := "res://assets/sprites/anim/player_walk_sheet.png"
+const SPRITE_WALK_FRAMES := 4
+const WALK_ANIM_FPS := 9.0
 const SPRITE_WORLD_HEIGHT := 1.85
 const WEAPON_MODEL_PATTERN := "res://assets/models/wpn_%s.glb"
 const WEAPON_MODEL_SCALE := 1.22
@@ -67,6 +70,8 @@ var _flash_energy: float = 0.0
 var _spread_heat: float = 0.0
 var _bob_phase: float = 0.0
 var _bob_amount: float = 0.0
+var _using_walk_sheet: bool = false
+var _walk_anim_t: float = 0.0
 var _velocity_z: float = 0.0
 var _kick: float = 0.0
 var _suppressed: float = 0.0
@@ -180,8 +185,16 @@ func cancel_reload() -> void:
 
 func swap_weapon() -> void:
 	var gs = _game_state()
-	if gs != null and gs.equipped_slots is Array and gs.equipped_slots.size() > 1:
+	if gs != null and gs.equipped_slots is Array:
 		var slots: Array = gs.equipped_slots
+		if slots.size() <= 1:
+			return
+		var filled := 0
+		for entry in slots:
+			if not String(entry).is_empty():
+				filled += 1
+		if filled <= 1:
+			return
 		var probe := clampi(int(gs.active_slot), 0, slots.size() - 1)
 		for _i in slots.size():
 			probe = (probe + 1) % slots.size()
@@ -191,6 +204,8 @@ func swap_weapon() -> void:
 		slot_index = probe
 		refresh_weapon()
 		weapon_swapped.emit(slot_index, weapon_id)
+		return
+	if gs != null:
 		return
 	var total: int = maxi(1, GameData.WEAPON_ORDER.size())
 	slot_index = (slot_index + 1) % total
@@ -348,6 +363,13 @@ func _tick_bob(delta: float) -> void:
 		var idle := sin(_bob_phase * 0.8) * 0.012 * (1.0 - _bob_amount)
 		_sprite.position.y = walk + idle - _kick * 0.03
 		_sprite.rotation.z = sin(_bob_phase) * 0.035 * _bob_amount - _kick * 0.05
+		if _using_walk_sheet:
+			if moving:
+				_walk_anim_t = fmod(_walk_anim_t + delta * WALK_ANIM_FPS, float(SPRITE_WALK_FRAMES))
+				_sprite.frame = int(_walk_anim_t) % SPRITE_WALK_FRAMES
+			else:
+				_walk_anim_t = 0.0
+				_sprite.frame = 0
 	if _shadow != null and is_instance_valid(_shadow):
 		var shadow_scale := 1.0 - _bob_amount * 0.04 + _kick * 0.05
 		_shadow.scale = Vector3(shadow_scale, 1.0, shadow_scale)
@@ -437,7 +459,13 @@ func _place_beam(node: MeshInstance3D, start: Vector3, finish: Vector3) -> void:
 
 
 func _build_sprite() -> void:
-	var texture := _load_texture(SPRITE_PATH)
+	var sheet := _load_texture(SPRITE_WALK_SHEET_PATH)
+	_using_walk_sheet = sheet != null
+	var texture := sheet
+	if texture == null:
+		texture = _load_texture(SPRITE_PATH)
+		if texture != null:
+			push_warning("Player: %s missing, falling back to %s" % [SPRITE_WALK_SHEET_PATH, SPRITE_PATH])
 	if texture == null:
 		texture = _load_texture(SPRITE_FALLBACK_PATH)
 		if texture != null:
@@ -448,6 +476,9 @@ func _build_sprite() -> void:
 	var sprite := Sprite3D.new()
 	sprite.name = "Body"
 	sprite.texture = texture
+	sprite.hframes = SPRITE_WALK_FRAMES if _using_walk_sheet else 1
+	sprite.vframes = 1
+	sprite.frame = 0
 	sprite.pixel_size = SPRITE_WORLD_HEIGHT / float(maxi(1, texture.get_height()))
 	sprite.offset = Vector2(0.0, float(texture.get_height()) * 0.5)
 	sprite.centered = true
@@ -458,6 +489,7 @@ func _build_sprite() -> void:
 	sprite.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	add_child(sprite)
 	_sprite = sprite
+	_walk_anim_t = 0.0
 
 
 func _build_shadow() -> void:
@@ -580,6 +612,7 @@ func _refresh_weapon_model() -> void:
 
 	var scene := _load_model_scene(get_active_weapon_model_path())
 	if scene != null:
+		_muzzle_length *= WEAPON_MODEL_SCALE
 		var instance := scene.instantiate()
 		if instance is Node3D:
 			_weapon_model = instance as Node3D

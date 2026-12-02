@@ -9,6 +9,8 @@ extends CanvasLayer
 ## Banners are centred with x = 0.0 and the reticle swaps to a crisp red dot
 ## optic whenever the active weapon carries the Red Dot attachment.
 
+signal settings_requested()
+
 const HUD_LAYER := 10
 const DEFAULT_SIZE := Vector2(1280.0, 720.0)
 const PANEL_BG := Color(0.03, 0.05, 0.08, 0.82)
@@ -25,6 +27,8 @@ const MAX_FLOATERS := 28
 var _data: Dictionary = {}
 var _canvas: Control = null
 var _floaters: Control = null
+var _settings_button: Button = null
+var _cursor_visible: bool = false
 var _banner_text: String = ""
 var _banner_sub: String = ""
 var _banner_timer: float = 0.0
@@ -47,6 +51,8 @@ func _ready() -> void:
 	_floaters.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_floaters.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_floaters)
+
+	_build_settings_button()
 
 	if _canvas != null:
 		_canvas.queue_redraw()
@@ -106,9 +112,58 @@ func spawn_floating_text(screen_pos: Vector2, text: String, color: Color) -> voi
 
 
 func set_cursor_visible(cursor_visible: bool) -> void:
-	if DisplayServer.get_name() == "headless":
-		return
+	_cursor_visible = cursor_visible
+	if _settings_button != null:
+		_settings_button.modulate.a = 1.0 if cursor_visible else 0.45
+	if _canvas != null:
+		_canvas.queue_redraw()
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE if cursor_visible else Input.MOUSE_MODE_HIDDEN)
+
+
+func _exit_tree() -> void:
+	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+
+
+func _build_settings_button() -> void:
+	_settings_button = Button.new()
+	_settings_button.name = "SettingsButton"
+	_settings_button.text = "SETTINGS"
+	_settings_button.mouse_filter = Control.MOUSE_FILTER_STOP
+	_settings_button.focus_mode = Control.FOCUS_NONE
+	_settings_button.anchor_left = 1.0
+	_settings_button.anchor_right = 1.0
+	_settings_button.anchor_top = 0.0
+	_settings_button.anchor_bottom = 0.0
+	_settings_button.offset_left = -108.0
+	_settings_button.offset_top = 94.0
+	_settings_button.offset_right = -14.0
+	_settings_button.offset_bottom = 122.0
+	_settings_button.add_theme_font_size_override("font_size", 10)
+	_settings_button.add_theme_color_override("font_color", TEXT_MAIN)
+	_settings_button.add_theme_color_override("font_hover_color", ACCENT)
+	_settings_button.add_theme_color_override("font_pressed_color", ACCENT)
+	_settings_button.add_theme_stylebox_override("normal", _chip_style(PANEL_BG, PANEL_EDGE))
+	_settings_button.add_theme_stylebox_override("hover", _chip_style(Color(0.07, 0.11, 0.15, 0.94), ACCENT))
+	_settings_button.add_theme_stylebox_override("pressed", _chip_style(Color(0.02, 0.03, 0.05, 0.96), ACCENT))
+	_settings_button.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	_settings_button.pressed.connect(_on_settings_button_pressed)
+	_settings_button.modulate.a = 1.0 if _cursor_visible else 0.45
+	add_child(_settings_button)
+
+
+func _on_settings_button_pressed() -> void:
+	settings_requested.emit()
+
+
+func _chip_style(background: Color, edge: Color) -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = background
+	style.border_color = edge
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(3)
+	style.content_margin_left = 10.0
+	style.content_margin_right = 10.0
+	return style
 
 
 # ---------------------------------------------------------------- rendering
@@ -317,6 +372,8 @@ func _draw_banner(canvas: CanvasItem, size: Vector2) -> void:
 
 
 func _draw_crosshair(canvas: CanvasItem, size: Vector2) -> void:
+	if _cursor_visible:
+		return
 	var aim: Vector2 = _data.get("aim_pos", size * 0.5)
 	aim = Vector2(clampf(aim.x, 0.0, size.x), clampf(aim.y, 0.0, size.y))
 	if bool(_data.get("has_red_dot", false)):
