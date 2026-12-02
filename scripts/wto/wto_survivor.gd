@@ -1,0 +1,744 @@
+class_name WtoSurvivor
+extends Node2D
+
+## Hand-drawn 2D survivor / ally / auto-turret for the "Wipe Them Out!" diorama.
+## One feet-anchored Sprite2D is animated (walk bob, breathing, recoil, aim lean)
+## so the character never stands still like a T-pose, plus a drawn contact
+## shadow and reload ring, and a muzzle-flash layer that sits above the sprite.
+
+signal fired(shooter: Node2D, weapon_id: String, muzzle_pos: Vector2, target_pos: Vector2, stats: Dictionary)
+signal melee_shoved(origin: Vector2, radius: float, damage: float)
+signal reload_started(duration: float)
+signal reload_finished()
+signal weapon_swapped(slot_index: int, weapon_id: String)
+signal dry_fired()
+
+const PLAYER_HEIGHT := 104.0
+const TURRET_HEIGHT := 78.0
+const MAX_LEAN_DEG := 10.0
+const MELEE_RADIUS := 46.0
+const MELEE_COOLDOWN := 0.85
+const MELEE_DAMAGE := 26.0
+
+## Weapon id -> hand-drawn sprite. Allies alternate Dax / Mia by slot parity.
+const SPRITE_PATHS: Dictionary = {
+	"pistol": "res://assets/wto/rex_pistol.png",
+	"shotgun": "res://assets/wto/rex_rifle.png",
+	"smg": "res://assets/wto/rex_rifle.png",
+	"rifle": "res://assets/wto/rex_rifle.png",
+	"assault_rifle": "res://assets/wto/rex_rifle.png",
+	"rpg": "res://assets/wto/rex_rpg.png",
+	"dax": "res://assets/wto/dax_smg.png",
+	"mia": "res://assets/wto/mia_rifle.png",
+	"turret": "res://assets/wto/turret.png",
+}
+
+## Muzzle anchor as a fraction of the rendered sprite height, measured from the
+## feet anchor. Tuned per hand-drawn sprite so the flash sits on the barrel.
+const MUZZLE_FRACTIONS: Dictionary = {
+	"rex_pistol": Vector2(0.31, -0.66),
+	"rex_rifle": Vector2(0.38, -0.665),
+	"rex_rpg": Vector2(0.43, -0.615),
+	"dax_smg": Vector2(0.33, -0.655),
+	"mia_rifle": Vector2(0.38, -0.665),
+	"turret": Vector2(0.42, -0.575),
+}
+
+const ELLIPSE_Y_SCALE := 0.34
+
+
+class MuzzleFlash extends Node2D:
+	var strength: float = 1.0
+	var flash_dir: Vector2 = Vector2.RIGHT
+	var flash_seed: int = 0
+
+	func _draw() -> void:
+		if strength <= 0.0:
+			return
+		var s: float = clampf(strength, 0.0, 1.0)
+		var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+		rng.seed = flash_seed
+		var angle: float = flash_dir.angle()
+		var gold: Color = Color(1.0, 0.72, 0.22, 0.78 * s)
+		var core: Color = Color(1.0, 0.97, 0.74, 0.96 * s)
+		for _i in 4:
+			var a: float = angle + rng.randf_range(-0.62, 0.62)
+			var dist: float = rng.randf_range(9.0, 23.0) * s
+			draw_line(Vector2.ZERO, Vector2(cos(a), sin(a)) * dist, gold, rng.randf_range(2.0, 3.8), true)
+		draw_circle(Vector2.ZERO, 7.5 * s, core)
+		draw_circle(Vector2.ZERO, 13.0 * s, Color(1.0, 0.85, 0.42, 0.30 * s))
+
+
+var role: String = "player"
+var survivor_name: String = "Rex"
+var weapon_id: String = "pistol"
+var stats: Dictionary = {}
+var mag: int = 0
+var reserve: int = 0
+var is_reloading: bool = false
+var lane_t: float = 0.45
+var auto_aim: bool = false
+var input_enabled: bool = true
+var aim_pos: Vector2 = Vector2.ZERO
+
+var ally_index: int = -1
+var auto_reload: bool = true
+var accuracy: float = 0.78
+var sprite_height: float = PLAYER_HEIGHT
+var aim_lean: float = 0.0
+
+var _rig: Node2D = null
+var _sprite: Sprite2D = null
+var _flash_layer: MuzzleFlash = null
+var _texture: Texture2D = null
+var _sprite_path: String = ""
+var _muzzle_local: Vector2 = Vector2(24.0, -66.0)
+var _aim_dir: Vector2 = IsoMath.fire_dir()
+var _has_aim: bool = false
+var _fire_cooldown: float = 0.0
+var _fire_rate_mult: float = 1.0
+var _reload_timer: float = 0.0
+var _reload_duration: float = 1.2
+var _recoil_kick: float = 0.0
+var _flash_timer: float = 0.0
+var _flash_dir: Vector2 = IsoMath.fire_dir()
+var _flash_seed: int = 0
+var _melee_timer: float = 0.0
+var _melee_cooldown: float = 0.0
+var _walk_phase: float = 0.0
+var _walk_impulse: float = 0.0
+var _breath_phase: float = 0.0
+var _anim_time: float = 0.0
+var _phase_offset: float = 0.0
+var _applied_lane_t: float = -1.0
+var _last_weapon_id: String = ""
+var _ammo_initialised: bool = false
+
+
+func _ready() -> void:
+	_ensure_nodes()
+	queue_redraw()
+
+
+func _process(delta: float) -> void:
+	_ensure_nodes()
+	var dt: float = clampf(delta, 0.0, 0.1)
+	_anim_time += dt
+	_breath_phase += dt * 1.65
+	_fire_cooldown = maxf(0.0, _fire_cooldown - dt)
+	_melee_cooldown = maxf(0.0, _melee_cooldown - dt)
+	_melee_timer = maxf(0.0, _melee_timer - dt)
+	_flash_timer = maxf(0.0, _flash_timer - dt)
+	_recoil_kick = maxf(0.0, _recoil_kick - dt * 12.0)
+	_walk_impulse = maxf(0.0, _walk_impulse - dt * 2.2)
+	_update_reload(dt)
+	_sync_lane()
+	_update_lean(dt)
+	_update_animation(dt)
+	_update_flash_layer()
+	queue_redraw()
+
+
+func setup_player() -> void:
+	_ensure_nodes()
+	role = "player"
+	survivor_name = "Rex"
+	ally_index = -1
+	weapon_id = _read_player_weapon_id()
+	lane_t = IsoMath.PLAYER_LANE_T
+	_applied_lane_t = lane_t
+	global_position = IsoMath.survivor_point(lane_t)
+	auto_aim = false
+	input_enabled = true
+	auto_reload = true
+	accuracy = 1.0
+	_fire_rate_mult = 1.0
+	sprite_height = PLAYER_HEIGHT
+	_after_setup()
+
+
+func setup_ally(ally_index: int, p_name: String, p_weapon_id: String) -> void:
+	_ensure_nodes()
+	role = "ally"
+	self.ally_index = clampi(ally_index, 0, 3)
+	survivor_name = p_name if not p_name.strip_edges().is_empty() else _default_ally_name(self.ally_index)
+	weapon_id = p_weapon_id if GameData.WEAPONS.has(p_weapon_id) else "pistol"
+	lane_t = float(IsoMath.ALLY_LANE_TS[self.ally_index])
+	_applied_lane_t = lane_t
+	global_position = IsoMath.survivor_point(lane_t)
+	auto_aim = true
+	input_enabled = false
+	auto_reload = true
+	sprite_height = PLAYER_HEIGHT
+	accuracy = 0.72
+	_fire_rate_mult = 1.0
+	_read_ally_profile(self.ally_index)
+	_after_setup()
+
+
+func setup_turret() -> void:
+	_ensure_nodes()
+	role = "turret"
+	survivor_name = "Auto-Turret"
+	weapon_id = "smg"
+	ally_index = -1
+	lane_t = 0.0
+	_applied_lane_t = 0.0
+	global_position = IsoMath.TURRET_POS
+	auto_aim = true
+	input_enabled = false
+	auto_reload = true
+	accuracy = 0.90
+	_fire_rate_mult = 1.25
+	sprite_height = TURRET_HEIGHT
+	_after_setup()
+
+
+func refresh_weapon() -> void:
+	_ensure_nodes()
+	if role == "turret":
+		weapon_id = "smg"
+	elif role == "player":
+		weapon_id = _read_player_weapon_id()
+	stats = _build_stats()
+	var weapon_changed: bool = _last_weapon_id != weapon_id
+	_last_weapon_id = weapon_id
+	var mag_size: int = maxi(1, _stat_int("mag_size", 1))
+	_reload_duration = maxf(0.1, _stat_float("reload_time", 1.2))
+	if weapon_changed:
+		is_reloading = false
+		_reload_timer = 0.0
+	if role == "turret":
+		mag = mag_size
+		reserve = 9999
+	elif role == "ally":
+		mag = mag_size
+		reserve = 9999
+	else:
+		_apply_player_ammo(mag_size)
+	_ammo_initialised = true
+	_apply_sprite()
+	queue_redraw()
+
+
+func set_aim_pos(pos: Vector2) -> void:
+	aim_pos = pos
+	_has_aim = true
+	var to_pos: Vector2 = pos - global_position
+	if to_pos.length_squared() > 4.0:
+		_aim_dir = to_pos.normalized()
+
+
+func get_muzzle_pos() -> Vector2:
+	_ensure_nodes()
+	if _rig == null or not is_instance_valid(_rig):
+		return global_position + Vector2(0.0, -sprite_height * 0.6)
+	return _rig.to_global(_muzzle_local)
+
+
+func try_fire(target_pos: Vector2) -> bool:
+	_ensure_nodes()
+	if is_reloading:
+		return false
+	if _fire_cooldown > 0.0:
+		return false
+	var mag_size: int = maxi(1, _stat_int("mag_size", 1))
+	if mag <= 0:
+		dry_fired.emit()
+		_fire_cooldown = 0.18
+		if auto_reload:
+			start_reload()
+		return false
+	mag = maxi(0, mag - 1)
+	var rate: float = maxf(0.05, _stat_float("fire_rate", 2.0) * _fire_rate_mult)
+	_fire_cooldown = 1.0 / rate
+	set_aim_pos(target_pos)
+	var muzzle: Vector2 = get_muzzle_pos()
+	var shot_dir: Vector2 = target_pos - muzzle
+	if shot_dir.length_squared() > 1.0:
+		_flash_dir = shot_dir.normalized()
+	else:
+		_flash_dir = IsoMath.fire_dir()
+	_flash_timer = 0.07
+	_flash_seed = int(_anim_time * 1000.0) + randi() % 997
+	_recoil_kick = clampf(_stat_float("recoil", 2.0) * 0.30, 0.55, 3.0)
+	_walk_impulse = maxf(_walk_impulse, 0.12)
+	fired.emit(self, weapon_id, muzzle, target_pos, stats)
+	_sync_ammo_to_state()
+	if mag <= 0 and auto_reload:
+		start_reload()
+	return true
+
+
+func start_reload() -> bool:
+	_ensure_nodes()
+	if is_reloading:
+		return false
+	var mag_size: int = maxi(1, _stat_int("mag_size", 1))
+	if mag >= mag_size:
+		return false
+	if reserve <= 0:
+		return false
+	is_reloading = true
+	_reload_duration = maxf(0.1, _stat_float("reload_time", 1.2))
+	_reload_timer = _reload_duration
+	reload_started.emit(_reload_duration)
+	return true
+
+
+func swap_weapon() -> void:
+	_ensure_nodes()
+	if role != "player":
+		return
+	var game_state: Node = _get_game_state()
+	var slots: Array = []
+	var active_slot: int = 0
+	if game_state != null:
+		var raw_slots: Variant = game_state.get("equipped_slots")
+		if raw_slots is Array:
+			slots = raw_slots as Array
+		var raw_active: Variant = game_state.get("active_slot")
+		if raw_active is int:
+			active_slot = int(raw_active)
+	if slots.size() < 2:
+		return
+	var next_index: int = active_slot
+	var next_weapon: String = weapon_id
+	for step in slots.size():
+		var candidate: int = (active_slot + 1 + step) % slots.size()
+		var candidate_id: String = String(slots[candidate])
+		if not candidate_id.is_empty() and candidate != active_slot:
+			next_index = candidate
+			next_weapon = candidate_id
+			break
+	if next_weapon.is_empty() or (next_weapon == weapon_id and next_index == active_slot):
+		return
+	weapon_id = next_weapon
+	if game_state != null:
+		game_state.set("active_slot", next_index)
+	refresh_weapon()
+	weapon_swapped.emit(next_index, weapon_id)
+
+
+func try_melee() -> bool:
+	if _melee_cooldown > 0.0:
+		return false
+	if is_reloading:
+		return false
+	_melee_cooldown = MELEE_COOLDOWN
+	_melee_timer = 0.24
+	_walk_impulse = maxf(_walk_impulse, 0.35)
+	_recoil_kick = 1.6
+	var shove_origin: Vector2 = global_position + _aim_dir * 16.0 + Vector2(0.0, -sprite_height * 0.35)
+	var damage: float = MELEE_DAMAGE + _stat_float("knockback", 0.0) * 0.4
+	melee_shoved.emit(shove_origin, MELEE_RADIUS, damage)
+	return true
+
+
+func tick_ai(delta: float, zombies: Array) -> void:
+	_ensure_nodes()
+	var dt: float = clampf(delta, 0.0, 0.1)
+	if role == "player" and not auto_aim:
+		return
+	var target: Node2D = _pick_target(zombies)
+	if target == null:
+		if _has_aim:
+			_settle_aim(dt)
+		return
+	var body: Vector2 = _target_body(target)
+	var head: Vector2 = _target_head(target)
+	set_aim_pos(head if global_position.distance_squared_to(head) < global_position.distance_squared_to(body) else body)
+	var aim_vec: Vector2 = aim_pos - get_muzzle_pos()
+	if aim_vec.length_squared() < 1.0:
+		return
+	var distance: float = aim_vec.length()
+	if distance > _ai_range():
+		return
+	var spread_rad: float = deg_to_rad(_stat_float("spread_deg", 2.0))
+	var wobble: float = spread_rad * (1.35 - clampf(accuracy, 0.35, 1.0)) * randf_range(-1.0, 1.0)
+	var aim_point: Vector2 = get_muzzle_pos() + aim_vec.rotated(wobble)
+	try_fire(aim_point)
+
+
+func get_reload_progress() -> float:
+	if not is_reloading:
+		return 0.0
+	if _reload_duration <= 0.001:
+		return 1.0
+	return clampf(1.0 - _reload_timer / _reload_duration, 0.0, 1.0)
+
+
+func get_active_sprite_path() -> String:
+	if role == "turret":
+		return String(SPRITE_PATHS["turret"])
+	if role == "ally":
+		if ally_index % 2 == 0:
+			return String(SPRITE_PATHS["dax"])
+		return String(SPRITE_PATHS["mia"])
+	return String(SPRITE_PATHS.get(weapon_id, SPRITE_PATHS["pistol"]))
+
+
+func set_lane_t(p_t: float) -> void:
+	lane_t = clampf(p_t, IsoMath.PLAYER_LANE_MIN, IsoMath.PLAYER_LANE_MAX)
+	if role == "player":
+		_walk_impulse = 1.0
+
+
+func move_lane(axis: float, delta: float) -> void:
+	if role != "player":
+		return
+	if absf(axis) < 0.01:
+		return
+	var step: float = axis * delta * 0.42
+	lane_t = clampf(lane_t + step, IsoMath.PLAYER_LANE_MIN, IsoMath.PLAYER_LANE_MAX)
+	_walk_impulse = 1.0
+
+
+func get_spread_px(distance: float) -> float:
+	var spread_rad: float = deg_to_rad(_stat_float("spread_deg", 2.0))
+	return tan(spread_rad) * maxf(0.0, distance)
+
+
+func _after_setup() -> void:
+	_anim_time = randf() * 10.0
+	_breath_phase = randf() * TAU
+	_phase_offset = randf() * TAU
+	_aim_dir = IsoMath.fire_dir()
+	aim_pos = global_position + _aim_dir * 200.0
+	_has_aim = true
+	refresh_weapon()
+	_apply_sprite()
+	queue_redraw()
+
+
+func _build_stats() -> Dictionary:
+	if role == "player":
+		var game_state: Node = _get_game_state()
+		if game_state != null and game_state.has_method("get_weapon_stats"):
+			var live_stats: Variant = game_state.call("get_weapon_stats", weapon_id)
+			if live_stats is Dictionary and not (live_stats as Dictionary).is_empty():
+				return (live_stats as Dictionary).duplicate(true)
+	var base: Dictionary = GameData.get_effective_weapon_stats(weapon_id, [])
+	if base.is_empty():
+		base = GameData.WEAPONS.get("pistol", {}) as Dictionary
+	return base.duplicate(true)
+
+
+func _apply_player_ammo(mag_size: int) -> void:
+	var game_state: Node = _get_game_state()
+	if game_state == null:
+		mag = mag_size if not _ammo_initialised else clampi(mag, 0, mag_size)
+		if not _ammo_initialised:
+			reserve = _stat_int("start_reserve", 0)
+		return
+	var mags: Variant = game_state.get("weapon_mag")
+	if mags is Dictionary and (mags as Dictionary).has(weapon_id):
+		mag = clampi(int((mags as Dictionary)[weapon_id]), 0, mag_size)
+	else:
+		mag = mag_size
+	var reserves: Variant = game_state.get("weapon_reserve")
+	if reserves is Dictionary and (reserves as Dictionary).has(weapon_id):
+		reserve = maxi(0, int((reserves as Dictionary)[weapon_id]))
+	else:
+		reserve = _stat_int("start_reserve", 0)
+
+
+func _sync_ammo_to_state() -> void:
+	if role != "player":
+		return
+	var game_state: Node = _get_game_state()
+	if game_state == null:
+		return
+	var mags: Variant = game_state.get("weapon_mag")
+	if mags is Dictionary:
+		(mags as Dictionary)[weapon_id] = mag
+	var reserves: Variant = game_state.get("weapon_reserve")
+	if reserves is Dictionary:
+		(reserves as Dictionary)[weapon_id] = reserve
+
+
+func _update_reload(dt: float) -> void:
+	if not is_reloading:
+		return
+	_reload_timer = maxf(0.0, _reload_timer - dt)
+	if _reload_timer > 0.0:
+		return
+	_finish_reload()
+
+
+func _finish_reload() -> void:
+	is_reloading = false
+	_reload_timer = 0.0
+	var mag_size: int = maxi(1, _stat_int("mag_size", 1))
+	var needed: int = maxi(0, mag_size - mag)
+	if role == "turret":
+		mag = mag_size
+		reserve = 9999
+	else:
+		var take: int = mini(needed, reserve)
+		mag += take
+		reserve -= take
+	reload_finished.emit()
+	_sync_ammo_to_state()
+	queue_redraw()
+
+
+func _sync_lane() -> void:
+	if role == "turret":
+		return
+	if is_equal_approx(lane_t, _applied_lane_t):
+		return
+	_applied_lane_t = lane_t
+	var lane_position: Vector2 = IsoMath.survivor_point(lane_t)
+	global_position = IsoMath.clamp_to_slab(lane_position)
+	_walk_impulse = 1.0
+
+
+func _update_lean(dt: float) -> void:
+	var desired: float = 0.0
+	if _has_aim:
+		var base_dir: Vector2 = IsoMath.fire_dir()
+		var to_aim: Vector2 = aim_pos - global_position
+		if to_aim.length_squared() > 25.0:
+			desired = clampf(rad_to_deg(base_dir.angle_to(to_aim.normalized())), -MAX_LEAN_DEG, MAX_LEAN_DEG)
+	aim_lean = lerpf(aim_lean, desired, clampf(dt * 7.5, 0.0, 1.0))
+
+
+func _update_animation(dt: float) -> void:
+	if _rig == null or not is_instance_valid(_rig):
+		return
+	var moving: float = clampf(_walk_impulse, 0.0, 1.0)
+	if role == "turret":
+		moving = 0.0
+	_walk_phase += dt * (6.0 + 5.0 * moving)
+	var bob: float = -absf(sin(_walk_phase)) * 3.4 * moving
+	var step_tilt: float = sin(_walk_phase) * 0.045 * moving
+	var breath: float = sin(_breath_phase) * 0.011
+	var squash: float = 1.0 + sin(_walk_phase * 2.0) * 0.018 * moving
+	var recoil_offset: Vector2 = -_aim_dir * _recoil_kick * 2.6
+	var recoil_tilt: float = _recoil_kick * 0.035
+	_rig.position = Vector2(sin(_walk_phase * 0.5) * 1.2 * moving, bob) + recoil_offset
+	_rig.scale = Vector2(1.0 / maxf(0.2, squash + breath * 0.4), squash + breath)
+	_rig.rotation = deg_to_rad(aim_lean) + step_tilt + recoil_tilt
+
+
+func _update_flash_layer() -> void:
+	if _flash_layer == null or not is_instance_valid(_flash_layer):
+		return
+	if _rig != null and is_instance_valid(_rig):
+		_flash_layer.position = _rig.transform * _muzzle_local
+	else:
+		_flash_layer.position = _muzzle_local
+	_flash_layer.visible = _flash_timer > 0.0
+	_flash_layer.strength = clampf(_flash_timer / 0.07, 0.0, 1.0)
+	_flash_layer.flash_dir = _flash_dir
+	_flash_layer.flash_seed = _flash_seed
+	if _flash_timer > 0.0:
+		_flash_layer.queue_redraw()
+
+
+func _apply_sprite() -> void:
+	if _sprite == null or not is_instance_valid(_sprite):
+		return
+	var path: String = get_active_sprite_path()
+	if path != _sprite_path or _texture == null:
+		_sprite_path = path
+		_texture = _load_texture(path)
+		_sprite.texture = _texture
+	sprite_height = TURRET_HEIGHT if role == "turret" else PLAYER_HEIGHT
+	if _texture == null:
+		_muzzle_local = Vector2(sprite_height * 0.30, -sprite_height * 0.64)
+		return
+	var texture_size: Vector2 = _texture.get_size()
+	var uniform_scale: float = sprite_height / maxf(1.0, texture_size.y)
+	_sprite.centered = false
+	_sprite.offset = Vector2(-texture_size.x * 0.5, -texture_size.y)
+	_sprite.scale = Vector2(uniform_scale, uniform_scale)
+	_muzzle_local = _muzzle_fraction(path) * sprite_height
+
+
+func _muzzle_fraction(path: String) -> Vector2:
+	var key: String = path.get_file().get_basename()
+	var fraction: Vector2 = MUZZLE_FRACTIONS.get(key, Vector2(0.31, -0.66))
+	return fraction
+
+
+func _load_texture(path: String) -> Texture2D:
+	if path.is_empty():
+		return null
+	if not ResourceLoader.exists(path):
+		return null
+	var resource: Resource = load(path)
+	if resource is Texture2D:
+		return resource as Texture2D
+	return null
+
+
+func _ensure_nodes() -> void:
+	if _rig != null and is_instance_valid(_rig) and _sprite != null and is_instance_valid(_sprite):
+		if _flash_layer == null or not is_instance_valid(_flash_layer):
+			_build_flash_layer()
+		return
+	_rig = Node2D.new()
+	_rig.name = "Rig"
+	add_child(_rig)
+	_sprite = Sprite2D.new()
+	_sprite.name = "Sprite"
+	_sprite.centered = false
+	_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	_rig.add_child(_sprite)
+	_build_flash_layer()
+	_apply_sprite()
+
+
+func _build_flash_layer() -> void:
+	_flash_layer = MuzzleFlash.new()
+	_flash_layer.name = "MuzzleFlash"
+	_flash_layer.z_index = 3
+	_flash_layer.visible = false
+	add_child(_flash_layer)
+
+
+func _draw() -> void:
+	var shadow_width: float = sprite_height * 0.29
+	var shadow_height: float = shadow_width * ELLIPSE_Y_SCALE
+	var pulse: float = 1.0 + sin(_breath_phase * 0.8) * 0.022
+	var shadow_center: Vector2 = Vector2(0.0, 1.5)
+	draw_colored_polygon(_ellipse(shadow_center, shadow_width * pulse, shadow_height * pulse, 28), Color(0.04, 0.035, 0.03, 0.30))
+	draw_colored_polygon(_ellipse(shadow_center, shadow_width * 0.60 * pulse, shadow_height * 0.58 * pulse, 24), Color(0.02, 0.018, 0.015, 0.28))
+	if is_reloading:
+		var progress: float = get_reload_progress()
+		var ring_center: Vector2 = Vector2(0.0, -3.0)
+		draw_arc(ring_center, 15.0, deg_to_rad(198.0), deg_to_rad(342.0), 22, Color(0.03, 0.03, 0.03, 0.55), 5.0, true)
+		draw_arc(ring_center, 15.0, deg_to_rad(198.0), deg_to_rad(198.0 + 144.0 * progress), 22, Color(1.0, 0.84, 0.32, 0.95), 3.2, true)
+	if _melee_timer > 0.0:
+		var swing: float = clampf(1.0 - _melee_timer / 0.24, 0.0, 1.0)
+		var base_angle: float = _aim_dir.angle()
+		var arc_center: Vector2 = Vector2(0.0, -sprite_height * 0.42)
+		draw_arc(arc_center, 32.0 + 14.0 * swing, base_angle - 0.95, base_angle + 0.65, 20, Color(1.0, 0.95, 0.78, 0.55 * (1.0 - swing)), 5.0, true)
+		draw_arc(arc_center, 32.0 + 14.0 * swing, base_angle - 0.75, base_angle + 0.45, 20, Color(1.0, 1.0, 0.95, 0.35 * (1.0 - swing)), 2.0, true)
+
+
+func _ellipse(center: Vector2, radius_x: float, radius_y: float, points: int) -> PackedVector2Array:
+	var out_points: PackedVector2Array = PackedVector2Array()
+	var count: int = maxi(8, points)
+	for i in count:
+		var angle: float = TAU * float(i) / float(count)
+		out_points.append(center + Vector2(cos(angle) * radius_x, sin(angle) * radius_y))
+	return out_points
+
+
+func _pick_target(zombies: Array) -> Node2D:
+	var best: Node2D = null
+	var best_score: float = INF
+	for entry in zombies:
+		if not is_instance_valid(entry):
+			continue
+		var zombie: Node2D = entry as Node2D
+		if zombie == null:
+			continue
+		var alive_value: Variant = zombie.get("is_alive")
+		if alive_value is bool and not bool(alive_value):
+			continue
+		var body: Vector2 = _target_body(zombie)
+		if body == Vector2.ZERO:
+			continue
+		var distance: float = global_position.distance_to(body)
+		var hp_value: Variant = zombie.get("hp")
+		var hp_weight: float = 0.0
+		if hp_value is float or hp_value is int:
+			hp_weight = float(hp_value) * 0.28
+		var score: float = distance + hp_weight
+		if score < best_score:
+			best_score = score
+			best = zombie
+	return best
+
+
+func _target_body(zombie: Node2D) -> Vector2:
+	if zombie == null or not is_instance_valid(zombie):
+		return Vector2.ZERO
+	if zombie.has_method("get_body_pos"):
+		var body_value: Variant = zombie.call("get_body_pos")
+		if body_value is Vector2:
+			return body_value as Vector2
+	return zombie.global_position
+
+
+func _target_head(zombie: Node2D) -> Vector2:
+	if zombie == null or not is_instance_valid(zombie):
+		return Vector2.ZERO
+	if zombie.has_method("get_head_pos"):
+		var head_value: Variant = zombie.call("get_head_pos")
+		if head_value is Vector2:
+			return head_value as Vector2
+	return _target_body(zombie)
+
+
+func _settle_aim(dt: float) -> void:
+	var rest_point: Vector2 = global_position + IsoMath.fire_dir() * 240.0
+	aim_pos = aim_pos.lerp(rest_point, clampf(dt * 1.5, 0.0, 1.0))
+
+
+func _ai_range() -> float:
+	if role == "turret":
+		return 520.0
+	if role == "ally":
+		return 640.0
+	return 760.0
+
+
+func _read_player_weapon_id() -> String:
+	var game_state: Node = _get_game_state()
+	if game_state != null and game_state.has_method("get_active_weapon_id"):
+		var active_value: Variant = game_state.call("get_active_weapon_id")
+		if active_value is String and not String(active_value).is_empty():
+			return String(active_value)
+	return "pistol"
+
+
+func _read_ally_profile(index: int) -> void:
+	var game_state: Node = _get_game_state()
+	if game_state == null:
+		return
+	var allies_value: Variant = game_state.get("allies")
+	if not (allies_value is Array):
+		return
+	var allies: Array = allies_value as Array
+	if index < 0 or index >= allies.size():
+		return
+	var entry: Variant = allies[index]
+	if not (entry is Dictionary):
+		return
+	var profile: Dictionary = entry as Dictionary
+	accuracy = clampf(float(profile.get("accuracy", 0.72)), 0.2, 1.0)
+	_fire_rate_mult = maxf(0.2, float(profile.get("fire_rate_mult", 1.0)))
+	var profile_weapon: String = String(profile.get("weapon_id", weapon_id))
+	if GameData.WEAPONS.has(profile_weapon):
+		weapon_id = profile_weapon
+
+
+func _default_ally_name(index: int) -> String:
+	if index >= 0 and index < IsoMath.ALLY_NAMES.size():
+		return String(IsoMath.ALLY_NAMES[index])
+	return "Ally"
+
+
+func _stat_float(key: String, fallback: float) -> float:
+	return float(stats.get(key, fallback))
+
+
+func _stat_int(key: String, fallback: int) -> int:
+	return int(stats.get(key, fallback))
+
+
+func _get_game_state() -> Node:
+	if not is_inside_tree():
+		return null
+	var root: Node = get_tree().root
+	if root == null:
+		return null
+	var node: Node = root.get_node_or_null("GameState")
+	if node != null and is_instance_valid(node):
+		return node
+	return null

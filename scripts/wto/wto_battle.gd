@@ -1,0 +1,1457 @@
+class_name WtoBattle
+extends Node2D
+
+## Wipe Them Out! Phase 1 — 1280x720 2D isometric diorama battle controller.
+##
+## Stage stack (back to front):
+##   DioramaStage (diorama_stage.jpg, scaled 1600x900 -> 1280x720)
+##   BloodLayer   (ground decals, owned by WtoVfx)
+##   WorldLayer   (Y-sorted survivors, turret and zombies)
+##   VfxLayer     (tracers, sparks, scrap pickups)
+##   IsoFog       (canvas_item shader veil on its own CanvasLayer)
+##   Hud          (WtoHud, layer 10)
+##
+## Signals mirror NightBattle exactly so main.gd plugs straight in.
+## Gate Boss waves follow GameData.is_boss_day(): campaign days 3, 6, 9, 12, 15
+## and every 3rd endless night.
+
+signal night_survived(kills: int, headshots: int, scrap_earned: int)
+signal shelter_fallen()
+signal return_to_title()
+
+const STAGE_PATH := "res://assets/wto/diorama_stage.jpg"
+const FOG_SHADER_PATH := "res://assets/shaders/iso_fog.gdshader"
+
+const PLAYER_T := 0.45
+const PLAYER_T_MIN := 0.14
+const PLAYER_T_MAX := 0.84
+const PLAYER_MOVE_SPEED := 0.42
+const ALLY_SLOTS: Array[float] = [0.72, 0.25, 0.86, 0.12]
+const ALLY_ROSTER: Array[String] = ["Dax", "Mia", "Cole", "Vega"]
+const ALLY_WEAPONS: Dictionary = {
+	"Dax": "smg",
+	"Mia": "rifle",
+	"Cole": "pistol",
+	"Vega": "shotgun",
+}
+
+const HUD_REFRESH := 0.05
+const TRAUMA_DECAY := 1.7
+const MAX_SHOT_DISTANCE := 1500.0
+const SPLASH_FALLOFF := 0.55
+
+const TEXT_DIM := Color(0.58, 0.62, 0.66, 1.0)
+const GOLD := Color(0.98, 0.78, 0.35, 1.0)
+const CRIMSON := Color(0.95, 0.32, 0.26, 1.0)
+
+var _built: bool = false
+var _running: bool = false
+var _paused: bool = false
+var _pause_menu_open: bool = false
+var _phase: String = "idle"
+
+var _stage: Sprite2D = null
+var _blood_root: Node2D = null
+var _world: Node2D = null
+var _vfx_layer: Node2D = null
+var _fog_layer: CanvasLayer = null
+var _camera: Camera2D = null
+var _hud: WtoHud = null
+var _vfx: WtoVfx = null
+var _overlay_layer: CanvasLayer = null
+var _pause_panel: Control = null
+var _settings_panel: Control = null
+var _intel_panel: Control = null
+
+var _pause_title: Label = null
+var _pause_status: Label = null
+var _pause_resume: Button = null
+var _pause_restart: Button = null
+var _pause_settings: Button = null
+var _pause_menu: Button = null
+var _pause_hint: Label = null
+var _pause_controls: Label = null
+
+var _player: WtoSurvivor = null
+var _allies: Array[WtoSurvivor] = []
+var _turret: WtoSurvivor = null
+var _zombies: Array[WtoZombie] = []
+
+var _day: int = 1
+var _wave_sizes: Array[int] = []
+var _wave_index: int = 1
+var _wave_total: int = 0
+var _wave_spawned: int = 0
+var _spawn_left: int = 0
+var _spawn_timer: float = 0.0
+var _spawn_interval: float = 1.0
+var _spawn_weights: Dictionary = {"walker": 1.0}
+var _hp_scale: float = 1.0
+var _wave_alive: int = 0
+var _boss_wave: int = 0
+var _boss_spawned: bool = false
+
+var _kills: int = 0
+var _headshots: int = 0
+var _scrap_earned: int = 0
+var _player_slot: int = 0
+var _auto_aim: bool = false
+var _aim_pos: Vector2 = Vector2(820.0, 420.0)
+var _trauma: float = 0.0
+var _elapsed: float = 0.0
+var _hud_timer: float = 0.0
+var _intro_timer: float = 0.0
+var _breather_timer: float = 0.0
+var _end_timer: float = 0.0
+var _intel_seen: Dictionary = {}
+var _intel_queue: Array[String] = []
+var _lane_deck: Array[int] = []
+
+
+func _ready() -> void:
+	_ensure_built()
+	_running = false
+
+
+func _process(delta: float) -> void:
+	_elapsed += delta
+	_decay_trauma(delta)
+	_update_camera_shake()
+	if not _running:
+		return
+	if _paused or _overlay_open():
+		return
+
+	match _phase:
+		"intro":
+			_tick_intro(delta)
+		"wave":
+			_tick_wave(delta)
+		"breather":
+			_tick_breather(delta)
+		"ending":
+			_tick_ending(delta)
+		_:
+			pass
+
+	_update_player(delta)
+	_update_allies(delta)
+	_update_zombies(delta)
+	_update_hud(delta)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not _running or _overlay_open():
+		return
+	if event is InputEventKey:
+		var key_event: InputEventKey = event
+		if not key_event.pressed or key_event.echo:
+			return
+		match key_event.keycode:
+			KEY_ESCAPE:
+				get_viewport().set_input_as_handled()
+				set_paused(true)
+			KEY_R:
+				get_viewport().set_input_as_handled()
+				if _player != null:
+					_player.start_reload()
+			KEY_Q:
+				get_viewport().set_input_as_handled()
+				if _player != null:
+					_player.swap_weapon()
+			KEY_SPACE:
+				get_viewport().set_input_as_handled()
+				if _player != null:
+					_player.try_melee()
+			KEY_TAB:
+				get_viewport().set_input_as_handled()
+				toggle_auto_aim()
+			_:
+				pass
+
+
+func _exit_tree() -> void:
+	if Loc.language_changed.is_connected(_on_language_changed):
+		Loc.language_changed.disconnect(_on_language_changed)
+	if get_tree() != null:
+		get_tree().paused = false
+	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+
+
+# ------------------------------------------------------------------ public API
+
+func start_night(day_number: int) -> void:
+	_day = maxi(1, day_number)
+	_ensure_built()
+	_reset_round()
+	_load_intel_seen()
+
+	var config: Dictionary = GameData.get_wave_config(_day)
+	_spawn_interval = float(config.get("spawn_interval", 1.2))
+	_hp_scale = float(config.get("hp_scale", 1.0))
+	var raw_weights: Variant = config.get("weights", {})
+	if raw_weights is Dictionary:
+		_spawn_weights = (raw_weights as Dictionary).duplicate(true)
+
+	var sizes: Array[int] = []
+	var raw_sizes: Variant = config.get("wave_sizes", [])
+	if raw_sizes is Array:
+		for entry in (raw_sizes as Array):
+			sizes.append(maxi(1, int(entry)))
+	if sizes.is_empty():
+		sizes = GameData.get_wave_sizes(int(config.get("total_count", 24)))
+	_wave_sizes = sizes
+	_boss_wave = int(config.get("boss_wave", 0))
+
+	_running = true
+	_phase = "intro"
+	_intro_timer = 0.9
+	_paused = false
+	_pause_menu_open = false
+	get_tree().paused = false
+	_apply_mouse_mode()
+
+	_hud.show_wave_banner(Loc.t("wto.night_start", [_day]), Loc.t("wto.night_start_sub"), GOLD)
+	_update_hud(1.0)
+
+
+func get_active_zombies() -> Array:
+	var snapshot: Array = _zombies.duplicate()
+	return snapshot
+
+
+func get_player() -> WtoSurvivor:
+	return _player
+
+
+func get_hud() -> WtoHud:
+	return _hud
+
+
+func get_vfx() -> WtoVfx:
+	return _vfx
+
+
+func toggle_auto_aim() -> void:
+	_auto_aim = not _auto_aim
+	if _player != null and is_instance_valid(_player):
+		_player.auto_aim = _auto_aim
+	_update_hud(1.0)
+
+
+func set_paused(paused: bool) -> void:
+	if paused:
+		_open_pause_menu()
+	else:
+		_close_pause_menu()
+
+
+# --------------------------------------------------------------------- build
+
+func _ensure_built() -> void:
+	if _built:
+		return
+	_built = true
+	if not Loc.language_changed.is_connected(_on_language_changed):
+		Loc.language_changed.connect(_on_language_changed)
+	_build_stage()
+	_build_world()
+	_build_hud()
+	_build_overlays()
+	_build_camera()
+	call_deferred("_deferred_vfx_setup")
+
+
+func _build_stage() -> void:
+	_stage = Sprite2D.new()
+	_stage.name = "DioramaStage"
+	_stage.centered = true
+	_stage.position = Vector2(GameData.ARENA_W * 0.5, GameData.ARENA_H * 0.5)
+	var texture: Texture2D = _load_texture(STAGE_PATH)
+	if texture != null:
+		_stage.texture = texture
+		_stage.scale = Vector2(GameData.ARENA_W / float(maxi(1, texture.get_width())),
+			GameData.ARENA_H / float(maxi(1, texture.get_height())))
+	else:
+		_stage.texture = _make_stage_fallback()
+	add_child(_stage)
+
+	_blood_root = Node2D.new()
+	_blood_root.name = "BloodLayer"
+	add_child(_blood_root)
+
+	_vfx_layer = Node2D.new()
+	_vfx_layer.name = "VfxLayer"
+	add_child(_vfx_layer)
+
+	_fog_layer = CanvasLayer.new()
+	_fog_layer.name = "IsoFogLayer"
+	_fog_layer.layer = 4
+	add_child(_fog_layer)
+
+	var fog := ColorRect.new()
+	fog.name = "IsoFog"
+	fog.set_anchors_preset(Control.PRESET_FULL_RECT)
+	fog.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var material: ShaderMaterial = _load_fog_material()
+	if material != null:
+		fog.color = Color(1.0, 1.0, 1.0, 1.0)
+		fog.material = material
+	else:
+		fog.color = Color(0.10, 0.14, 0.16, 0.10)
+	_fog_layer.add_child(fog)
+
+
+func _build_world() -> void:
+	_world = Node2D.new()
+	_world.name = "WorldLayer"
+	_world.y_sort_enabled = true
+	add_child(_world)
+
+	_vfx = WtoVfx.new()
+	_vfx.name = "WtoVfx"
+	add_child(_vfx)
+
+	_player = WtoSurvivor.new()
+	_player.name = "Rex"
+	_player.position = IsoMath.survivor_point(PLAYER_T)
+	_world.add_child(_player)
+	_player.setup_player()
+	_player.lane_t = PLAYER_T
+	_player.position = IsoMath.survivor_point(PLAYER_T)
+	_player.set_aim_pos(_aim_pos)
+	_connect_survivor(_player)
+	_player_slot = 0
+
+	_spawn_allies()
+	_spawn_turret()
+
+
+func _build_hud() -> void:
+	_hud = WtoHud.new()
+	_hud.name = "Hud"
+	add_child(_hud)
+	_hud.settings_requested.connect(_on_settings_requested)
+	_hud.auto_aim_toggled.connect(_on_auto_aim_toggled)
+
+
+func _build_overlays() -> void:
+	_overlay_layer = CanvasLayer.new()
+	_overlay_layer.name = "Overlays"
+	_overlay_layer.layer = 80
+	_overlay_layer.process_mode = Node.PROCESS_MODE_ALWAYS
+	add_child(_overlay_layer)
+
+
+func _build_camera() -> void:
+	_camera = Camera2D.new()
+	_camera.name = "DioramaCamera"
+	_camera.position = Vector2(GameData.ARENA_W * 0.5, GameData.ARENA_H * 0.5)
+	_camera.anchor_mode = Camera2D.ANCHOR_MODE_DRAG_CENTER
+	_camera.position_smoothing_enabled = false
+	add_child(_camera)
+	_camera.make_current()
+
+
+func _deferred_vfx_setup() -> void:
+	if _vfx != null and is_instance_valid(_vfx) and _hud != null and is_instance_valid(_hud):
+		_vfx.setup(_blood_root, _hud.get_scrap_counter_pos())
+
+
+func _reset_round() -> void:
+	for zombie in _zombies:
+		if zombie != null and is_instance_valid(zombie):
+			zombie.queue_free()
+	_zombies.clear()
+	_wave_alive = 0
+	_wave_index = 1
+	_wave_total = 0
+	_wave_spawned = 0
+	_spawn_left = 0
+	_spawn_timer = 0.0
+	_boss_spawned = false
+	_kills = 0
+	_headshots = 0
+	_scrap_earned = 0
+	_trauma = 0.0
+	_auto_aim = false
+	if _player != null and is_instance_valid(_player):
+		_player.auto_aim = false
+		_player.lane_t = PLAYER_T
+		_player.position = IsoMath.survivor_point(PLAYER_T)
+		_player.refresh_weapon()
+
+
+# ------------------------------------------------------------------- survivors
+
+func _connect_survivor(survivor: WtoSurvivor) -> void:
+	survivor.fired.connect(_on_survivor_fired)
+	survivor.melee_shoved.connect(_on_melee_shoved)
+	survivor.reload_started.connect(_on_reload_started)
+	survivor.reload_finished.connect(_on_reload_finished)
+	survivor.weapon_swapped.connect(_on_weapon_swapped)
+	survivor.dry_fired.connect(_on_dry_fired)
+
+
+func _spawn_allies() -> void:
+	_allies.clear()
+	var names: Array[String] = _collect_ally_names()
+	var count: int = mini(names.size(), ALLY_SLOTS.size())
+	for index in count:
+		var ally_name: String = names[index]
+		var weapon_id: String = String(ALLY_WEAPONS.get(ally_name, "rifle"))
+		var ally := WtoSurvivor.new()
+		ally.name = "Ally_" + ally_name
+		ally.position = IsoMath.survivor_point(ALLY_SLOTS[index])
+		_world.add_child(ally)
+		ally.setup_ally(index, ally_name, weapon_id)
+		ally.lane_t = ALLY_SLOTS[index]
+		ally.position = IsoMath.survivor_point(ALLY_SLOTS[index])
+		_connect_survivor(ally)
+		_allies.append(ally)
+
+
+func _spawn_turret() -> void:
+	if not _turret_unlocked():
+		_turret = null
+		return
+	_turret = WtoSurvivor.new()
+	_turret.name = "AutoTurret"
+	_turret.position = IsoMath.TURRET_POS
+	_world.add_child(_turret)
+	_turret.setup_turret()
+	_turret.lane_t = 0.0
+	_turret.position = IsoMath.TURRET_POS
+	_connect_survivor(_turret)
+
+
+func _turret_unlocked() -> bool:
+	var tier: int = int(GameState.barricade_tier)
+	var fortification: int = _skill_level("fortification")
+	return tier >= 1 or fortification >= 1
+
+
+func _skill_level(skill_id: String) -> int:
+	if GameState.has_method("get_skill_level"):
+		return int(GameState.get_skill_level(skill_id))
+	return 0
+
+
+func _collect_ally_names() -> Array[String]:
+	var names: Array[String] = []
+	var gs: Node = get_node_or_null("/root/GameState")
+	if gs == null:
+		return names
+
+	for prop in ["allies", "recruited_allies", "ally_roster", "survivors", "squad", "party"]:
+		var value: Variant = _property_or_null(gs, String(prop))
+		if value is Array:
+			for entry in (value as Array):
+				var entry_name: String = _ally_name_from(entry)
+				if entry_name.is_empty():
+					continue
+				var canonical: String = _canonical_ally(entry_name)
+				if not names.has(canonical):
+					names.append(canonical)
+			if not names.is_empty():
+				return names
+
+	var raw_count: Variant = _property_or_null(gs, "allies_count")
+	if raw_count == null:
+		raw_count = _property_or_null(gs, "ally_count")
+	var count: int = int(raw_count) if raw_count != null else 0
+	for index in mini(maxi(count, 0), ALLY_ROSTER.size()):
+		names.append(ALLY_ROSTER[index])
+	return names
+
+
+func _ally_name_from(entry: Variant) -> String:
+	if entry is String:
+		return String(entry).strip_edges()
+	if entry is Dictionary:
+		var data: Dictionary = entry
+		for key in ["name", "ally_name", "id", "survivor_name"]:
+			var raw: Variant = data.get(key, null)
+			if raw is String and not (raw as String).strip_edges().is_empty():
+				return String(raw).strip_edges()
+		return ""
+	if entry is Object:
+		var obj: Object = entry
+		for key in ["survivor_name", "name"]:
+			var raw: Variant = _property_or_null(obj, key)
+			if raw is String and not (raw as String).strip_edges().is_empty():
+				return String(raw).strip_edges()
+	return ""
+
+
+func _canonical_ally(raw_name: String) -> String:
+	for known in ALLY_ROSTER:
+		if known.to_lower() == raw_name.to_lower():
+			return known
+	return raw_name
+
+
+func _property_or_null(target: Object, property_name: String) -> Variant:
+	if target == null:
+		return null
+	for info in target.get_property_list():
+		if String(info.get("name", "")) == property_name:
+			return target.get(property_name)
+	return null
+
+
+# --------------------------------------------------------------------- update
+
+func _update_player(delta: float) -> void:
+	if _player == null or not is_instance_valid(_player):
+		return
+	var direction: float = 0.0
+	if Input.is_key_pressed(KEY_W):
+		direction += 1.0
+	if Input.is_key_pressed(KEY_S):
+		direction -= 1.0
+	if not is_zero_approx(direction):
+		var next_t: float = clampf(_player.lane_t + direction * PLAYER_MOVE_SPEED * delta,
+			PLAYER_T_MIN, PLAYER_T_MAX)
+		_player.set_lane_t(next_t)
+		_player.position = IsoMath.survivor_point(next_t)
+
+	_aim_pos = get_global_mouse_position()
+	_player.set_aim_pos(_aim_pos)
+
+	var can_fire: bool = (_phase == "wave" or _phase == "breather")
+	if _auto_aim:
+		if can_fire:
+			_player.tick_ai(delta, _zombies)
+		return
+	if _pointer_over_ui() or not can_fire:
+		return
+	if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		_player.try_fire(_aim_pos)
+
+
+func _update_allies(delta: float) -> void:
+	for ally in _allies:
+		if ally == null or not is_instance_valid(ally):
+			continue
+		ally.tick_ai(delta, _zombies)
+	if _turret != null and is_instance_valid(_turret):
+		_turret.tick_ai(delta, _zombies)
+
+
+func _update_zombies(delta: float) -> void:
+	for zombie in _zombies.duplicate():
+		if zombie == null or not is_instance_valid(zombie):
+			continue
+		zombie.tick_zombie(delta)
+
+
+func _update_hud(delta: float) -> void:
+	if _hud == null or not is_instance_valid(_hud):
+		return
+	_hud_timer -= delta
+	var overlay: bool = _overlay_open()
+	var spread_px: float = 9.0
+	if _player != null and is_instance_valid(_player):
+		spread_px += float(_player.stats.get("spread_deg", 2.0)) * 2.4
+	_hud.set_crosshair_pos(get_viewport().get_mouse_position(), spread_px,
+		_zombie_at(_aim_pos) != null, not overlay and _running)
+	if _hud_timer > 0.0:
+		return
+	_hud_timer = HUD_REFRESH
+	_hud.update_state(_build_hud_state())
+
+
+func _build_hud_state() -> Dictionary:
+	var stats: Dictionary = {}
+	var weapon_id: String = ""
+	var mag: int = 0
+	var mag_size: int = 0
+	var reserve: int = 0
+	var reloading: bool = false
+	var reload_progress: float = 0.0
+	if _player != null and is_instance_valid(_player):
+		stats = _player.stats
+		weapon_id = _player.weapon_id
+		mag = _player.mag
+		mag_size = int(stats.get("mag_size", mag))
+		reserve = _player.reserve
+		reloading = _player.is_reloading
+		reload_progress = _player.get_reload_progress()
+
+	var hp: float = float(GameState.barricade_hp)
+	var hp_max: float = maxf(1.0, float(GameState.barricade_max_hp))
+	var remaining: int = _spawn_left + _wave_alive
+	var wave_total: int = maxi(1, _wave_total)
+	var wave_progress: float = clampf(1.0 - float(remaining) / float(wave_total), 0.0, 1.0)
+
+	return {
+		"day": _day,
+		"scrap": int(GameState.scrap),
+		"kills": _kills,
+		"headshots": _headshots,
+		"remaining": remaining,
+		"total_wave": wave_total,
+		"wave": _wave_index,
+		"wave_count": maxi(1, _wave_sizes.size()),
+		"wave_total": wave_total,
+		"wave_progress": wave_progress,
+		"barricade_hp": hp,
+		"barricade_max_hp": hp_max,
+		"weapon_name": String(stats.get("name", "")),
+		"weapon_id": weapon_id,
+		"mag": mag,
+		"mag_size": mag_size,
+		"reserve": reserve,
+		"reloading": reloading,
+		"reload_progress": reload_progress,
+		"active_slot": _player_slot,
+		"slots": [weapon_id],
+		"auto_aim": _auto_aim,
+		"allies_count": _allies.size(),
+		"turret_active": _turret != null and is_instance_valid(_turret),
+	}
+
+
+# --------------------------------------------------------------------- waves
+
+func _tick_intro(delta: float) -> void:
+	_intro_timer -= delta
+	if _intro_timer <= 0.0:
+		_start_wave(1)
+
+
+func _start_wave(index: int) -> void:
+	if _wave_sizes.is_empty():
+		_wave_sizes = GameData.get_wave_sizes(24)
+	_wave_index = clampi(index, 1, _wave_sizes.size())
+	_wave_total = maxi(1, _wave_sizes[_wave_index - 1])
+	_wave_spawned = 0
+	_spawn_left = _wave_total
+	_spawn_timer = 0.45
+	_boss_spawned = false
+	_phase = "wave"
+
+	var boss_here: bool = _boss_wave > 0 and _wave_index == _boss_wave
+	var color: Color = CRIMSON if boss_here else GOLD
+	_hud.show_wave_banner(Loc.t("wto.wave_of", [_wave_index, _wave_sizes.size()]),
+		Loc.t("wto.remaining", [_wave_total]), color)
+
+
+func _tick_wave(delta: float) -> void:
+	if _spawn_left > 0:
+		_spawn_timer -= delta
+		if _spawn_timer <= 0.0:
+			_spawn_zombie(_pick_type())
+			_spawn_left -= 1
+			_wave_spawned += 1
+			_spawn_timer = _spawn_interval * randf_range(0.70, 1.20)
+	if _boss_wave > 0 and _wave_index == _boss_wave and not _boss_spawned \
+			and (_wave_spawned >= 2 or _spawn_left <= 0):
+		_spawn_boss()
+	if _spawn_left <= 0 and _wave_alive <= 0:
+		_finish_wave()
+
+
+func _finish_wave() -> void:
+	if _wave_index >= _wave_sizes.size():
+		_phase = "ending"
+		_end_timer = 1.4
+		_hud.show_wave_banner(Loc.t("wto.day_survived", [_day]),
+			Loc.t("hud.night_held_sub", [_kills, _headshots, _scrap_earned]), GOLD)
+		return
+	_phase = "breather"
+	_breather_timer = 3.0
+	_hud.show_wave_banner(Loc.t("wto.wave_clear"),
+		Loc.t("wto.wave_of", [_wave_index, _wave_sizes.size()]), GOLD)
+
+
+func _tick_breather(delta: float) -> void:
+	_breather_timer -= delta
+	if _breather_timer <= 0.0:
+		_start_wave(_wave_index + 1)
+
+
+func _tick_ending(delta: float) -> void:
+	_end_timer -= delta
+	if _end_timer > 0.0:
+		return
+	_running = false
+	_phase = "done"
+	if _hud != null and is_instance_valid(_hud):
+		_hud.set_crosshair_pos(Vector2.ZERO, 9.0, false, false)
+	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+	night_survived.emit(_kills, _headshots, _scrap_earned)
+
+
+func _pick_type() -> String:
+	var total: float = 0.0
+	for key in _spawn_weights.keys():
+		total += float(_spawn_weights[key])
+	if total <= 0.0:
+		return "walker"
+	var roll: float = randf() * total
+	for key in _spawn_weights.keys():
+		roll -= float(_spawn_weights[key])
+		if roll <= 0.0:
+			return String(key)
+	return "walker"
+
+
+func _next_lane_t() -> float:
+	if _lane_deck.is_empty():
+		_lane_deck = [0, 1, 2, 3, 4, 5]
+		_lane_deck.shuffle()
+	var band: int = _lane_deck.pop_back()
+	var lo: float = 0.06 + float(band) * (0.88 / 6.0)
+	var hi: float = lo + (0.88 / 6.0)
+	return randf_range(lo, hi)
+
+
+func _spawn_zombie(zombie_type: String) -> void:
+	var lane_t: float = _next_lane_t()
+	var target_t: float = clampf(lane_t + randf_range(-0.16, 0.16), 0.08, 0.92)
+	var zombie := WtoZombie.new()
+	zombie.name = "Zombie_%s_%d" % [zombie_type, _zombies.size()]
+	zombie.position = IsoMath.spawn_point(lane_t)
+	_world.add_child(zombie)
+	zombie.setup(zombie_type, lane_t, target_t, _hp_scale)
+	zombie.died.connect(_on_zombie_died)
+	zombie.attacked.connect(_on_zombie_attacked)
+	zombie.spit_fired.connect(_on_zombie_spit)
+	zombie.exploded.connect(_on_zombie_exploded)
+	_zombies.append(zombie)
+	_wave_alive += 1
+	_request_intel(zombie_type)
+
+
+func _spawn_boss() -> void:
+	_boss_spawned = true
+	var lane_t: float = randf_range(0.28, 0.72)
+	var target_t: float = clampf(lane_t + randf_range(-0.08, 0.08), 0.15, 0.85)
+	var boss := WtoZombie.new()
+	boss.name = "GateBoss"
+	boss.position = IsoMath.spawn_point(lane_t)
+	_world.add_child(boss)
+	boss.setup("boss", lane_t, target_t, maxf(1.0, _hp_scale * 0.85))
+	boss.died.connect(_on_zombie_died)
+	boss.attacked.connect(_on_zombie_attacked)
+	boss.spit_fired.connect(_on_zombie_spit)
+	boss.exploded.connect(_on_zombie_exploded)
+	_zombies.append(boss)
+	_wave_alive += 1
+
+	_shake(0.45)
+	_hud.show_boss_banner(Loc.t("zombie.boss.name"))
+	_play_sfx("brute_roar")
+	_request_intel("boss")
+
+
+# --------------------------------------------------------------------- combat
+
+func _on_survivor_fired(shooter: Node2D, weapon_id: String, muzzle_pos: Vector2,
+		target_pos: Vector2, stats: Dictionary) -> void:
+	if not _running or (_phase != "wave" and _phase != "breather"):
+		return
+	if shooter == null or not is_instance_valid(shooter):
+		return
+
+	var damage: float = float(stats.get("damage", 10.0))
+	var pellets: int = maxi(1, int(stats.get("pellets", 1)))
+	var spread_deg: float = float(stats.get("spread_deg", 2.0))
+	var pierce: int = maxi(1, int(stats.get("pierce", 1)))
+	var blast: float = float(stats.get("blast_radius", 0.0))
+	var headshot_mult: float = float(stats.get("headshot_mult", 2.0))
+	var knockback: float = float(stats.get("knockback", 8.0))
+	var sfx: String = String(stats.get("sfx", weapon_id))
+	var tracer_color: Color = Color(1.0, 0.90, 0.55)
+	if weapon_id == "rpg":
+		tracer_color = Color(1.0, 0.62, 0.28)
+	elif weapon_id == "smg" or weapon_id == "assault_rifle":
+		tracer_color = Color(1.0, 0.86, 0.62)
+
+	var origin: Vector2 = muzzle_pos
+	var base_dir: Vector2 = (target_pos - origin).normalized()
+	if base_dir.length_squared() < 0.0001:
+		base_dir = IsoMath.fire_dir()
+
+	_play_sfx(sfx)
+	_vfx.spawn_muzzle_flash(origin, base_dir, 1.25 if weapon_id == "rpg" else 1.0)
+	_vfx.spawn_shell_casing(origin)
+	_shake(0.22 if weapon_id == "rpg" else (0.12 if weapon_id == "shotgun" else 0.06))
+
+	var tracer_width: float = 1.4 if pellets > 1 else 2.4
+	for pellet in pellets:
+		var dir: Vector2 = _spread_dir(base_dir, spread_deg * 0.5)
+		_resolve_shot(origin, dir, damage, pierce, blast, headshot_mult, knockback,
+			tracer_color, tracer_width)
+
+
+func _resolve_shot(origin: Vector2, dir: Vector2, damage: float, pierce: int, blast: float,
+		headshot_mult: float, knockback: float, tracer_color: Color,
+		tracer_width: float) -> void:
+	var hits: Array[Dictionary] = []
+	for zombie in _zombies:
+		if zombie == null or not is_instance_valid(zombie) or not zombie.is_alive:
+			continue
+		var result: Dictionary = zombie.check_ray_hit(origin, dir, MAX_SHOT_DISTANCE, 4.0)
+		if bool(result.get("hit", false)):
+			var entry: Dictionary = result.duplicate()
+			entry["zombie"] = zombie
+			hits.append(entry)
+
+	hits.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return float(a.get("dist", 9999.0)) < float(b.get("dist", 9999.0)))
+
+	var end_point: Vector2 = origin + dir * MAX_SHOT_DISTANCE
+	var applied: int = 0
+	for hit in hits:
+		if applied >= pierce:
+			break
+		var zombie: WtoZombie = hit.get("zombie")
+		if zombie == null or not is_instance_valid(zombie) or not zombie.is_alive:
+			continue
+		var hit_pos: Vector2 = hit.get("pos", zombie.get_body_pos())
+		var part: String = String(hit.get("part", "body"))
+		var is_head: bool = part == "head"
+		var amount: float = damage * (headshot_mult if is_head else 1.0)
+		var crit: bool = randf() < _crit_chance()
+		if crit:
+			amount *= 1.6
+		zombie.take_damage(amount, is_head, knockback, crit)
+		_vfx.spawn_damage_number(hit_pos, int(round(amount)), crit, crit)
+		_vfx.spawn_blood(hit_pos, dir, is_head or crit)
+		if crit:
+			_chain_lightning(zombie, amount * 0.45)
+		if blast > 0.0:
+			_apply_splash(hit_pos, blast, damage * 0.75)
+		end_point = hit_pos
+		applied += 1
+
+	if applied == 0 and blast > 0.0:
+		var impact: Vector2 = IsoMath.clamp_to_slab(origin + dir * 360.0)
+		_apply_splash(impact, blast, damage * 0.60)
+		end_point = impact
+
+	_vfx.spawn_tracer(origin, end_point, tracer_color, tracer_width)
+
+
+func _spread_dir(dir: Vector2, half_angle_deg: float) -> Vector2:
+	if half_angle_deg <= 0.01:
+		return dir
+	var angle: float = deg_to_rad(randf_range(-half_angle_deg, half_angle_deg))
+	return dir.rotated(angle)
+
+
+func _crit_chance() -> float:
+	return clampf(0.10 + 0.02 * float(_skill_level("marksmanship")), 0.10, 0.30)
+
+
+func _chain_lightning(source: WtoZombie, damage: float) -> void:
+	if source == null or not is_instance_valid(source):
+		return
+	var origin: Vector2 = source.get_body_pos()
+	var points: Array[Vector2] = [origin]
+	var used: Dictionary = {source.get_instance_id(): true}
+	var jumps: int = 1 + _skill_level("marksmanship") / 2
+	var snapshot: Array = _zombies.duplicate()
+	for _step in jumps:
+		var best: WtoZombie = null
+		var best_dist: float = 210.0
+		for candidate in snapshot:
+			if candidate == null or not is_instance_valid(candidate):
+				continue
+			var other: WtoZombie = candidate
+			if not other.is_alive or used.has(other.get_instance_id()):
+				continue
+			var dist: float = origin.distance_to(other.get_body_pos())
+			if dist < best_dist:
+				best_dist = dist
+				best = other
+		if best == null:
+			break
+		used[best.get_instance_id()] = true
+		points.append(best.get_body_pos())
+		best.take_damage(damage, false, 0.0, true)
+		_vfx.spawn_damage_number(best.get_body_pos(), int(round(damage)), false, true)
+		origin = best.get_body_pos()
+	if points.size() > 1:
+		_vfx.spawn_electric_chain(points)
+		_play_sfx("electric")
+
+
+func _apply_splash(center: Vector2, radius: float, damage: float) -> void:
+	_vfx.spawn_explosion(center, radius)
+	_shake(0.28)
+	_play_sfx("explosion")
+	var snapshot: Array = _zombies.duplicate()
+	for candidate in snapshot:
+		if candidate == null or not is_instance_valid(candidate):
+			continue
+		var zombie: WtoZombie = candidate
+		if not zombie.is_alive:
+			continue
+		var dist: float = center.distance_to(zombie.get_body_pos())
+		if dist > radius + zombie.hit_radius:
+			continue
+		var falloff: float = 1.0 - clampf(dist / maxf(radius, 1.0), 0.0, 1.0) * SPLASH_FALLOFF
+		zombie.take_damage(damage * falloff, false, 40.0, true)
+
+
+func _on_melee_shoved(origin: Vector2, radius: float, damage: float) -> void:
+	_vfx.spawn_melee_arc(origin, radius)
+	_shake(0.12)
+	var snapshot: Array = _zombies.duplicate()
+	var shoved: int = 0
+	for candidate in snapshot:
+		if candidate == null or not is_instance_valid(candidate):
+			continue
+		var zombie: WtoZombie = candidate
+		if not zombie.is_alive:
+			continue
+		if origin.distance_to(zombie.get_body_pos()) > radius + zombie.hit_radius:
+			continue
+		zombie.take_damage(damage, false, 180.0, true)
+		zombie.apply_stun(0.45)
+		shoved += 1
+	if shoved > 0:
+		_play_sfx("melee")
+
+
+func _on_reload_started(_duration: float) -> void:
+	_play_sfx("reload")
+
+
+func _on_reload_finished() -> void:
+	_play_sfx("reload_done")
+
+
+func _on_weapon_swapped(slot_index: int, _weapon_id: String) -> void:
+	_player_slot = slot_index
+	_update_hud(1.0)
+
+
+func _on_dry_fired() -> void:
+	var audio: Node = get_node_or_null("/root/AudioManager")
+	if audio != null and audio.has_method("play_ui_click"):
+		audio.call("play_ui_click")
+
+
+# -------------------------------------------------------------------- zombies
+
+func _on_zombie_attacked(zombie: WtoZombie, damage: float, _hit_pos: Vector2) -> void:
+	if not _running or zombie == null or not is_instance_valid(zombie):
+		return
+	_damage_barricade(damage)
+	_shake(0.10)
+	_play_sfx("barricade_hit")
+
+	var tier: int = clampi(int(GameState.barricade_tier), 0,
+		maxi(0, GameData.BARRICADE_TIERS.size() - 1))
+	if GameData.BARRICADE_TIERS.is_empty():
+		return
+	var tier_data: Dictionary = GameData.BARRICADE_TIERS[tier]
+	var thorns: float = float(tier_data.get("thorns_damage", 0.0))
+	var stun: float = float(tier_data.get("stun_duration", 0.0))
+	if thorns > 0.0:
+		zombie.take_damage(thorns, false, 0.0, true)
+	if stun > 0.0:
+		zombie.apply_stun(stun)
+
+
+func _on_zombie_spit(origin: Vector2, target_pos: Vector2, damage: float) -> void:
+	if not _running:
+		return
+	_vfx.spawn_acid_glob(origin, target_pos, Callable(self, "_on_acid_impact").bind(damage))
+
+
+func _on_acid_impact(damage: float) -> void:
+	_damage_barricade(damage * 0.5)
+	_shake(0.08)
+
+
+func _on_zombie_exploded(pos: Vector2, radius: float, damage: float,
+		source: WtoZombie) -> void:
+	_vfx.spawn_explosion(pos, radius)
+	_shake(0.36)
+	_play_sfx("explosion")
+	var snapshot: Array = _zombies.duplicate()
+	for candidate in snapshot:
+		if candidate == null or not is_instance_valid(candidate):
+			continue
+		var zombie: WtoZombie = candidate
+		if zombie == source or not zombie.is_alive:
+			continue
+		if pos.distance_to(zombie.get_body_pos()) > radius + zombie.hit_radius:
+			continue
+		zombie.take_damage(damage * 0.55, false, 30.0, true)
+	if IsoMath.dist_to_barricade(pos) < radius * 0.6:
+		_damage_barricade(damage * 0.35)
+
+
+func _on_zombie_died(zombie: WtoZombie, was_headshot: bool, scrap_reward: int) -> void:
+	if zombie == null:
+		return
+	var body_pos: Vector2 = zombie.get_body_pos()
+	var is_boss: bool = zombie.is_boss
+	_zombies.erase(zombie)
+	_wave_alive = maxi(0, _wave_alive - 1)
+	_kills += 1
+	if was_headshot:
+		_headshots += 1
+
+	_vfx.spawn_blood(body_pos, Vector2.UP, true)
+	if scrap_reward > 0:
+		_scrap_earned += scrap_reward
+		GameState.add_scrap(scrap_reward)
+	_vfx.spawn_scrap_pickup(body_pos, scrap_reward, Callable(self, "_popup_scrap_visual").bind(scrap_reward))
+	if is_boss:
+		_shake(0.55)
+		_hud.show_wave_banner(Loc.t("wto.boss_defeated"), Loc.t("zombie.boss.name"), CRIMSON)
+	elif not was_headshot and randf() < 0.07 + 0.02 * float(_skill_level("fortification")):
+		_apply_splash(body_pos, 96.0, 26.0)
+	# WtoZombie plays its 0.45s collapse animation and calls queue_free() itself.
+
+
+func _popup_scrap_visual(amount: int) -> void:
+	if amount <= 0:
+		return
+	if _hud != null and is_instance_valid(_hud):
+		_hud.popup_scrap(amount)
+
+
+func _damage_barricade(amount: float) -> void:
+	if amount <= 0.0 or not _running or _phase == "ending" or _phase == "defeat" or _phase == "done":
+		return
+	var hp: float = maxf(0.0, float(GameState.barricade_hp) - amount)
+	GameState.barricade_hp = hp
+	if hp <= 0.0 and _phase != "defeat":
+		_trigger_defeat()
+
+
+func _trigger_defeat() -> void:
+	_phase = "defeat"
+	_running = false
+	_shake(0.9)
+	if _hud != null and is_instance_valid(_hud):
+		_hud.set_crosshair_pos(Vector2.ZERO, 9.0, false, false)
+	_hud.show_wave_banner(Loc.t("wto.shelter_fallen"), Loc.t("hud.barricade_lost_sub", [_day]),
+		CRIMSON)
+	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+	var tree: SceneTree = get_tree()
+	if tree == null:
+		return
+	await tree.create_timer(1.6).timeout
+	if is_inside_tree():
+		shelter_fallen.emit()
+
+
+# ------------------------------------------------------------------ intel/UI
+
+func _request_intel(zombie_type: String) -> void:
+	if _intel_seen.has(zombie_type):
+		return
+	_intel_seen[zombie_type] = true
+	GameState.set_meta("wto_intel_seen", _intel_seen)
+	if _intel_panel != null and is_instance_valid(_intel_panel):
+		if not _intel_queue.has(zombie_type):
+			_intel_queue.append(zombie_type)
+		return
+	_show_intel_panel(zombie_type)
+
+
+func _show_intel_panel(zombie_type: String) -> void:
+	if not _running:
+		_intel_queue.clear()
+		return
+	var panel := ZombieIntelPanel.new()
+	panel.name = "ZombieIntelPanel"
+	add_child(panel)
+	panel.dismissed.connect(_on_intel_dismissed.bind(panel))
+	_intel_panel = panel
+	panel.setup(zombie_type)
+	_apply_pause_state()
+
+
+func _on_intel_dismissed(panel: Control) -> void:
+	if _intel_panel == panel:
+		_intel_panel = null
+	if is_instance_valid(panel):
+		panel.queue_free()
+	if not _intel_queue.is_empty() and _running:
+		var next_type: String = _intel_queue.pop_front()
+		call_deferred("_show_intel_panel", next_type)
+		return
+	_intel_queue.clear()
+	_apply_pause_state()
+
+
+func _load_intel_seen() -> void:
+	_intel_seen.clear()
+	_intel_queue.clear()
+	var fresh_run: bool = _day <= 1 and int(GameState.total_kills) <= 0
+	if fresh_run:
+		GameState.set_meta("wto_intel_seen", {})
+		return
+	if not GameState.has_meta("wto_intel_seen"):
+		return
+	var stored: Variant = GameState.get_meta("wto_intel_seen")
+	if stored is Dictionary:
+		_intel_seen = (stored as Dictionary).duplicate(true)
+
+
+func _on_settings_requested() -> void:
+	_open_settings()
+
+
+func _on_auto_aim_toggled(enabled: bool) -> void:
+	_auto_aim = enabled
+	if _player != null and is_instance_valid(_player):
+		_player.auto_aim = _auto_aim
+	_update_hud(1.0)
+
+
+func _open_settings() -> void:
+	if _settings_panel != null and is_instance_valid(_settings_panel):
+		_settings_panel.show()
+		_apply_pause_state()
+		return
+	var panel := SettingsPanel.new()
+	panel.name = "SettingsPanel"
+	add_child(panel)
+	panel.closed.connect(_on_settings_closed.bind(panel))
+	_settings_panel = panel
+	_apply_pause_state()
+
+
+func _on_settings_closed(panel: Control) -> void:
+	if _settings_panel == panel:
+		_settings_panel = null
+	if is_instance_valid(panel):
+		panel.queue_free()
+	_apply_pause_state()
+
+
+func _overlay_open() -> bool:
+	var settings_open: bool = _settings_panel != null and is_instance_valid(_settings_panel)
+	var intel_open: bool = _intel_panel != null and is_instance_valid(_intel_panel)
+	return _pause_menu_open or settings_open or intel_open
+
+
+func _apply_pause_state() -> void:
+	var overlay: bool = _overlay_open()
+	_paused = overlay
+	if get_tree() != null:
+		get_tree().paused = overlay
+	if _hud != null and is_instance_valid(_hud) and (overlay or not _running):
+		_hud.set_crosshair_pos(Vector2.ZERO, 9.0, false, false)
+	_apply_mouse_mode()
+	if not overlay and _running:
+		Input.set_mouse_mode(Input.MOUSE_MODE_HIDDEN)
+
+
+func _apply_mouse_mode() -> void:
+	if _overlay_open() or not _running:
+		Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+	else:
+		Input.set_mouse_mode(Input.MOUSE_MODE_HIDDEN)
+
+
+func _pointer_over_ui() -> bool:
+	var hovered: Control = get_viewport().gui_get_hovered_control()
+	return hovered != null
+
+
+func _zombie_at(point: Vector2) -> WtoZombie:
+	for zombie in _zombies:
+		if zombie == null or not is_instance_valid(zombie) or not zombie.is_alive:
+			continue
+		if not zombie.check_point_hit(point, 6.0).is_empty():
+			return zombie
+	return null
+
+
+# ------------------------------------------------------------------ pause menu
+
+func _open_pause_menu() -> void:
+	if _pause_menu_open:
+		return
+	_pause_menu_open = true
+	_build_pause_panel()
+	_refresh_pause_texts()
+	_pause_panel.visible = true
+	_apply_pause_state()
+
+
+func _close_pause_menu() -> void:
+	_pause_menu_open = false
+	if _pause_panel != null and is_instance_valid(_pause_panel):
+		_pause_panel.visible = false
+	_apply_pause_state()
+	_play_ui_click()
+
+
+func _build_pause_panel() -> void:
+	if _pause_panel != null and is_instance_valid(_pause_panel):
+		return
+	_pause_panel = Control.new()
+	_pause_panel.name = "PauseMenu"
+	_pause_panel.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_pause_panel.process_mode = Node.PROCESS_MODE_ALWAYS
+	_pause_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	_overlay_layer.add_child(_pause_panel)
+
+	var dim := ColorRect.new()
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.color = Color(0.01, 0.012, 0.016, 0.74)
+	dim.mouse_filter = Control.MOUSE_FILTER_STOP
+	_pause_panel.add_child(dim)
+
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_PASS
+	_pause_panel.add_child(center)
+
+	var card := PanelContainer.new()
+	card.custom_minimum_size = Vector2(420.0, 0.0)
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.055, 0.050, 0.046, 0.98)
+	style.border_color = Color(0.62, 0.20, 0.16, 0.75)
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(3)
+	style.shadow_color = Color(0.0, 0.0, 0.0, 0.55)
+	style.shadow_size = 16
+	card.add_theme_stylebox_override("panel", style)
+	center.add_child(card)
+
+	var margin := MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 26)
+	margin.add_theme_constant_override("margin_right", 26)
+	margin.add_theme_constant_override("margin_top", 20)
+	margin.add_theme_constant_override("margin_bottom", 20)
+	card.add_child(margin)
+
+	var column := VBoxContainer.new()
+	column.add_theme_constant_override("separation", 9)
+	margin.add_child(column)
+
+	_pause_title = Label.new()
+	_pause_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_pause_title.add_theme_font_size_override("font_size", 30)
+	_pause_title.add_theme_color_override("font_color", GOLD)
+	column.add_child(_pause_title)
+
+	_pause_status = Label.new()
+	_pause_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_pause_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_pause_status.add_theme_font_size_override("font_size", 11)
+	_pause_status.add_theme_color_override("font_color", TEXT_DIM)
+	column.add_child(_pause_status)
+
+	var rule := ColorRect.new()
+	rule.color = Color(0.62, 0.20, 0.16, 0.45)
+	rule.custom_minimum_size = Vector2(0.0, 2.0)
+	column.add_child(rule)
+
+	_pause_resume = _make_menu_button(column, _close_pause_menu, true)
+	_pause_restart = _make_menu_button(column, _restart_night, false)
+	_pause_settings = _make_menu_button(column, _on_settings_requested, false)
+	_pause_menu = _make_menu_button(column, _go_to_title, false)
+
+	_pause_controls = Label.new()
+	_pause_controls.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_pause_controls.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_pause_controls.add_theme_font_size_override("font_size", 9)
+	_pause_controls.add_theme_color_override("font_color", TEXT_DIM.darkened(0.20))
+	column.add_child(_pause_controls)
+
+	_pause_hint = Label.new()
+	_pause_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_pause_hint.add_theme_font_size_override("font_size", 10)
+	_pause_hint.add_theme_color_override("font_color", TEXT_DIM)
+	column.add_child(_pause_hint)
+
+
+func _make_menu_button(parent: VBoxContainer, callback: Callable, primary: bool) -> Button:
+	var button := Button.new()
+	button.custom_minimum_size = Vector2(340.0, 42.0)
+	button.focus_mode = Control.FOCUS_NONE
+	button.mouse_filter = Control.MOUSE_FILTER_STOP
+	button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	button.add_theme_font_size_override("font_size", 15)
+	var base := GOLD if primary else Color(0.13, 0.12, 0.11, 0.98)
+	var text_color := Color(0.07, 0.06, 0.05) if primary else Color(0.92, 0.90, 0.86)
+	button.add_theme_stylebox_override("normal", _flat_style(base))
+	button.add_theme_stylebox_override("hover", _flat_style(base.lightened(0.14)))
+	button.add_theme_stylebox_override("pressed", _flat_style(base.darkened(0.16)))
+	button.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	button.add_theme_color_override("font_color", text_color)
+	button.add_theme_color_override("font_hover_color", text_color)
+	button.add_theme_color_override("font_pressed_color", text_color)
+	button.pressed.connect(callback)
+	parent.add_child(button)
+	return button
+
+
+func _flat_style(color: Color) -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = color
+	style.set_corner_radius_all(3)
+	style.content_margin_left = 12.0
+	style.content_margin_right = 12.0
+	style.content_margin_top = 5.0
+	style.content_margin_bottom = 5.0
+	return style
+
+
+func _refresh_pause_texts() -> void:
+	if _pause_panel == null:
+		return
+	if _pause_title != null:
+		_pause_title.text = Loc.t("pause.title")
+	if _pause_resume != null:
+		_pause_resume.text = Loc.t("pause.resume")
+	if _pause_restart != null:
+		_pause_restart.text = Loc.t("pause.restart")
+	if _pause_settings != null:
+		_pause_settings.text = Loc.t("pause.settings")
+	if _pause_menu != null:
+		_pause_menu.text = Loc.t("pause.main_menu")
+	if _pause_hint != null:
+		_pause_hint.text = Loc.t("pause.esc_hint")
+	if _pause_controls != null:
+		_pause_controls.text = Loc.t("wto.controls")
+	if _pause_status != null:
+		_pause_status.text = Loc.t("pause.status", [
+			int(round(float(GameState.barricade_hp))),
+			int(round(float(GameState.barricade_max_hp))),
+			_spawn_left + _wave_alive,
+		])
+
+
+func _restart_night() -> void:
+	if get_tree() != null:
+		get_tree().paused = false
+	_pause_menu_open = false
+	_running = false
+	_paused = false
+	for child in get_children():
+		remove_child(child)
+		child.queue_free()
+	_built = false
+	_player = null
+	_turret = null
+	_allies.clear()
+	_zombies.clear()
+	_pause_panel = null
+	_settings_panel = null
+	_intel_panel = null
+	_hud = null
+	_vfx = null
+	_camera = null
+	_world = null
+	_blood_root = null
+	_vfx_layer = null
+	_fog_layer = null
+	_stage = null
+	_overlay_layer = null
+	_ensure_built()
+	start_night(_day)
+
+
+func _go_to_title() -> void:
+	if get_tree() != null:
+		get_tree().paused = false
+	_running = false
+	_pause_menu_open = false
+	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+	return_to_title.emit()
+
+
+func _on_language_changed(_lang: String) -> void:
+	_refresh_pause_texts()
+
+
+# ------------------------------------------------------------------ camera/fx
+
+func _shake(amount: float) -> void:
+	_trauma = clampf(_trauma + amount, 0.0, 1.0)
+
+
+func _decay_trauma(delta: float) -> void:
+	_trauma = maxf(0.0, _trauma - delta * TRAUMA_DECAY)
+
+
+func _update_camera_shake() -> void:
+	if _camera == null or not is_instance_valid(_camera):
+		return
+	if _trauma <= 0.001:
+		_camera.offset = Vector2.ZERO
+		return
+	var power: float = _trauma * _trauma
+	_camera.offset = Vector2(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0)) * power * 22.0
+
+
+func _play_sfx(sound: String) -> void:
+	var audio: Node = get_node_or_null("/root/AudioManager")
+	if audio == null or not audio.has_method("play_sfx"):
+		return
+	audio.call("play_sfx", sound, 0.0, 0.0)
+
+
+func _play_ui_click() -> void:
+	var audio: Node = get_node_or_null("/root/AudioManager")
+	if audio != null and audio.has_method("play_ui_click"):
+		audio.call("play_ui_click")
+
+
+# --------------------------------------------------------------------- assets
+
+func _load_texture(path: String) -> Texture2D:
+	if path.is_empty():
+		return null
+	if ResourceLoader.exists(path):
+		var resource: Resource = load(path)
+		if resource is Texture2D:
+			return resource
+	var global_path: String = ProjectSettings.globalize_path(path)
+	if FileAccess.file_exists(global_path):
+		var image: Image = Image.load_from_file(global_path)
+		if image != null and not image.is_empty() and image.get_width() > 0:
+			return ImageTexture.create_from_image(image)
+	return null
+
+
+func _load_fog_material() -> ShaderMaterial:
+	if not ResourceLoader.exists(FOG_SHADER_PATH):
+		return null
+	var resource: Resource = load(FOG_SHADER_PATH)
+	if resource is Shader:
+		var material := ShaderMaterial.new()
+		material.shader = resource
+		return material
+	return null
+
+
+func _make_stage_fallback() -> Texture2D:
+	var width := 320
+	var height := 180
+	var image := Image.create(width, height, false, Image.FORMAT_RGBA8)
+	for y in height:
+		var ratio: float = float(y) / float(maxi(height - 1, 1))
+		var color := Color(0.047, 0.058, 0.055).lerp(Color(0.10, 0.085, 0.070),
+			clampf(ratio * 1.35, 0.0, 1.0))
+		image.fill_rect(Rect2i(0, y, width, 1), color)
+	# Diorama slab: dirt courtyard wedge and a darker street strip behind the fence.
+	for y in range(96, height):
+		var inset: int = int(float(y - 96) * 0.35)
+		image.fill_rect(Rect2i(inset, y, width - inset * 2, 1), Color(0.14, 0.115, 0.090))
+	image.fill_rect(Rect2i(80, 62, 168, 34), Color(0.075, 0.078, 0.082))
+	for index in 9:
+		var plank_x: int = 86 + index * 18
+		image.fill_rect(Rect2i(plank_x, 46, 5, 26), Color(0.24, 0.18, 0.12))
+	image.fill_rect(Rect2i(84, 64, 160, 2), Color(0.30, 0.24, 0.17))
+	for index in 12:
+		image.fill_rect(Rect2i(20 + index * 25, 150 - (index % 3) * 4, 12, 4),
+			Color(0.09, 0.10, 0.09))
+	return ImageTexture.create_from_image(image)

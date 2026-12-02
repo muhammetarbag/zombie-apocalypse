@@ -1,15 +1,18 @@
 extends Node
 
-## Game flow owner: title -> night battle -> shelter workshop -> ...
+## Game flow owner: title -> Wipe Them Out! diorama battle -> shelter workshop -> ...
 ## Ends the campaign after night 15 with an endless continuation, and offers a
 ## snapshot-backed retry when the barricade falls.
 ##
 ## Every player-visible string goes through the Loc autoload, and the title
 ## screen carries crisp TR / US flag buttons that switch language live. Menu
 ## music is driven from the same transitions so the ambience follows the flow.
+## The title art is the isometric diorama plate itself, so the menu previews the
+## exact stage the run is played on (with the older night art as fallback).
 
-const TITLE_BG_JPG := "res://assets/art/bg_title.jpg"
+const TITLE_BG_JPG := "res://assets/wto/diorama_stage.jpg"
 const TITLE_BG_PNG := "res://assets/art/bg_title.png"
+const FALLBACK_BG_JPG := "res://assets/art/bg_title.jpg"
 const NIGHT_BG_JPG := "res://assets/art/bg_night_street.jpg"
 const NIGHT_BG_PNG := "res://assets/art/bg_night_street.png"
 const FLAG_TR := "res://assets/ui/flags/tr.png"
@@ -23,7 +26,7 @@ const ACCENT := Color(0.98, 0.78, 0.35, 1.0)
 const DANGER := Color(0.95, 0.36, 0.30, 1.0)
 const COLD := Color(0.55, 0.76, 0.92, 1.0)
 
-var _battle: NightBattle = null
+var _battle: WtoBattle = null
 var _settings_panel: Control = null
 var _view: String = "title"
 var _view_kills: int = 0
@@ -38,6 +41,12 @@ func _ready() -> void:
 	if not Loc.language_changed.is_connected(_on_language_changed):
 		Loc.language_changed.connect(_on_language_changed)
 	show_title()
+
+
+func _exit_tree() -> void:
+	if Loc.language_changed.is_connected(_on_language_changed):
+		Loc.language_changed.disconnect(_on_language_changed)
+	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 
 
 func show_title() -> void:
@@ -109,8 +118,8 @@ func _start_battle() -> void:
 	_view = "battle"
 	_call_audio("stop_menu_music")
 	_clear_screen()
-	var battle := NightBattle.new()
-	battle.name = "NightBattle"
+	var battle := WtoBattle.new()
+	battle.name = "WtoBattle"
 	add_child(battle)
 	battle.night_survived.connect(_on_night_survived, CONNECT_DEFERRED)
 	battle.shelter_fallen.connect(_on_shelter_fallen, CONNECT_DEFERRED)
@@ -499,7 +508,8 @@ func _flag_style(active: bool, hovered: bool) -> StyleBoxFlat:
 
 func _load_backdrop(background_path: String) -> Texture2D:
 	var candidates: Array[String] = [
-		background_path, TITLE_BG_JPG, TITLE_BG_PNG, NIGHT_BG_JPG, NIGHT_BG_PNG,
+		background_path, TITLE_BG_JPG, FALLBACK_BG_JPG, TITLE_BG_PNG, NIGHT_BG_JPG,
+		NIGHT_BG_PNG,
 	]
 	for path in candidates:
 		if path.is_empty():

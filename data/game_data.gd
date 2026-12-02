@@ -19,6 +19,8 @@ const LANE_MAX_Z := 2.35
 
 const CAMPAIGN_DAYS := 15
 const MAX_ALLIES := 4
+## Wipe Them Out! nights are split into three escalating horde waves.
+const WAVES_PER_NIGHT := 3
 
 const WEAPON_ORDER: Array[String] = [
 	"pistol",
@@ -416,7 +418,7 @@ const ZOMBIES: Dictionary = {
 		"ranged": false,
 		"projectile_speed": 0.0,
 		"armor": 0.0,
-		"sprite_path": "res://assets/sprites/zombie_walker.png",
+		"sprite_path": "res://assets/wto/zombie_walker.png",
 		"anim_sheet_path": "res://assets/sprites/anim/zombie_walker_sheet.png",
 		"world_height": 1.82,
 		"world_radius": 0.42,
@@ -445,7 +447,7 @@ const ZOMBIES: Dictionary = {
 		"ranged": false,
 		"projectile_speed": 0.0,
 		"armor": 0.0,
-		"sprite_path": "res://assets/sprites/zombie_runner.png",
+		"sprite_path": "res://assets/wto/zombie_runner.png",
 		"anim_sheet_path": "res://assets/sprites/anim/zombie_runner_sheet.png",
 		"world_height": 1.68,
 		"world_radius": 0.38,
@@ -474,7 +476,7 @@ const ZOMBIES: Dictionary = {
 		"ranged": false,
 		"projectile_speed": 0.0,
 		"armor": 0.35,
-		"sprite_path": "res://assets/sprites/zombie_brute.png",
+		"sprite_path": "res://assets/wto/zombie_brute.png",
 		"anim_sheet_path": "res://assets/sprites/anim/zombie_brute_sheet.png",
 		"world_height": 2.45,
 		"world_radius": 0.68,
@@ -503,7 +505,7 @@ const ZOMBIES: Dictionary = {
 		"ranged": true,
 		"projectile_speed": 360.0,
 		"armor": 0.0,
-		"sprite_path": "res://assets/sprites/zombie_spitter.png",
+		"sprite_path": "res://assets/wto/zombie_spitter.png",
 		"anim_sheet_path": "res://assets/sprites/anim/zombie_spitter_sheet.png",
 		"world_height": 1.78,
 		"world_radius": 0.42,
@@ -532,13 +534,54 @@ const ZOMBIES: Dictionary = {
 		"ranged": false,
 		"projectile_speed": 0.0,
 		"armor": 0.1,
-		"sprite_path": "res://assets/sprites/zombie_bloater.png",
+		"sprite_path": "res://assets/wto/zombie_bloater.png",
 		"anim_sheet_path": "res://assets/sprites/anim/zombie_bloater_sheet.png",
 		"world_height": 2.05,
 		"world_radius": 0.58,
 		"world_speed": 1.1,
 		"world_attack_range": 0.85,
 		"world_explode_radius": 2.8,
+	},
+	# Gate Boss: the diorama's wall-breaker. Appears on waves 3, 6, 9, 12, 15
+	# and on every 3rd endless wave, escorted by a full-width horde.
+	"boss": {
+		"id": "boss",
+		"name": "Gate Boss",
+		"name_key": "zombie.boss.name",
+		"subtitle_key": "zombie.boss.subtitle",
+		"role_key": "zombie.boss.role",
+		"hp_label_key": "zombie.boss.hp_label",
+		"speed_label_key": "zombie.boss.speed_label",
+		"threat_key": "zombie.boss.threat",
+		"tip_key": "zombie.boss.tip",
+		"ability_key": "zombie.boss.ability",
+		"boss_banner_key": "wto.boss_incoming",
+		"max_hp": 480.0,
+		"speed": 26.0,
+		"attack_damage": 38.0,
+		"attack_interval": 2.1,
+		"attack_range": 40.0,
+		"scrap_reward": 90,
+		"radius": 34.0,
+		"height": 112.0,
+		"head_offset_y": -88.0,
+		"head_radius": 16.0,
+		"color": Color(0.16, 0.13, 0.13),
+		"accent_color": Color(0.86, 0.20, 0.18),
+		"explodes": false,
+		"explode_radius": 0.0,
+		"explode_damage": 0.0,
+		"ranged": false,
+		"projectile_speed": 0.0,
+		"armor": 0.25,
+		"is_boss": true,
+		"sprite_path": "res://assets/wto/zombie_boss.png",
+		"anim_sheet_path": "res://assets/sprites/anim/zombie_boss_sheet.png",
+		"world_height": 3.10,
+		"world_radius": 0.95,
+		"world_speed": 0.82,
+		"world_attack_range": 1.20,
+		"world_explode_radius": 0.0,
 	},
 }
 
@@ -634,18 +677,47 @@ static func get_effective_weapon_stats(weapon_id: String, attachments: Array) ->
 	return stats
 
 
+## Gate Boss nights: campaign waves 3, 6, 9, 12, 15 and every 3rd endless wave.
+static func is_boss_day(day: int) -> bool:
+	var d := maxi(1, day)
+	if d > CAMPAIGN_DAYS:
+		return (d - CAMPAIGN_DAYS) % 3 == 0
+	return d >= 3 and d % 3 == 0
+
+
+## Splits a night's horde into WAVES_PER_NIGHT escalating slices (last one is
+## always the fattest so the night ends on the heaviest push).
+static func get_wave_sizes(total: int) -> Array[int]:
+	var waves := WAVES_PER_NIGHT
+	var sizes: Array[int] = []
+	var safe_total: int = maxi(waves, total)
+	var weight_sum: int = 0
+	for index in waves:
+		weight_sum += index + 1
+	var allocated: int = 0
+	for index in waves:
+		var part: int = (safe_total * (index + 1)) / weight_sum
+		sizes.append(maxi(1, part))
+		allocated += part
+	sizes[waves - 1] = maxi(1, sizes[waves - 1] + (safe_total - allocated))
+	return sizes
+
+
 static func get_wave_config(day: int) -> Dictionary:
 	var d := maxi(1, day)
 	var is_final := (d == CAMPAIGN_DAYS)
 	var is_endless := (d > CAMPAIGN_DAYS)
+	var boss_day := is_boss_day(d)
 
+	# Horde density: 16 zombies on night 1 growing to 55+ by night 15, then a
+	# steady escalation through the endless waves.
 	var total_count: int
 	if is_endless:
-		total_count = 72 + (d - CAMPAIGN_DAYS) * 8
+		total_count = 63 + (d - CAMPAIGN_DAYS) * 6
 	else:
-		total_count = 10 + (d - 1) * 4 + (10 if is_final else 0)
+		total_count = 16 + (d - 1) * 3 + (4 if is_final else 0)
 
-	var spawn_interval := maxf(0.32, 2.1 - float(d - 1) * 0.105)
+	var spawn_interval := maxf(0.22, 1.45 - float(d - 1) * 0.072)
 
 	var hp_scale: float
 	if d <= 5:
@@ -655,11 +727,12 @@ static func get_wave_config(day: int) -> Dictionary:
 	else:
 		hp_scale = 2.0 + float(d - CAMPAIGN_DAYS) * 0.18
 
+	# Night 1 is a walker wall with a couple of runners mixed in across the lanes.
 	var weights: Dictionary
 	if d == 1:
-		weights = {"walker": 1.0}
+		weights = {"walker": 0.87, "runner": 0.13}
 	elif d == 2:
-		weights = {"walker": 0.78, "runner": 0.22}
+		weights = {"walker": 0.74, "runner": 0.26}
 	elif d <= 4:
 		weights = {"walker": 0.55, "runner": 0.28, "spitter": 0.17}
 	elif d <= 6:
@@ -671,6 +744,8 @@ static func get_wave_config(day: int) -> Dictionary:
 	else:
 		weights = {"walker": 0.18, "runner": 0.27, "spitter": 0.18, "brute": 0.21, "bloater": 0.16}
 
+	var wave_sizes := get_wave_sizes(total_count - (1 if boss_day else 0))
+
 	return {
 		"day": d,
 		"total_count": total_count,
@@ -679,4 +754,9 @@ static func get_wave_config(day: int) -> Dictionary:
 		"is_final": is_final,
 		"is_endless": is_endless,
 		"hp_scale": hp_scale,
+		"wave_count": WAVES_PER_NIGHT,
+		"wave_sizes": wave_sizes,
+		"is_boss_day": boss_day,
+		"boss_type": "boss" if boss_day else "",
+		"boss_wave": WAVES_PER_NIGHT if boss_day else 0,
 	}

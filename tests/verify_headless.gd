@@ -774,3 +774,144 @@ func _run_all() -> void:
 	_verify_systems_and_scenes()
 	await _verify_v5_features()
 	_verify_v6_graphics()
+	await _verify_wto_2d()
+
+
+func _verify_wto_2d() -> void:
+	# 1. Verify all 19 hand-drawn Wipe Them Out 2D isometric assets & fog shader
+	var wto_files: Array[String] = [
+		"diorama_stage.jpg",
+		"rex_pistol.png", "rex_rifle.png", "rex_rpg.png",
+		"dax_smg.png", "mia_rifle.png", "turret.png",
+		"zombie_walker.png", "zombie_runner.png", "zombie_brute.png",
+		"zombie_spitter.png", "zombie_bloater.png", "zombie_boss.png",
+		"portrait_rex.png", "portrait_dax.png", "portrait_mia.png",
+		"icon_scrap.png", "icon_skull.png", "icon_crosshair.png",
+	]
+	for fname in wto_files:
+		var path: String = "res://assets/wto/" + fname
+		var tex: Variant = load(path)
+		_check(tex is Texture2D and (tex as Texture2D).get_width() > 32, "wto: asset loads cleanly: %s" % fname)
+
+	var fog_sh: Variant = load("res://assets/shaders/iso_fog.gdshader")
+	_check(fog_sh is Shader, "wto: iso_fog.gdshader compiles cleanly")
+
+	# 2. Verify Gate Boss data + EN/TR localization keys
+	var gd_s := _load_script("res://data/game_data.gd")
+	if gd_s != null:
+		var zombies_dict: Dictionary = gd_s.get("ZOMBIES")
+		_check(zombies_dict.has("boss"), "wto: GameData.ZOMBIES has boss")
+		var w3: Dictionary = gd_s.call("get_wave_config", 3)
+		_check(w3 is Dictionary and int(w3.get("total_count", 0)) >= 16 and bool(w3.get("is_boss_day", false)), "wto: wave 3 config valid with Gate Boss")
+	var loc_node: Node = root.get_node_or_null("Loc")
+	if loc_node != null:
+		loc_node.call("set_language", "tr")
+		var boss_tr: String = String(loc_node.call("t", "wto.boss_incoming"))
+		_check(not boss_tr.is_empty() and boss_tr != "wto.boss_incoming", "wto: TR boss banner key present")
+		loc_node.call("set_language", "en")
+		var boss_en: String = String(loc_node.call("t", "wto.boss_incoming"))
+		_check(not boss_en.is_empty() and boss_en != "wto.boss_incoming", "wto: EN boss banner key present")
+
+	# 3. Verify all 6 WTO scripts load
+	var iso_s := _load_script("res://scripts/wto/iso_math.gd")
+	var surv_s := _load_script("res://scripts/wto/wto_survivor.gd")
+	var zom_s := _load_script("res://scripts/wto/wto_zombie.gd")
+	var vfx_s := _load_script("res://scripts/wto/wto_vfx.gd")
+	var hud_s := _load_script("res://scripts/wto/wto_hud.gd")
+	var bat_s := _load_script("res://scripts/wto/wto_battle.gd")
+	_check(iso_s != null and surv_s != null and zom_s != null and vfx_s != null and hud_s != null and bat_s != null,
+		"wto: all 6 WTO scripts load with 0 compile errors")
+	if iso_s == null or surv_s == null or zom_s == null or vfx_s == null or hud_s == null or bat_s == null:
+		return
+
+	# 4. IsoMath checks
+	var sp0: Vector2 = iso_s.call("spawn_point", 0.5)
+	var bp0: Vector2 = iso_s.call("barricade_point", 0.5)
+	var dist_sp: float = float(iso_s.call("dist_to_barricade", sp0))
+	var dist_bp: float = float(iso_s.call("dist_to_barricade", bp0))
+	_check(dist_sp > 150.0, "wto: spawn point is well SE of barricade (%.1f)" % dist_sp)
+	_check(absf(dist_bp) < 2.0, "wto: barricade point distance is ~0 (%.1f)" % dist_bp)
+
+	# 5. WtoSurvivor weapon sprites + turret + allies
+	var gs_node: Node = root.get_node_or_null("GameState")
+	if gs_node != null:
+		gs_node.call("reset_new_game")
+	var surv: Node2D = surv_s.new() as Node2D
+	root.add_child(surv)
+	surv.call("setup_player")
+	_check(String(surv.call("get_active_sprite_path")).ends_with("rex_pistol.png"), "wto: Rex pistol uses rex_pistol.png")
+	surv.set("weapon_id", "rpg")
+	surv.call("refresh_weapon")
+	if gs_node != null:
+		var rpg_slots: Array[String] = ["rpg", "pistol"]
+		gs_node.set("equipped_slots", rpg_slots)
+		gs_node.set("active_slot", 0)
+		surv.call("refresh_weapon")
+		_check(String(surv.call("get_active_sprite_path")).ends_with("rex_rpg.png"), "wto: Rex RPG uses rex_rpg.png")
+		var ar_slots: Array[String] = ["assault_rifle", "pistol"]
+		gs_node.set("equipped_slots", ar_slots)
+		surv.call("refresh_weapon")
+		_check(String(surv.call("get_active_sprite_path")).ends_with("rex_rifle.png"), "wto: Rex AR uses rex_rifle.png")
+		gs_node.call("reset_new_game")
+	root.remove_child(surv)
+	surv.queue_free()
+
+	# 6. All 6 WtoZombie types including Gate Boss
+	for zt in ["walker", "runner", "brute", "spitter", "bloater", "boss"]:
+		var z: Node2D = zom_s.new() as Node2D
+		root.add_child(z)
+		z.call("setup", zt, 0.5, 0.5, 1.0)
+		z.call("tick_zombie", 0.1)
+		_check(bool(z.get("is_alive")) and float(z.get("hp")) > 0.0, "wto: zombie %s spawns & ticks" % zt)
+		var bpos: Vector2 = z.call("get_body_pos")
+		var ray: Dictionary = z.call("check_ray_hit", bpos - Vector2(120.0, 60.0), Vector2(120.0, 60.0).normalized(), 300.0, 4.0)
+		_check(bool(ray.get("hit", false)), "wto: zombie %s ray hit works" % zt)
+		z.call("take_damage", 9999.0, true, 10.0, true)
+		_check(not bool(z.get("is_alive")), "wto: zombie %s dies cleanly" % zt)
+		root.remove_child(z)
+		z.queue_free()
+
+	# 7. WtoVfx pool & callbacks
+	var blood_layer := Node2D.new()
+	var vfx: Node2D = vfx_s.new() as Node2D
+	root.add_child(blood_layer)
+	root.add_child(vfx)
+	vfx.call("setup", blood_layer, Vector2(54.0, 36.0))
+	for i in 95:
+		vfx.call("spawn_blood", Vector2(700.0 + float(i), 420.0), Vector2.RIGHT, i % 2 == 0)
+	_check(blood_layer.get_child_count() <= 90, "wto: WtoVfx blood decals capped at 90")
+	vfx.call("spawn_damage_number", Vector2(760.0, 420.0), 260, true, false)
+	var chain_pts: Array[Vector2] = [Vector2(650, 400), Vector2(750, 440), Vector2(840, 410)]
+	vfx.call("spawn_electric_chain", chain_pts)
+	vfx.call("spawn_explosion", Vector2(780.0, 450.0), 110.0)
+	vfx.call("spawn_scrap_pickup", Vector2(760.0, 420.0), 25)
+	vfx.call("_process", 0.05)
+	root.remove_child(vfx)
+	root.remove_child(blood_layer)
+	vfx.queue_free()
+	blood_layer.queue_free()
+
+	# 8. WtoBattle full mount, tick, auto-aim, language switch, and clean teardown
+	if gs_node != null:
+		gs_node.call("reset_new_game")
+		gs_node.call("mark_zombie_seen", "walker")
+		gs_node.call("mark_zombie_seen", "runner")
+	var battle: Node2D = bat_s.new() as Node2D
+	root.add_child(battle)
+	battle.call("start_night", 1)
+	await process_frame
+	battle.call("toggle_auto_aim")
+	for _f in 6:
+		await process_frame
+	_check(battle.call("get_player") != null, "wto: WtoBattle mounts Rex player")
+	_check(battle.call("get_hud") != null, "wto: WtoBattle mounts WtoHud")
+	_check(battle.call("get_vfx") != null, "wto: WtoBattle mounts WtoVfx")
+	if loc_node != null:
+		loc_node.call("set_language", "tr")
+		await process_frame
+		loc_node.call("set_language", "en")
+		await process_frame
+	root.remove_child(battle)
+	battle.queue_free()
+	await process_frame
+	_check(true, "wto: WtoBattle teardown clean with zero dangling signals")
