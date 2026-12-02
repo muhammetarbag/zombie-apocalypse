@@ -13,6 +13,10 @@ const SFX_DIR := "res://assets/sfx/"
 const POOL_SIZE := 12
 const RAIN_TRACK := "rain_loop"
 const RAIN_VOLUME_DB := -13.0
+const MENU_TRACK := "menu_ambience"
+const MENU_VOLUME_DB := -5.0
+const UI_CLICK_TRACK := "ui_click"
+const UI_CLICK_DB := -6.0
 const SETTINGS_PATH := "user://settings.json"
 const SILENT_DB := -80.0
 
@@ -26,6 +30,9 @@ var _pool: Array[AudioStreamPlayer] = []
 var _pool_base_db: PackedFloat32Array = PackedFloat32Array()
 var _rain_player: AudioStreamPlayer = null
 var _rain_source: AudioStreamWAV = null
+var _menu_player: AudioStreamPlayer = null
+var _menu_source: AudioStreamWAV = null
+var _menu_wanted: bool = false
 var _cache: Dictionary = {}
 var _missing: Dictionary = {}
 var _cursor: int = 0
@@ -83,6 +90,47 @@ func stop_rain() -> void:
 	_rain_player.stream = null
 
 
+## Seamless menu loop: the WAV is duplicated and forced into LOOP_FORWARD with
+## the exact frame count, so both the imported stream and the raw RIFF fallback
+## wrap without a gap. Volume rides the shared ambience level, so the settings
+## sliders and the mute toggle reach it live.
+func start_menu_music() -> void:
+	if _menu_player == null:
+		return
+	_menu_wanted = true
+	if _menu_player.playing:
+		_menu_player.volume_db = menu_level_db()
+		_menu_player.stream_paused = muted
+		return
+	if _menu_source == null:
+		_menu_source = _get_stream(MENU_TRACK)
+	if _menu_source == null:
+		return
+	var looped := _make_loop(_menu_source)
+	if looped == null:
+		return
+	_menu_player.stream = looped
+	_menu_player.volume_db = menu_level_db()
+	_menu_player.play()
+	_menu_player.stream_paused = muted
+
+
+func stop_menu_music() -> void:
+	if _menu_player == null:
+		return
+	_menu_wanted = false
+	_menu_player.stop()
+	_menu_player.stream = null
+
+
+func is_menu_music_playing() -> bool:
+	return _menu_player != null and _menu_player.playing
+
+
+func play_ui_click() -> void:
+	play_sfx(UI_CLICK_TRACK, 0.03, UI_CLICK_DB)
+
+
 # --------------------------------------------------------------------- levels
 
 func set_master_volume(value: float) -> void:
@@ -117,15 +165,21 @@ func ambience_level_db() -> float:
 	return _linear_db(master_volume * ambience_volume) + RAIN_VOLUME_DB
 
 
+func menu_level_db() -> float:
+	return _linear_db(master_volume * ambience_volume) + MENU_VOLUME_DB
+
+
 # ------------------------------------------------------------------ settings
 
+## Never overwrite the whole file: other systems (Loc) keep `language` there,
+## so the existing dictionary is read back first and only the audio keys are
+## merged on top of it.
 func save_settings() -> void:
-	var data := {
-		"master_volume": master_volume,
-		"sfx_volume": sfx_volume,
-		"ambience_volume": ambience_volume,
-		"muted": muted,
-	}
+	var data: Dictionary = _read_settings()
+	data["master_volume"] = master_volume
+	data["sfx_volume"] = sfx_volume
+	data["ambience_volume"] = ambience_volume
+	data["muted"] = muted
 	var file: FileAccess = FileAccess.open(SETTINGS_PATH, FileAccess.WRITE)
 	if file == null:
 		return
@@ -133,21 +187,25 @@ func save_settings() -> void:
 	file.close()
 
 
-func load_settings() -> void:
+func _read_settings() -> Dictionary:
 	if not FileAccess.file_exists(SETTINGS_PATH):
-		_apply_levels()
-		return
+		return {}
 	var file: FileAccess = FileAccess.open(SETTINGS_PATH, FileAccess.READ)
 	if file == null:
-		_apply_levels()
-		return
+		return {}
 	var text: String = file.get_as_text()
 	file.close()
 	var parsed: Variant = JSON.parse_string(text)
-	if not (parsed is Dictionary):
+	if parsed is Dictionary:
+		return parsed
+	return {}
+
+
+func load_settings() -> void:
+	var data: Dictionary = _read_settings()
+	if data.is_empty():
 		_apply_levels()
 		return
-	var data: Dictionary = parsed
 	master_volume = clampf(float(data.get("master_volume", master_volume)), 0.0, 1.0)
 	sfx_volume = clampf(float(data.get("sfx_volume", sfx_volume)), 0.0, 1.0)
 	ambience_volume = clampf(float(data.get("ambience_volume", ambience_volume)), 0.0, 1.0)
@@ -156,7 +214,8 @@ func load_settings() -> void:
 
 
 ## Pushes the current master * channel mix onto every live player so moving a
-## slider is audible immediately (rain especially, which loops forever).
+## slider is audible immediately (rain and the menu loop especially, which loop
+## forever and would otherwise keep their old level).
 func _apply_levels() -> void:
 	var sfx_db := sfx_level_db()
 	for index in _pool.size():
@@ -169,6 +228,9 @@ func _apply_levels() -> void:
 	if _rain_player != null:
 		_rain_player.volume_db = ambience_level_db()
 		_rain_player.stream_paused = muted
+	if _menu_player != null:
+		_menu_player.volume_db = menu_level_db()
+		_menu_player.stream_paused = muted and _menu_wanted
 
 
 func _linear_db(value: float) -> float:
@@ -189,6 +251,10 @@ func _build_pool() -> void:
 	_rain_player.name = "RainPlayer"
 	_rain_player.bus = "Master"
 	add_child(_rain_player)
+	_menu_player = AudioStreamPlayer.new()
+	_menu_player.name = "MenuMusicPlayer"
+	_menu_player.bus = "Master"
+	add_child(_menu_player)
 
 
 func _next_player() -> AudioStreamPlayer:
@@ -286,3 +352,20 @@ func _frame_count(stream: AudioStreamWAV) -> int:
 	if stride <= 0:
 		return 0
 	return stream.data.size() / stride
+
+
+## Duplicates the source and wraps it sample-accurately: the last frame joins
+## the first one, so the menu bed breathes instead of clicking every cycle.
+func _make_loop(source: AudioStreamWAV) -> AudioStreamWAV:
+	if source == null:
+		return null
+	var looped: AudioStreamWAV = source.duplicate() as AudioStreamWAV
+	if looped == null:
+		return null
+	var frames: int = _frame_count(looped)
+	if frames <= 0:
+		return null
+	looped.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	looped.loop_begin = 0
+	looped.loop_end = frames
+	return looped

@@ -6,8 +6,8 @@ extends CanvasLayer
 ## Panels hug the screen corners so the angled 3D barricade (screen-left, around
 ## 24% width) never sits under a card: night + integrity top-left, scrap + kills
 ## top-right, one slim weapon strip bottom-left, key hints bottom-right.
-## Banners are centred with x = 0.0 and the reticle swaps to a crisp red dot
-## optic whenever the active weapon carries the Red Dot attachment.
+## Every label is pulled from the Loc autoload so the whole HUD flips to Turkish
+## the moment the language changes.
 
 signal settings_requested()
 
@@ -53,6 +53,9 @@ func _ready() -> void:
 	add_child(_floaters)
 
 	_build_settings_button()
+
+	if not Loc.language_changed.is_connected(_on_language_changed):
+		Loc.language_changed.connect(_on_language_changed)
 
 	if _canvas != null:
 		_canvas.queue_redraw()
@@ -127,17 +130,17 @@ func _exit_tree() -> void:
 func _build_settings_button() -> void:
 	_settings_button = Button.new()
 	_settings_button.name = "SettingsButton"
-	_settings_button.text = "SETTINGS"
+	_settings_button.text = Loc.t("settings.title")
 	_settings_button.mouse_filter = Control.MOUSE_FILTER_STOP
 	_settings_button.focus_mode = Control.FOCUS_NONE
 	_settings_button.anchor_left = 1.0
 	_settings_button.anchor_right = 1.0
 	_settings_button.anchor_top = 0.0
 	_settings_button.anchor_bottom = 0.0
-	_settings_button.offset_left = -108.0
-	_settings_button.offset_top = 94.0
+	_settings_button.offset_left = -122.0
+	_settings_button.offset_top = 118.0
 	_settings_button.offset_right = -14.0
-	_settings_button.offset_bottom = 122.0
+	_settings_button.offset_bottom = 146.0
 	_settings_button.add_theme_font_size_override("font_size", 10)
 	_settings_button.add_theme_color_override("font_color", TEXT_MAIN)
 	_settings_button.add_theme_color_override("font_hover_color", ACCENT)
@@ -152,7 +155,21 @@ func _build_settings_button() -> void:
 
 
 func _on_settings_button_pressed() -> void:
+	_play_click()
 	settings_requested.emit()
+
+
+func _on_language_changed(_lang: String) -> void:
+	if _settings_button != null:
+		_settings_button.text = Loc.t("settings.title")
+	if _canvas != null:
+		_canvas.queue_redraw()
+
+
+func _play_click() -> void:
+	var audio: Node = get_node_or_null("/root/AudioManager")
+	if audio != null and audio.has_method("play_ui_click"):
+		audio.call("play_ui_click")
 
 
 func _chip_style(background: Color, edge: Color) -> StyleBoxFlat:
@@ -234,15 +251,14 @@ func _draw_status_panel(canvas: CanvasItem) -> void:
 	var total := int(_data.get("zombies_total", 0))
 
 	_text(canvas, Vector2(rect.position.x + 14.0, rect.position.y + 28.0),
-		"NIGHT %d" % day, 20, ACCENT)
+		Loc.t("hud.night_title", [day]), 20, ACCENT)
 	var hostiles_color := DANGER if left > 0 else SAFE
-	_text(canvas, Vector2(rect.position.x + 120.0, rect.position.y + 26.0),
-		"%d / %d HOSTILES" % [left, total], 11, hostiles_color,
-		HORIZONTAL_ALIGNMENT_RIGHT, rect.size.x - 134.0)
+	_text(canvas, Vector2(rect.position.x + 110.0, rect.position.y + 26.0),
+		Loc.t("hud.hostiles", [left, total]), 11, hostiles_color,
+		HORIZONTAL_ALIGNMENT_RIGHT, rect.size.x - 124.0)
 
-	var tier_name := String(_data.get("barricade_tier_name", "Barricade")).to_upper()
 	_text(canvas, Vector2(rect.position.x + 14.0, rect.position.y + 46.0),
-		tier_name, 10, TEXT_DIM)
+		_barricade_name(), 10, TEXT_DIM)
 
 	var hp := float(_data.get("barricade_hp", 0.0))
 	var hp_max := maxf(float(_data.get("barricade_max_hp", 1.0)), 1.0)
@@ -258,10 +274,27 @@ func _draw_status_panel(canvas: CanvasItem) -> void:
 	canvas.draw_rect(bar, Color(0.0, 0.0, 0.0, 0.55), false, 1.0)
 
 	_text(canvas, Vector2(rect.position.x + 14.0, rect.position.y + 76.0),
-		"INTEGRITY %d / %d" % [int(round(hp)), int(round(hp_max))], 10, TEXT_DIM)
-	_text(canvas, Vector2(rect.position.x + 200.0, rect.position.y + 76.0),
+		Loc.t("hud.integrity", [int(round(hp)), int(round(hp_max))]), 9, TEXT_DIM,
+		HORIZONTAL_ALIGNMENT_LEFT, rect.size.x - 92.0)
+	_text(canvas, Vector2(rect.position.x + 210.0, rect.position.y + 76.0),
 		"%d%%" % int(round(ratio * 100.0)), 10, _barricade_color(ratio),
-		HORIZONTAL_ALIGNMENT_RIGHT, rect.size.x - 214.0)
+		HORIZONTAL_ALIGNMENT_RIGHT, rect.size.x - 224.0)
+
+
+func _barricade_name() -> String:
+	var tier := int(_data.get("barricade_tier", -1))
+	if tier >= 0 and tier < GameData.BARRICADE_TIERS.size():
+		return Loc.t("barricade.t%d.name" % tier)
+	return String(_data.get("barricade_tier_name", ""))
+
+
+func _weapon_name() -> String:
+	var weapon_id := String(_data.get("weapon_id", ""))
+	if not weapon_id.is_empty() and GameData.WEAPONS.has(weapon_id):
+		var name_key := String((GameData.WEAPONS[weapon_id] as Dictionary).get("name_key", ""))
+		if not name_key.is_empty():
+			return Loc.t(name_key)
+	return String(_data.get("weapon_name", ""))
 
 
 func _barricade_color(ratio: float) -> Color:
@@ -273,24 +306,27 @@ func _barricade_color(ratio: float) -> Color:
 
 
 func _draw_scrap_panel(canvas: CanvasItem, size: Vector2) -> void:
-	var rect := Rect2(size.x - 14.0 - 212.0, 14.0, 212.0, 74.0)
+	var rect := Rect2(size.x - 14.0 - 212.0, 14.0, 212.0, 96.0)
 	_panel(canvas, rect, PANEL_EDGE)
-	_text(canvas, Vector2(rect.position.x + 14.0, rect.position.y + 18.0), "SCRAP", 9, TEXT_DIM)
-	_text(canvas, Vector2(rect.position.x + 14.0, rect.position.y + 44.0),
+	_text(canvas, Vector2(rect.position.x + 14.0, rect.position.y + 17.0),
+		Loc.t("hud.scrap"), 9, TEXT_DIM)
+	_text(canvas, Vector2(rect.position.x + 14.0, rect.position.y + 45.0),
 		"%d" % int(_data.get("scrap", 0)), 22, ACCENT)
-	_text(canvas, Vector2(rect.position.x + 14.0, rect.position.y + 62.0),
-		"KILLS %d   HS %d" % [int(_data.get("kills", 0)), int(_data.get("headshots", 0))],
-		10, TEXT_DIM)
-	_text(canvas, Vector2(rect.position.x + 118.0, rect.position.y + 62.0),
-		"SURVIVORS %d / %d" % [int(_data.get("allies_count", 0)), GameData.MAX_ALLIES],
-		10, TEXT_MAIN, HORIZONTAL_ALIGNMENT_RIGHT, rect.size.x - 132.0)
+	_text(canvas, Vector2(rect.position.x + 14.0, rect.position.y + 63.0),
+		"%s %d   %s %d" % [
+			Loc.t("hud.kills"), int(_data.get("kills", 0)),
+			Loc.t("hud.headshots"), int(_data.get("headshots", 0)),
+		], 9, TEXT_DIM)
+	_text(canvas, Vector2(rect.position.x + 14.0, rect.position.y + 82.0),
+		Loc.t("hud.survivors", [int(_data.get("allies_count", 0)), GameData.MAX_ALLIES]),
+		9, TEXT_MAIN)
 
 
 func _draw_weapon_strip(canvas: CanvasItem, size: Vector2) -> void:
 	var rect := Rect2(14.0, size.y - 14.0 - 76.0, 238.0, 76.0)
 	_panel(canvas, rect, PANEL_EDGE)
-	var weapon_name := String(_data.get("weapon_name", "No Weapon")).to_upper()
-	_text(canvas, Vector2(rect.position.x + 12.0, rect.position.y + 20.0), weapon_name, 13, TEXT_MAIN)
+	_text(canvas, Vector2(rect.position.x + 12.0, rect.position.y + 20.0),
+		_weapon_name(), 13, TEXT_MAIN)
 
 	var slots: Array = _data.get("slot_weapons", [])
 	var active := int(_data.get("active_slot", 0))
@@ -321,16 +357,19 @@ func _draw_weapon_strip(canvas: CanvasItem, size: Vector2) -> void:
 	_text(canvas, Vector2(rect.position.x + 12.0, rect.position.y + 50.0), "%d" % mag, 24, ammo_color)
 	var mag_width := 30.0 + 12.0 * float(str(mag_max).length())
 	_text(canvas, Vector2(rect.position.x + mag_width, rect.position.y + 48.0),
-		"/ %d MAG" % mag_max, 10, TEXT_DIM)
-	_text(canvas, Vector2(rect.position.x + 130.0, rect.position.y + 48.0),
-		"%d RES" % reserve, 11, TEXT_DIM, HORIZONTAL_ALIGNMENT_RIGHT, rect.size.x - 144.0)
+		"/ %d" % mag_max, 10, TEXT_DIM)
+	_text(canvas, Vector2(rect.position.x + 126.0, rect.position.y + 48.0),
+		"%d %s" % [reserve, Loc.t("hud.ammo")], 10, TEXT_DIM,
+		HORIZONTAL_ALIGNMENT_RIGHT, rect.size.x - 140.0)
 
 	if bool(_data.get("has_laser", false)):
-		_text(canvas, Vector2(rect.position.x + 12.0, rect.position.y + 64.0), "LASER", 8,
-			Color(1.0, 0.32, 0.28, 0.85))
+		_text(canvas, Vector2(rect.position.x + 12.0, rect.position.y + 64.0),
+			Loc.t("attachment.laser.name"), 8, Color(1.0, 0.32, 0.28, 0.85),
+			HORIZONTAL_ALIGNMENT_LEFT, 100.0)
 	if bool(_data.get("has_red_dot", false)):
-		_text(canvas, Vector2(rect.position.x + 54.0, rect.position.y + 64.0), "RED DOT", 8,
-			Color(1.0, 0.32, 0.28, 0.85))
+		_text(canvas, Vector2(rect.position.x + 118.0, rect.position.y + 64.0),
+			Loc.t("attachment.red_dot.name"), 8, Color(1.0, 0.32, 0.28, 0.85),
+			HORIZONTAL_ALIGNMENT_LEFT, 108.0)
 
 	if bool(_data.get("reloading", false)):
 		var reload_rect := Rect2(rect.position.x + 6.0, rect.end.y - 9.0, rect.size.x - 12.0, 4.0)
@@ -341,8 +380,7 @@ func _draw_weapon_strip(canvas: CanvasItem, size: Vector2) -> void:
 
 
 func _draw_hint(canvas: CanvasItem, size: Vector2) -> void:
-	_text(canvas, Vector2(0.0, size.y - 14.0),
-		"W/S MOVE   LMB FIRE   R RELOAD   Q SWAP   SPACE MELEE   ESC PAUSE",
+	_text(canvas, Vector2(0.0, size.y - 14.0), Loc.t("hud.controls"),
 		10, Color(0.6, 0.70, 0.78, 0.55), HORIZONTAL_ALIGNMENT_RIGHT, size.x - 16.0)
 
 

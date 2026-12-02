@@ -3,11 +3,17 @@ extends Node
 ## Game flow owner: title -> night battle -> shelter workshop -> ...
 ## Ends the campaign after night 15 with an endless continuation, and offers a
 ## snapshot-backed retry when the barricade falls.
+##
+## Every player-visible string goes through the Loc autoload, and the title
+## screen carries crisp TR / US flag buttons that switch language live. Menu
+## music is driven from the same transitions so the ambience follows the flow.
 
 const TITLE_BG_JPG := "res://assets/art/bg_title.jpg"
 const TITLE_BG_PNG := "res://assets/art/bg_title.png"
 const NIGHT_BG_JPG := "res://assets/art/bg_night_street.jpg"
 const NIGHT_BG_PNG := "res://assets/art/bg_night_street.png"
+const FLAG_TR := "res://assets/ui/flags/tr.png"
+const FLAG_US := "res://assets/ui/flags/us.png"
 const MAX_WIDTH := 660.0
 const SETTINGS_PANEL_SCRIPT := preload("res://scripts/ui/settings_panel.gd")
 
@@ -19,9 +25,18 @@ const COLD := Color(0.55, 0.76, 0.92, 1.0)
 
 var _battle: NightBattle = null
 var _settings_panel: Control = null
+var _view: String = "title"
+var _view_kills: int = 0
+var _view_headshots: int = 0
+var _view_scrap: int = 0
+var _view_last_stand: bool = true
+var _refresh_queued: bool = false
+var _language_refresh_pending: bool = false
 
 
 func _ready() -> void:
+	if not Loc.language_changed.is_connected(_on_language_changed):
+		Loc.language_changed.connect(_on_language_changed)
 	show_title()
 
 
@@ -30,34 +45,32 @@ func show_title() -> void:
 
 
 func _show_title() -> void:
+	_view = "title"
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+	_call_audio("start_menu_music")
 	_clear_screen()
 	var screen := _new_screen(TITLE_BG_JPG)
+	_build_language_switcher(screen)
 	var column := _menu_column(screen)
 
-	_heading(column, "ZOMBIE APOCALYPSE", 54, ACCENT)
-	_subheading(column, "THE CITY FELL. ONE STREET IS STILL YOURS.", 13, TEXT_DIM)
+	_heading(column, Loc.t("app.title"), 54, ACCENT)
+	_subheading(column, Loc.t("title.tagline"), 13, TEXT_DIM)
 	_spacer(column, 6)
 	_decor_rule(column, ACCENT)
 	_spacer(column, 16)
-	_body(column, "Hold the barricade for %d nights. Scavenge scrap from the dead, "
-		% GameData.CAMPAIGN_DAYS
-		+ "rebuild the shelter between waves and keep the horde outside the door.")
-	_spacer(column, 8)
 
 	var status := _status_line()
 	if not status.is_empty():
 		_subheading(column, status, 12, COLD)
 	_spacer(column, 18)
 
-	_menu_button(column, "NEW GAME", _start_new_game, true)
-	var continue_button := _menu_button(column, "CONTINUE", _continue_game, false)
+	_menu_button(column, Loc.t("menu.new_game"), _start_new_game, true)
+	var continue_button := _menu_button(column, Loc.t("menu.continue"), _continue_game, false)
 	continue_button.disabled = not GameState.has_save()
-	_menu_button(column, "SETTINGS", _open_settings, false)
-	_menu_button(column, "QUIT", _quit_game, false)
+	_menu_button(column, Loc.t("menu.settings"), _open_settings, false)
+	_menu_button(column, Loc.t("menu.quit"), _quit_game, false)
 	_spacer(column, 12)
-	_subheading(column, "W/S MOVE   AIM MOUSE   FIRE LMB   RELOAD R   SWAP Q   MELEE SPACE   PAUSE ESC",
-		10, TEXT_DIM)
+	_subheading(column, Loc.t("hud.controls"), 10, TEXT_DIM)
 
 
 func show_workshop() -> void:
@@ -65,7 +78,9 @@ func show_workshop() -> void:
 
 
 func _show_workshop() -> void:
+	_view = "workshop"
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+	_call_audio("start_menu_music")
 	_clear_screen()
 	var workshop := PrepWorkshop.new()
 	workshop.name = "PrepWorkshop"
@@ -75,11 +90,13 @@ func _show_workshop() -> void:
 
 
 func _start_new_game() -> void:
+	_play_click()
 	GameState.reset_new_game()
 	_start_battle()
 
 
 func _continue_game() -> void:
+	_play_click()
 	if not GameState.load_game():
 		GameState.reset_new_game()
 	if GameState.campaign_won:
@@ -89,6 +106,8 @@ func _continue_game() -> void:
 
 
 func _start_battle() -> void:
+	_view = "battle"
+	_call_audio("stop_menu_music")
 	_clear_screen()
 	var battle := NightBattle.new()
 	battle.name = "NightBattle"
@@ -114,49 +133,63 @@ func _on_shelter_fallen() -> void:
 
 func _show_victory(kills: int, headshots: int, scrap_earned: int,
 		show_last_stand: bool = true) -> void:
+	_view = "victory"
+	_view_kills = kills
+	_view_headshots = headshots
+	_view_scrap = scrap_earned
+	_view_last_stand = show_last_stand
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+	_call_audio("start_menu_music")
 	_clear_screen()
 	var screen := _new_screen(TITLE_BG_JPG)
 	var column := _menu_column(screen)
-	_heading(column, "THE STREET HELD", 46, ACCENT)
-	_subheading(column, "FIFTEEN NIGHTS. THE SHELTER IS STILL STANDING.", 12, TEXT_DIM)
+	_heading(column, Loc.t("victory.title"), 46, ACCENT)
+	_subheading(column, Loc.t("victory.body"), 12, TEXT_DIM)
 	_spacer(column, 16)
+
+	var lines: Array[String] = []
 	if show_last_stand:
-		_body(column, "Last stand: %d kills, %d headshots, %d scrap earned.\n"
-			% [kills, headshots, scrap_earned]
-			+ "Campaign total: %d kills, %d headshots."
-			% [GameState.total_kills, GameState.total_headshots])
-	else:
-		_body(column, "Campaign total: %d kills, %d headshots.\nScrap banked: %d."
-			% [GameState.total_kills, GameState.total_headshots, GameState.scrap])
+		lines.append(Loc.t("hud.night_held_sub", [kills, headshots, scrap_earned]))
+	lines.append(Loc.t("victory.days", [GameData.CAMPAIGN_DAYS]))
+	lines.append(Loc.t("victory.kills", [GameState.total_kills]))
+	lines.append(Loc.t("victory.headshots", [GameState.total_headshots]))
+	lines.append("%s %d" % [Loc.t("hud.scrap"), GameState.scrap])
+	_body(column, "\n".join(lines))
 	_spacer(column, 20)
-	_menu_button(column, "CONTINUE ENDLESS MODE", _start_endless, true)
-	_menu_button(column, "SETTINGS", _open_settings, false)
-	_menu_button(column, "MAIN MENU", show_title, false)
+	_menu_button(column, Loc.t("victory.endless"), _start_endless, true)
+	_menu_button(column, Loc.t("menu.settings"), _open_settings, false)
+	_menu_button(column, Loc.t("victory.main_menu"), show_title, false)
 
 
 func _start_endless() -> void:
+	_play_click()
 	GameState.start_endless()
 	show_workshop()
 
 
 func _show_game_over() -> void:
+	_view = "gameover"
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+	_call_audio("start_menu_music")
 	_clear_screen()
 	var screen := _new_screen(TITLE_BG_JPG)
 	var column := _menu_column(screen)
-	_heading(column, "THE SHELTER HAS FALLEN", 38, DANGER)
-	_subheading(column, "NIGHT %d WAS ONE TOO MANY" % GameState.day, 12, TEXT_DIM)
+	_heading(column, Loc.t("gameover.title"), 38, DANGER)
+	_subheading(column, Loc.t("gameover.body", [GameState.day]), 12, TEXT_DIM)
 	_spacer(column, 16)
-	_body(column, "The barricade came down and the street belongs to the dead.\n"
-		+ "Scrap banked: %d   -   Kills: %d" % [GameState.scrap, GameState.total_kills])
+	_body(column, "%s\n%s" % [
+		Loc.t("gameover.day", [GameState.day]),
+		Loc.t("gameover.kills", [GameState.total_kills]),
+	])
 	_spacer(column, 20)
-	_menu_button(column, "RETRY NIGHT %d" % GameState.day, _retry_night, true)
-	_menu_button(column, "SETTINGS", _open_settings, false)
-	_menu_button(column, "MAIN MENU", show_title, false)
+	_menu_button(column, "%s  ·  %s" % [Loc.t("gameover.retry"),
+		Loc.t("hud.night_title", [GameState.day])], _retry_night, true)
+	_menu_button(column, Loc.t("menu.settings"), _open_settings, false)
+	_menu_button(column, Loc.t("gameover.main_menu"), show_title, false)
 
 
 func _retry_night() -> void:
+	_play_click()
 	if not GameState.restore_night_snapshot():
 		GameState.barricade_hp = GameState.barricade_max_hp
 	GameState.save_game()
@@ -164,6 +197,7 @@ func _retry_night() -> void:
 
 
 func _open_settings() -> void:
+	_play_click()
 	if _settings_panel != null and is_instance_valid(_settings_panel):
 		_settings_panel.show()
 		return
@@ -179,23 +213,135 @@ func _on_settings_closed(panel: Control) -> void:
 		_settings_panel = null
 	if is_instance_valid(panel):
 		panel.queue_free()
+	if _language_refresh_pending:
+		_language_refresh_pending = false
+		_queue_view_refresh()
 
 
 func _quit_game() -> void:
+	_play_click()
 	get_tree().quit()
+
+
+# ------------------------------------------------------------------- language
+
+func _build_language_switcher(screen: Control) -> void:
+	var holder := PanelContainer.new()
+	holder.name = "LanguageSwitcher"
+	holder.anchor_left = 1.0
+	holder.anchor_right = 1.0
+	holder.anchor_top = 0.0
+	holder.anchor_bottom = 0.0
+	holder.offset_left = -272.0
+	holder.offset_right = -22.0
+	holder.offset_top = 18.0
+	holder.offset_bottom = 96.0
+	holder.mouse_filter = Control.MOUSE_FILTER_STOP
+	holder.add_theme_stylebox_override("panel", _switcher_style())
+	screen.add_child(holder)
+
+	var margin := MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 9)
+	margin.add_theme_constant_override("margin_right", 9)
+	margin.add_theme_constant_override("margin_top", 6)
+	margin.add_theme_constant_override("margin_bottom", 8)
+	holder.add_child(margin)
+
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 4)
+	margin.add_child(box)
+
+	var caption := Label.new()
+	caption.text = Loc.t("menu.language")
+	caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	caption.add_theme_font_size_override("font_size", 9)
+	caption.add_theme_color_override("font_color", TEXT_DIM)
+	box.add_child(caption)
+
+	var buttons := HBoxContainer.new()
+	buttons.add_theme_constant_override("separation", 6)
+	box.add_child(buttons)
+	buttons.add_child(_flag_button("tr", FLAG_TR, "TR"))
+	buttons.add_child(_flag_button("en", FLAG_US, "EN"))
+
+
+func _flag_button(lang: String, path: String, tag: String) -> Button:
+	var active: bool = Loc.language == lang
+	var button := Button.new()
+	button.name = "Flag" + tag
+	button.text = tag
+	button.custom_minimum_size = Vector2(112.0, 42.0)
+	button.focus_mode = Control.FOCUS_NONE
+	button.mouse_filter = Control.MOUSE_FILTER_STOP
+	button.add_theme_font_size_override("font_size", 12)
+	button.add_theme_color_override("font_color", ACCENT if active else TEXT_MAIN)
+	button.add_theme_color_override("font_hover_color", ACCENT)
+	button.add_theme_color_override("font_pressed_color", ACCENT)
+	button.add_theme_constant_override("icon_max_width", 46)
+	var flag: Texture2D = _load_png(path)
+	if flag == null:
+		flag = _make_flag_fallback(lang)
+	button.icon = flag
+	button.add_theme_stylebox_override("normal", _flag_style(active, false))
+	button.add_theme_stylebox_override("hover", _flag_style(active, true))
+	button.add_theme_stylebox_override("pressed", _flag_style(active, true))
+	button.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	button.pressed.connect(_set_language.bind(lang))
+	return button
+
+
+func _set_language(lang: String) -> void:
+	_play_click()
+	if Loc.language == lang:
+		return
+	Loc.set_language(lang)
+
+
+func _on_language_changed(_lang: String) -> void:
+	if _view != "title" and _view != "victory" and _view != "gameover":
+		return
+	if _settings_panel != null and is_instance_valid(_settings_panel):
+		_language_refresh_pending = true
+		return
+	_queue_view_refresh()
+
+
+func _queue_view_refresh() -> void:
+	if _refresh_queued:
+		return
+	_refresh_queued = true
+	call_deferred("_run_view_refresh")
+
+
+func _run_view_refresh() -> void:
+	_refresh_queued = false
+	match _view:
+		"title":
+			_show_title()
+		"victory":
+			_show_victory(_view_kills, _view_headshots, _view_scrap, _view_last_stand)
+		"gameover":
+			_show_game_over()
+		_:
+			pass
 
 
 func _status_line() -> String:
 	if not GameState.has_save():
 		return ""
-	var label := "CAMPAIGN CLEARED   -   %d KILLS   -   %d SCRAP" % [
-		GameState.total_kills, GameState.scrap]
+	var parts: Array[String] = []
 	if GameState.campaign_won:
-		return label
-	if GameState.endless_mode:
-		return "ENDLESS MODE   -   NIGHT %d   -   %d SCRAP" % [GameState.day, GameState.scrap]
-	return "NIGHT %d OF %d   -   %d SCRAP" % [GameState.day, GameData.CAMPAIGN_DAYS, GameState.scrap]
+		parts.append(Loc.t("victory.title"))
+	elif GameState.endless_mode:
+		parts.append(Loc.t("banner.endless_wave", [GameState.day]))
+	else:
+		parts.append(Loc.t("menu.save_found", [GameState.day]))
+	parts.append("%d %s" % [GameState.total_kills, Loc.t("hud.kills")])
+	parts.append("%d %s" % [GameState.scrap, Loc.t("hud.scrap")])
+	return "   -   ".join(parts)
 
+
+# --------------------------------------------------------------------- layout
 
 func _clear_screen() -> void:
 	_battle = null
@@ -257,6 +403,8 @@ func _subheading(column: VBoxContainer, text: String, font_size: int, color: Col
 	var label := Label.new()
 	label.text = text
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.custom_minimum_size = Vector2(MAX_WIDTH, 0.0)
 	label.add_theme_font_size_override("font_size", font_size)
 	label.add_theme_color_override("font_color", color)
 	column.add_child(label)
@@ -301,6 +449,8 @@ func _menu_button(column: VBoxContainer, text: String, callback: Callable,
 		button.add_theme_stylebox_override("hover", _button_style(ACCENT.lightened(0.15)))
 		button.add_theme_stylebox_override("pressed", _button_style(ACCENT.darkened(0.18)))
 		button.add_theme_color_override("font_color", Color(0.06, 0.07, 0.08))
+		button.add_theme_color_override("font_hover_color", Color(0.06, 0.07, 0.08))
+		button.add_theme_color_override("font_pressed_color", Color(0.06, 0.07, 0.08))
 	button.pressed.connect(callback)
 	column.add_child(button)
 	return button
@@ -317,6 +467,35 @@ func _button_style(color: Color) -> StyleBoxFlat:
 	return style
 
 
+func _switcher_style() -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.04, 0.06, 0.09, 0.90)
+	style.border_color = Color(0.40, 0.60, 0.74, 0.45)
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(5)
+	style.shadow_color = Color(0.0, 0.0, 0.0, 0.45)
+	style.shadow_size = 10
+	return style
+
+
+func _flag_style(active: bool, hovered: bool) -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.12, 0.10, 0.05, 0.98) if active \
+		else Color(0.07, 0.10, 0.14, 0.95)
+	if hovered and not active:
+		style.bg_color = Color(0.10, 0.14, 0.19, 0.98)
+	style.border_color = ACCENT if active else Color(0.42, 0.54, 0.64, 0.55)
+	style.set_border_width_all(2 if active else 1)
+	style.set_corner_radius_all(4)
+	style.content_margin_left = 8.0
+	style.content_margin_right = 8.0
+	style.content_margin_top = 4.0
+	style.content_margin_bottom = 4.0
+	return style
+
+
+# --------------------------------------------------------------------- assets
+
 func _load_backdrop(background_path: String) -> Texture2D:
 	var candidates: Array[String] = [
 		background_path, TITLE_BG_JPG, TITLE_BG_PNG, NIGHT_BG_JPG, NIGHT_BG_PNG,
@@ -324,15 +503,58 @@ func _load_backdrop(background_path: String) -> Texture2D:
 	for path in candidates:
 		if path.is_empty():
 			continue
-		if ResourceLoader.exists(path):
-			var resource: Resource = load(path)
-			if resource is Texture2D:
-				return resource
-		if FileAccess.file_exists(path):
-			var image: Image = Image.load_from_file(ProjectSettings.globalize_path(path))
-			if image != null and not image.is_empty() and image.get_width() > 0:
-				return ImageTexture.create_from_image(image)
+		var texture: Texture2D = _load_png(path)
+		if texture != null:
+			return texture
 	return _make_procedural_backdrop()
+
+
+func _load_png(path: String) -> Texture2D:
+	if path.is_empty():
+		return null
+	if ResourceLoader.exists(path):
+		var resource: Resource = load(path)
+		if resource is Texture2D:
+			return resource
+	var global_path: String = ProjectSettings.globalize_path(path)
+	if FileAccess.file_exists(global_path):
+		var image: Image = Image.load_from_file(global_path)
+		if image != null and not image.is_empty() and image.get_width() > 0:
+			return ImageTexture.create_from_image(image)
+	return null
+
+
+func _make_flag_fallback(lang: String) -> Texture2D:
+	var width := 128
+	var height := 84
+	var image := Image.create(width, height, false, Image.FORMAT_RGBA8)
+	if lang == "tr":
+		image.fill(Color(0.890, 0.039, 0.090, 1.0))
+		_fill_circle(image, 48, 42, 22, Color(1.0, 1.0, 1.0, 1.0))
+		_fill_circle(image, 54, 42, 17, Color(0.890, 0.039, 0.090, 1.0))
+		_fill_circle(image, 76, 42, 8, Color(1.0, 1.0, 1.0, 1.0))
+	else:
+		for index in 13:
+			var top := int(float(index) * float(height) / 13.0)
+			var bottom := int(float(index + 1) * float(height) / 13.0)
+			var color := Color(0.698, 0.132, 0.203, 1.0) if index % 2 == 0 \
+				else Color(1.0, 1.0, 1.0, 1.0)
+			image.fill_rect(Rect2i(0, top, width, maxi(1, bottom - top)), color)
+		image.fill_rect(Rect2i(0, 0, 52, 46), Color(0.235, 0.235, 0.431, 1.0))
+		for row in 4:
+			for column in 5:
+				_fill_circle(image, 6 + column * 10, 6 + row * 10, 2, Color(1.0, 1.0, 1.0, 1.0))
+	return ImageTexture.create_from_image(image)
+
+
+func _fill_circle(image: Image, center_x: int, center_y: int, radius: int, color: Color) -> void:
+	var radius_squared := radius * radius
+	for y in range(maxi(0, center_y - radius), mini(image.get_height(), center_y + radius + 1)):
+		for x in range(maxi(0, center_x - radius), mini(image.get_width(), center_x + radius + 1)):
+			var dx := x - center_x
+			var dy := y - center_y
+			if dx * dx + dy * dy <= radius_squared:
+				image.set_pixel(x, y, color)
 
 
 func _make_procedural_backdrop() -> Texture2D:
@@ -353,3 +575,16 @@ func _make_procedural_backdrop() -> Texture2D:
 		image.fill_rect(Rect2i(block_x + 4, 104 - block_height + 6, 3, 4),
 			Color(0.82, 0.66, 0.38, 0.5))
 	return ImageTexture.create_from_image(image)
+
+
+# ---------------------------------------------------------------------- audio
+
+func _play_click() -> void:
+	_call_audio("play_ui_click")
+
+
+func _call_audio(method: String) -> void:
+	var audio: Node = get_node_or_null("/root/AudioManager")
+	if audio == null or not audio.has_method(method):
+		return
+	audio.call(method)

@@ -2,10 +2,19 @@ class_name WaveSpawner
 extends Node
 
 ## Builds the nightly zombie queue from GameData.get_wave_config() and drips it
-## onto the street at SPAWN_X, on a random lane between LANE_MIN_Z and LANE_MAX_Z.
+## onto the street at SPAWN_X. The whole road width is live now: Z is drawn from
+## a shuffled stratified band pool, so five zombies fill five distinct strips of
+## the street before the pool refills, and two consecutive zombies can never
+## come out of the same narrow strip.
 
 signal spawn_zombie(zombie_type: String, spawn_pos: Vector3, hp_scale: float)
 signal all_spawned()
+
+const SPAWN_MIN_Z := -4.5
+const SPAWN_MAX_Z := 4.5
+const LANE_BANDS := 5
+## 0.5 would reach the exact band edge; 0.42 keeps a hair of separation.
+const BAND_JITTER := 0.42
 
 var day: int = 1
 var hp_scale: float = 1.0
@@ -19,6 +28,8 @@ var _queue: Array[String] = []
 var _weights: Dictionary = {}
 var _weight_sum: float = 0.0
 var _timer: float = 0.0
+var _bands: Array[int] = []
+var _last_band: int = -1
 
 
 func start_wave(p_day: int) -> void:
@@ -37,6 +48,9 @@ func start_wave(p_day: int) -> void:
 		_queue.append(_pick_type())
 	spawned_count = 0
 	_timer = 0.65
+	_last_band = -1
+	_bands.clear()
+	_build_band_pool()
 	running = total_count > 0
 	finished = total_count <= 0
 
@@ -75,11 +89,38 @@ func _emit_next() -> void:
 		return
 	var zombie_type: String = _queue.pop_front()
 	spawned_count += 1
-	spawn_zombie.emit(
-		zombie_type,
-		Vector3(GameData.SPAWN_X, 0.0, randf_range(GameData.LANE_MIN_Z, GameData.LANE_MAX_Z)),
-		hp_scale
-	)
+	spawn_zombie.emit(zombie_type, Vector3(GameData.SPAWN_X, 0.0, _take_lane_z()), hp_scale)
+
+
+## One band per zombie: the pool holds each of the five strips exactly once per
+## cycle, in shuffled order, so a cycle covers top, middle and bottom of the
+## street evenly and neighbours never share a strip.
+func _build_band_pool() -> void:
+	_bands.clear()
+	for band in LANE_BANDS:
+		_bands.append(band)
+	for index in range(_bands.size() - 1, 0, -1):
+		var swap_index := int(randf() * float(index + 1))
+		var held: int = _bands[index]
+		_bands[index] = _bands[swap_index]
+		_bands[swap_index] = held
+	# A fresh cycle must not restart on the strip the previous cycle ended on.
+	if _bands.size() > 1 and _bands[0] == _last_band:
+		var alternate := 1 + int(randf() * float(_bands.size() - 1))
+		var carry: int = _bands[0]
+		_bands[0] = _bands[alternate]
+		_bands[alternate] = carry
+
+
+func _take_lane_z() -> float:
+	if _bands.is_empty():
+		_build_band_pool()
+	var band: int = _bands.pop_front()
+	_last_band = band
+	var band_width := (SPAWN_MAX_Z - SPAWN_MIN_Z) / float(LANE_BANDS)
+	var center := SPAWN_MIN_Z + (float(band) + 0.5) * band_width
+	var jitter := band_width * 0.5 * BAND_JITTER
+	return clampf(center + randf_range(-jitter, jitter), SPAWN_MIN_Z, SPAWN_MAX_Z)
 
 
 func _pick_type() -> String:

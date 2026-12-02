@@ -37,6 +37,62 @@ const EYE_HEIGHT := 1.45
 const AIM_FALLBACK := Vector3(6.0, 1.1, 0.0)
 const AIM_LINE_RANGE := 18.0
 
+## Shoulder sockets on the survivor's torso. +Z is the near side (camera side),
+## so the right arm reads in front of the sprite and the left arm behind it.
+const SHOULDER_RIGHT := Vector3(-0.02, 1.47, 0.19)
+const SHOULDER_LEFT := Vector3(-0.02, 1.46, 0.03)
+const ARM_UPPER_RADIUS := 0.055
+const ARM_FORE_RADIUS := 0.045
+const ARM_JACKET_COLOR := Color(0.135, 0.145, 0.165)
+const ARM_GLOVE_COLOR := Color(0.052, 0.055, 0.062)
+const ELBOW_DROP := 0.085
+const ELBOW_OUT := 0.030
+
+## Per-weapon two-handed stance. `pivot_pos` is where the weapon rides on the
+## body, `right_hand` / `left_hand` are the real grip points in weapon-local
+## space (+X muzzle, +Y up, +Z camera side) that the gloved hands snap onto
+## every frame, so the model is never left floating in front of the player.
+const WEAPON_POSES: Dictionary = {
+	"pistol": {
+		"pivot_pos": Vector3(0.06, 1.38, 0.14),
+		"right_hand": Vector3(-0.085, -0.045, 0.018),
+		"left_hand": Vector3(-0.045, -0.062, -0.034),
+		"pump": false,
+	},
+	"shotgun": {
+		"pivot_pos": Vector3(0.02, 1.39, 0.14),
+		"right_hand": Vector3(-0.150, -0.045, 0.018),
+		"left_hand": Vector3(0.300, -0.045, -0.032),
+		"pump": true,
+		"pump_slide": 0.115,
+	},
+	"smg": {
+		"pivot_pos": Vector3(0.05, 1.35, 0.13),
+		"right_hand": Vector3(-0.115, -0.045, 0.018),
+		"left_hand": Vector3(0.175, -0.052, -0.030),
+		"pump": false,
+	},
+	"rifle": {
+		"pivot_pos": Vector3(0.00, 1.40, 0.14),
+		"right_hand": Vector3(-0.160, -0.045, 0.018),
+		"left_hand": Vector3(0.400, -0.035, -0.034),
+		"pump": false,
+	},
+	"assault_rifle": {
+		"pivot_pos": Vector3(0.01, 1.39, 0.14),
+		"right_hand": Vector3(-0.140, -0.045, 0.018),
+		"left_hand": Vector3(0.320, -0.042, -0.032),
+		"pump": false,
+	},
+	# Launcher hoisted on top of the right shoulder, tube level, exhaust behind.
+	"rpg": {
+		"pivot_pos": Vector3(-0.06, 1.62, 0.16),
+		"right_hand": Vector3(-0.100, -0.130, 0.020),
+		"left_hand": Vector3(0.320, -0.120, -0.020),
+		"pump": false,
+	},
+}
+
 var weapon_id: String = "pistol"
 var stats: Dictionary = {}
 var mag: int = 0
@@ -53,6 +109,14 @@ var _sprite: Sprite3D = null
 var _shadow: Node3D = null
 var _weapon_pivot: Node3D = null
 var _weapon_model: Node3D = null
+var _arms_root: Node3D = null
+var _arm_upper_right: MeshInstance3D = null
+var _arm_fore_right: MeshInstance3D = null
+var _glove_right: MeshInstance3D = null
+var _arm_upper_left: MeshInstance3D = null
+var _arm_fore_left: MeshInstance3D = null
+var _glove_left: MeshInstance3D = null
+var _pump: float = 0.0
 var _muzzle_length: float = 0.42
 var _flashlight: SpotLight3D = null
 var _aim_line: MeshInstance3D = null
@@ -88,6 +152,7 @@ func setup() -> void:
 	_build_aim_line()
 	_build_laser()
 	_build_weapon_pivot()
+	_build_arms()
 	_build_melee_flash()
 	_ready_built = true
 	set_aim_world_pos(AIM_FALLBACK)
@@ -112,7 +177,14 @@ func refresh_weapon() -> void:
 	elif not GameData.WEAPONS.has(weapon_id):
 		weapon_id = String(GameData.WEAPON_ORDER[slot_index % GameData.WEAPON_ORDER.size()])
 
-	stats = GameData.get_effective_weapon_stats(weapon_id, _attachments)
+	# Route through GameState so survivor skills (marksmanship spread/headshot,
+	# fast hands reload) and installed attachments are live in combat.
+	if gs != null:
+		stats = gs.get_weapon_stats(weapon_id)
+		if stats.is_empty():
+			stats = GameData.get_effective_weapon_stats(weapon_id, _attachments)
+	else:
+		stats = GameData.get_effective_weapon_stats(weapon_id, _attachments)
 	if stats.is_empty():
 		weapon_id = "pistol"
 		stats = GameData.get_effective_weapon_stats(weapon_id, _attachments)
@@ -133,6 +205,7 @@ func refresh_weapon() -> void:
 	_suppressed = 1.0 if _attachments.has("flash_hider") else 0.0
 
 	_refresh_weapon_model()
+	_tick_arms()
 	_sync_state()
 
 
@@ -158,6 +231,8 @@ func try_fire() -> bool:
 	_spread_heat = minf(1.0, _spread_heat + 0.22)
 	_flash_energy = 1.0
 	_kick = 1.0
+	if bool(_weapon_pose().get("pump", false)):
+		_pump = 1.0
 	_sync_state()
 	weapon_fired.emit(weapon_id, get_muzzle_pos(), get_aim_dir(), stats)
 	return true
@@ -244,6 +319,8 @@ func get_muzzle_pos() -> Vector3:
 
 func get_aim_dir() -> Vector3:
 	var origin := global_position + WEAPON_PIVOT_POS
+	if _weapon_pivot != null and is_instance_valid(_weapon_pivot):
+		origin = _weapon_pivot.global_position
 	var dir := aim_world_pos - origin
 	if dir.length_squared() < 0.0001:
 		return Vector3.RIGHT
@@ -272,6 +349,7 @@ func _process(delta: float) -> void:
 		_tick_trigger()
 	_tick_bob(delta)
 	_tick_weapon_pivot(delta)
+	_tick_arms()
 	_update_aim_visuals()
 
 
@@ -310,6 +388,7 @@ func _tick_timers(delta: float) -> void:
 	_flash_energy = maxf(0.0, _flash_energy - delta * 22.0)
 	_melee_vis = maxf(0.0, _melee_vis - delta * 7.0)
 	_kick = maxf(0.0, _kick - delta * 6.0)
+	_pump = maxf(0.0, _pump - delta * 3.6)
 	if _muzzle_light != null:
 		_muzzle_light.light_energy = _flash_energy * (2.0 if _suppressed > 0.5 else 6.5)
 	if _muzzle_flash != null:
@@ -592,6 +671,127 @@ func _build_weapon_pivot() -> void:
 	_weapon_pivot.add_child(_muzzle_flash)
 
 
+## Articulated tactical arms: jacket-fabric upper arms and forearms plus matte
+## black gloves, all rebuilt onto `_arms_root` and aimed at the weapon's real
+## grip points every frame.
+func _build_arms() -> void:
+	_arms_root = Node3D.new()
+	_arms_root.name = "ArmsRoot"
+	add_child(_arms_root)
+
+	var jacket := StandardMaterial3D.new()
+	jacket.albedo_color = ARM_JACKET_COLOR
+	jacket.roughness = 0.92
+	jacket.metallic = 0.0
+	jacket.rim_enabled = true
+	jacket.rim = 0.42
+	jacket.rim_tint = 0.72
+	var glove := StandardMaterial3D.new()
+	glove.albedo_color = ARM_GLOVE_COLOR
+	glove.roughness = 0.68
+	glove.metallic = 0.08
+	glove.rim_enabled = true
+	glove.rim = 0.30
+	glove.rim_tint = 0.55
+
+	_arm_upper_right = _make_limb("UpperArmR", ARM_UPPER_RADIUS, ARM_UPPER_RADIUS * 0.86, jacket)
+	_arm_fore_right = _make_limb("ForearmR", ARM_FORE_RADIUS, ARM_FORE_RADIUS * 0.82, jacket)
+	_glove_right = _make_glove("GloveR", glove)
+	_arm_upper_left = _make_limb("UpperArmL", ARM_UPPER_RADIUS, ARM_UPPER_RADIUS * 0.86, jacket)
+	_arm_fore_left = _make_limb("ForearmL", ARM_FORE_RADIUS, ARM_FORE_RADIUS * 0.82, jacket)
+	_glove_left = _make_glove("GloveL", glove)
+
+
+func _make_limb(node_name: String, top_radius: float, bottom_radius: float,
+		material: Material) -> MeshInstance3D:
+	var limb := MeshInstance3D.new()
+	limb.name = node_name
+	var tube := CylinderMesh.new()
+	tube.top_radius = top_radius
+	tube.bottom_radius = bottom_radius
+	tube.height = 1.0
+	tube.radial_segments = 10
+	tube.rings = 1
+	limb.mesh = tube
+	limb.material_override = material
+	limb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_arms_root.add_child(limb)
+	return limb
+
+
+func _make_glove(node_name: String, material: Material) -> MeshInstance3D:
+	var hand := MeshInstance3D.new()
+	hand.name = node_name
+	var box := BoxMesh.new()
+	box.size = Vector3(0.115, 0.095, 0.090)
+	hand.mesh = box
+	hand.material_override = material
+	hand.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_arms_root.add_child(hand)
+	return hand
+
+
+func _weapon_pose() -> Dictionary:
+	var entry: Variant = WEAPON_POSES.get(weapon_id, null)
+	if entry is Dictionary:
+		return entry
+	return WEAPON_POSES["pistol"]
+
+
+## Runs after `_tick_weapon_pivot`, so the hands inherit the recoil kick and the
+## pump slide instead of lagging behind the model.
+func _tick_arms() -> void:
+	if _arms_root == null or _weapon_pivot == null or not is_instance_valid(_weapon_pivot):
+		return
+	var pose := _weapon_pose()
+	var pump_slide := 0.0
+	if bool(pose.get("pump", false)) and _pump > 0.0:
+		pump_slide = float(pose.get("pump_slide", 0.11)) * _pump
+	var recoil_offset: Vector3 = _weapon_model.position if (_weapon_model != null and is_instance_valid(_weapon_model)) else Vector3.ZERO
+	var right_local: Vector3 = pose.get("right_hand", Vector3(-0.085, -0.045, 0.018)) + recoil_offset
+	var left_local: Vector3 = pose.get("left_hand", Vector3(0.300, -0.045, -0.032)) + recoil_offset
+	left_local.x -= pump_slide
+	var aim_xform := _weapon_pivot.transform
+	_pose_arm(_arm_upper_right, _arm_fore_right, _glove_right, SHOULDER_RIGHT,
+		aim_xform * right_local, ELBOW_OUT)
+	_pose_arm(_arm_upper_left, _arm_fore_left, _glove_left, SHOULDER_LEFT,
+		aim_xform * left_local, -ELBOW_OUT)
+
+
+func _pose_arm(upper: MeshInstance3D, fore: MeshInstance3D, glove: MeshInstance3D,
+		shoulder: Vector3, hand: Vector3, elbow_out: float) -> void:
+	if upper == null or fore == null or glove == null:
+		return
+	var elbow := shoulder.lerp(hand, 0.5)
+	elbow.y -= ELBOW_DROP
+	elbow.z += elbow_out
+	_place_limb(upper, shoulder, elbow)
+	_place_limb(fore, elbow, hand)
+	var wrist := hand - elbow
+	if wrist.length_squared() < 0.000001:
+		wrist = Vector3.RIGHT
+	glove.visible = true
+	glove.transform = Transform3D(_basis_along_x(wrist), hand)
+
+
+func _place_limb(limb: MeshInstance3D, from: Vector3, to: Vector3) -> void:
+	if limb == null:
+		return
+	var span := to - from
+	var length := span.length()
+	if length < 0.004:
+		limb.visible = false
+		return
+	limb.visible = true
+	var dir := span / length
+	var up := Vector3.UP
+	if absf(dir.dot(up)) > 0.985:
+		up = Vector3.BACK
+	var side := dir.cross(up).normalized()
+	var up2 := side.cross(dir).normalized()
+	limb.transform = Transform3D(Basis(side, dir * length, up2), (from + to) * 0.5)
+
+
 func _build_melee_flash() -> void:
 	var blade := BoxMesh.new()
 	blade.size = Vector3(0.06, 0.10, 1.30)
@@ -608,6 +808,7 @@ func _refresh_weapon_model() -> void:
 	if _weapon_pivot == null or not is_instance_valid(_weapon_pivot):
 		return
 	_clear_weapon_model()
+	_weapon_pivot.position = _weapon_pose().get("pivot_pos", WEAPON_PIVOT_POS)
 	_muzzle_length = maxf(0.18, float(stats.get("muzzle_length", 0.42)))
 
 	var scene := _load_model_scene(get_active_weapon_model_path())
@@ -778,6 +979,13 @@ func _clear_rig() -> void:
 	_shadow = null
 	_weapon_pivot = null
 	_weapon_model = null
+	_arms_root = null
+	_arm_upper_right = null
+	_arm_fore_right = null
+	_glove_right = null
+	_arm_upper_left = null
+	_arm_fore_left = null
+	_glove_left = null
 	_flashlight = null
 	_aim_line = null
 	_laser_mesh = null

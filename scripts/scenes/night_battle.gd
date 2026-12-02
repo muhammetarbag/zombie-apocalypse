@@ -37,7 +37,11 @@ const LANE_MAX_Z := 2.35
 const AIM_MIN_X := BARRICADE_X + 0.6
 
 const ASPHALT_TEX := "res://assets/textures/tex_asphalt.jpg"
+const ASPHALT_NORMAL := "res://assets/textures/tex_asphalt_normal.png"
+const ASPHALT_ROUGH := "res://assets/textures/tex_asphalt_roughness.png"
 const BUNKER_TEX := "res://assets/textures/tex_bunker_wall.jpg"
+const BUNKER_NORMAL := "res://assets/textures/tex_bunker_wall_normal.png"
+const BUNKER_ROUGH := "res://assets/textures/tex_bunker_wall_roughness.png"
 const RUINS_TEX := "res://assets/textures/tex_building_ruins.jpg"
 const SKYLINE_TEX := "res://assets/art/bg_night_street.jpg"
 
@@ -54,6 +58,8 @@ const MODEL_BARRIERS := "res://assets/models/street_barriers.glb"
 const MODEL_DEAD_TREE := "res://assets/models/dead_tree.glb"
 
 const SETTINGS_PANEL_PATH := "res://scripts/ui/settings_panel.gd"
+const ZOMBIE_INTEL_PATH := "res://scripts/ui/zombie_intel_panel.gd"
+const INTEL_TRIGGER_X := 13.8
 
 const FIRE_POSITION := Vector3(-4.8, 0.0, -0.3)
 const FIRE_LIGHT_ENERGY := 3.5
@@ -89,8 +95,16 @@ var _spawner: WaveSpawner = null
 var _hud: BattleHUD = null
 var _pause_layer: CanvasLayer = null
 var _pause_root: Control = null
+var _pause_title: Label = null
+var _pause_status: Label = null
+var _pause_hint: Label = null
+var _pause_buttons: Dictionary = {}
 var _settings_layer: CanvasLayer = null
 var _settings_panel: Control = null
+var _settings_from_pause: bool = false
+var _intel_panel: Control = null
+var _groan_cd: float = 2.8
+var _attack_sfx_cd: float = 0.0
 
 var _allies: Array[Ally] = []
 var _zombies: Array[Zombie] = []
@@ -150,22 +164,31 @@ func start_night(day: int) -> void:
 	_build_pause_layer()
 	_build_settings_layer()
 
+	if AudioManager.has_method("stop_menu_music"):
+		AudioManager.stop_menu_music()
 	AudioManager.start_rain()
+	if not Loc.language_changed.is_connected(_on_language_changed):
+		Loc.language_changed.connect(_on_language_changed)
 	_running = true
+	_groan_cd = randf_range(2.2, 4.0)
+	_attack_sfx_cd = 0.0
 	if _player != null and is_instance_valid(_player):
 		_player.set_aim_world_pos(_aim_world)
 
 	var config := GameData.get_wave_config(_day)
-	var subtitle := "%d HOSTILES IN THE STREET" % int(config.get("total_count", 0))
+	var total_hostiles := int(config.get("total_count", 0))
+	var subtitle := Loc.t("hud.hostiles_street", [total_hostiles])
 	if bool(config.get("is_final", false)):
-		subtitle = "FINAL STAND  -  %d HOSTILES" % int(config.get("total_count", 0))
+		subtitle = "%s  -  %s" % [Loc.t("banner.final_wave"), subtitle]
 	if _hud != null:
 		_hud.update_hud(_hud_data())
-		_hud.show_banner("NIGHT %d" % _day, subtitle, 2.8)
+		_hud.show_banner(Loc.t("hud.night_title", [_day]), subtitle, 2.8)
 	_sync_cursor()
 
 
 func _exit_tree() -> void:
+	if Loc.language_changed.is_connected(_on_language_changed):
+		Loc.language_changed.disconnect(_on_language_changed)
 	var tree := get_tree()
 	if tree != null:
 		tree.paused = false
@@ -181,11 +204,18 @@ func _process(delta: float) -> void:
 	_clock += delta
 	if _reload_time_left > 0.0:
 		_reload_time_left = maxf(0.0, _reload_time_left - delta)
+	if _attack_sfx_cd > 0.0:
+		_attack_sfx_cd = maxf(0.0, _attack_sfx_cd - delta)
+	_groan_cd -= delta
+	if _groan_cd <= 0.0 and not _zombies.is_empty():
+		AudioManager.play_sfx("zombie_groan", 0.14, -7.0)
+		_groan_cd = randf_range(3.5, 6.5)
 	_update_aim()
 	_update_camera()
 	_update_lamp_flicker()
 	_update_fire_fx(delta)
 	_tick_actors(delta)
+	_check_first_encounter_intel()
 	_update_hud()
 	_check_wave_cleared()
 
@@ -197,6 +227,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	if not key.pressed or key.echo:
 		return
 	if key.keycode == KEY_ESCAPE and not _finishing:
+		if _intel_open():
+			return
 		if _settings_open():
 			_close_settings()
 		else:
@@ -294,11 +326,20 @@ func _build_world_environment() -> void:
 
 func _build_ground() -> void:
 	var asphalt_texture := _load_texture(ASPHALT_TEX)
+	var asphalt_normal := _load_texture(ASPHALT_NORMAL)
+	var asphalt_rough := _load_texture(ASPHALT_ROUGH)
 	var asphalt := StandardMaterial3D.new()
 	asphalt.albedo_texture = asphalt_texture
 	asphalt.albedo_color = Color(1.0, 1.0, 1.0) if asphalt_texture != null else Color(0.13, 0.15, 0.17)
-	asphalt.roughness = 0.22
-	asphalt.metallic = 0.35
+	asphalt.roughness = 0.24
+	asphalt.metallic = 0.28
+	if asphalt_normal != null:
+		asphalt.normal_enabled = true
+		asphalt.normal_texture = asphalt_normal
+		asphalt.normal_scale = 0.85
+	if asphalt_rough != null:
+		asphalt.roughness_texture = asphalt_rough
+		asphalt.roughness = 0.75
 	asphalt.uv1_scale = Vector3(8.0, 2.0, 1.0)
 	asphalt.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 
@@ -334,9 +375,9 @@ func _build_ground() -> void:
 		_world_root.add_child(dash)
 
 	var puddle := StandardMaterial3D.new()
-	puddle.albedo_color = Color(0.08, 0.11, 0.16, 0.85)
+	puddle.albedo_color = Color(0.08, 0.12, 0.18, 0.72)
 	puddle.roughness = 0.05
-	puddle.metallic = 0.9
+	puddle.metallic = 0.45
 	puddle.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	var puddle_spots := [
 		Vector3(0.4, 0.016, 1.6), Vector3(4.8, 0.016, -1.2),
@@ -375,10 +416,18 @@ func _build_hideout_yard() -> void:
 	# The closed concrete box is gone: an open, warm gravel courtyard fenced at
 	# the back reads as a lived-in camp while the camera keeps a clear view in.
 	var bunker_texture := _load_texture(BUNKER_TEX)
+	var bunker_normal := _load_texture(BUNKER_NORMAL)
+	var bunker_rough := _load_texture(BUNKER_ROUGH)
 	var yard_material := StandardMaterial3D.new()
 	yard_material.albedo_texture = bunker_texture
 	yard_material.albedo_color = Color(0.94, 0.82, 0.64) if bunker_texture != null else Color(0.24, 0.19, 0.14)
-	yard_material.roughness = 0.94
+	yard_material.roughness = 0.88
+	if bunker_normal != null:
+		yard_material.normal_enabled = true
+		yard_material.normal_texture = bunker_normal
+		yard_material.normal_scale = 0.80
+	if bunker_rough != null:
+		yard_material.roughness_texture = bunker_rough
 	yard_material.uv1_scale = Vector3(4.0, 5.0, 1.0)
 	yard_material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 
@@ -627,12 +676,12 @@ func _build_hideout_lights() -> void:
 
 	var fill := OmniLight3D.new()
 	fill.name = "HideoutFill"
-	fill.light_color = Color(1.0, 0.70, 0.42)
-	fill.light_energy = 1.15
-	fill.omni_range = 11.0
-	fill.omni_attenuation = 1.7
+	fill.light_color = Color(1.0, 0.78, 0.56)
+	fill.light_energy = 1.95
+	fill.omni_range = 12.5
+	fill.omni_attenuation = 1.15
 	fill.shadow_enabled = false
-	fill.position = Vector3(-6.4, 3.30, 0.90)
+	fill.position = Vector3(-6.8, 3.2, 1.4)
 	_world_root.add_child(fill)
 
 
@@ -910,12 +959,10 @@ func _build_street_props() -> void:
 		{"path": MODEL_WRECKED_CAR, "pos": Vector3(5.2, 0.0, -4.1), "yaw": 12.0},
 		{"path": MODEL_DUMPSTER, "pos": Vector3(1.6, 0.0, -4.2), "yaw": -24.0},
 		{"path": MODEL_BUS_STOP, "pos": Vector3(9.8, 0.0, -4.3), "yaw": 0.0},
-		{"path": MODEL_BARRIERS, "pos": Vector3(7.5, 0.0, -3.4), "yaw": 8.0},
-		{"path": MODEL_BARRIERS, "pos": Vector3(12.4, 0.0, -3.7), "yaw": -14.0},
+		{"path": MODEL_BARRIERS, "pos": Vector3(7.5, 0.0, -3.6), "yaw": 8.0},
+		{"path": MODEL_BARRIERS, "pos": Vector3(12.4, 0.0, -3.8), "yaw": -14.0},
 		{"path": MODEL_DEAD_TREE, "pos": Vector3(3.3, 0.0, -4.7), "yaw": 31.0},
 		{"path": MODEL_DEAD_TREE, "pos": Vector3(11.8, 0.0, -4.8), "yaw": -52.0},
-		{"path": MODEL_BARRIERS, "pos": Vector3(3.6, 0.0, 4.4), "yaw": 176.0},
-		{"path": MODEL_BARRIERS, "pos": Vector3(9.2, 0.0, 4.5), "yaw": -172.0},
 	]
 	for index in placements.size():
 		var entry: Dictionary = placements[index]
@@ -1301,7 +1348,7 @@ func _on_bloater_exploded(pos: Vector3, radius: float, damage: float,
 		if gap <= blast:
 			_barricade.apply_damage(damage * 0.55 * (1.0 - gap / maxf(blast, 0.001)),
 				source_zombie, pos.z)
-	AudioManager.play_sfx("rpg_boom", 0.03, -1.0)
+	AudioManager.play_sfx("bloater_explode", 0.06, -1.0)
 
 
 func _apply_area_damage(pos: Vector3, radius: float, damage: float, knockback: float) -> void:
@@ -1328,11 +1375,12 @@ func _on_zombie_died(zombie: Zombie, was_headshot: bool, scrap_reward: int) -> v
 	if was_headshot:
 		_headshots += 1
 		GameState.total_headshots += 1
-	_scrap_earned += maxi(scrap_reward, 0)
+	var final_scrap := GameState.apply_scrap_bonus(maxi(scrap_reward, 0)) if GameState.has_method("apply_scrap_bonus") else maxi(scrap_reward, 0)
+	_scrap_earned += final_scrap
 	GameState.total_kills += 1
-	if scrap_reward > 0:
-		GameState.add_scrap(scrap_reward)
-	AudioManager.play_sfx("zombie_hit", 0.14, -4.0)
+	if final_scrap > 0:
+		GameState.add_scrap(final_scrap)
+	AudioManager.play_sfx("zombie_die", 0.14, -3.5)
 
 
 func _on_spit_projectile(origin: Vector3, target_pos: Vector3, damage: float,
@@ -1344,6 +1392,7 @@ func _on_spit_projectile(origin: Vector3, target_pos: Vector3, damage: float,
 	projectile.setup_acid(origin, target_pos, speed, damage)
 	projectile.acid_hit_barricade.connect(_on_acid_hit_barricade)
 	_projectiles.append(projectile)
+	AudioManager.play_sfx("spitter_spit", 0.10, -4.0)
 
 
 func _on_acid_hit_barricade(pos: Vector3, damage: float) -> void:
@@ -1361,6 +1410,9 @@ func _on_barricade_damaged(hp_value: float, max_hp_value: float, hit_pos: Vector
 		_vfx.spawn_barricade_sparks(hit_pos, false)
 		_vfx.add_screen_shake(0.14)
 	AudioManager.play_sfx("barricade_hit", 0.10, -5.0)
+	if _attack_sfx_cd <= 0.0:
+		AudioManager.play_sfx("zombie_attack", 0.12, -5.5)
+		_attack_sfx_cd = 0.65
 
 
 func _on_barricade_thorns(attacker: Node, damage: float, stun_duration: float) -> void:
@@ -1417,7 +1469,7 @@ func _on_reload_finished() -> void:
 func _on_dry_fired() -> void:
 	AudioManager.play_sfx("dry_fire", 0.05, -1.0)
 	if _hud != null:
-		_hud.show_banner("NO AMMO", "PRESS R TO RELOAD", 0.7)
+		_hud.show_banner(Loc.t("banner.out_of_ammo"), Loc.t("hud.no_ammo_sub"), 0.7)
 
 
 func _on_weapon_swapped(_slot_index: int, _weapon_id: String) -> void:
@@ -1447,8 +1499,8 @@ func _finish_victory() -> void:
 	_running = false
 	_show_cursor()
 	if _hud != null:
-		_hud.show_banner("NIGHT %d HELD" % _day,
-			"%d KILLS  -  %d HEADSHOTS  -  %d SCRAP" % [_kills, _headshots, _scrap_earned],
+		_hud.show_banner(Loc.t("banner.day_cleared", [_day]),
+			Loc.t("hud.night_held_sub", [_kills, _headshots, _scrap_earned]),
 			2.6)
 	AudioManager.play_sfx("wave_horn", 0.04, -3.0)
 	await get_tree().create_timer(3.0).timeout
@@ -1465,7 +1517,7 @@ func _finish_defeat() -> void:
 	if _vfx != null:
 		_vfx.add_screen_shake(0.9)
 	if _hud != null:
-		_hud.show_banner("THE BARRICADE FELL", "NIGHT %d IS LOST" % _day, 2.6)
+		_hud.show_banner(Loc.t("banner.barricade_breached"), Loc.t("hud.barricade_lost_sub", [_day]), 2.6)
 	AudioManager.play_sfx("wave_horn", 0.02, -2.0)
 	await get_tree().create_timer(2.4).timeout
 	AudioManager.stop_rain()
@@ -1474,8 +1526,10 @@ func _finish_defeat() -> void:
 
 func _set_paused(paused: bool) -> void:
 	get_tree().paused = paused
+	if paused:
+		_refresh_pause_texts()
 	if _pause_root != null:
-		_pause_root.visible = paused and not _settings_open()
+		_pause_root.visible = paused and not _settings_open() and not _intel_open()
 	_sync_cursor()
 
 
@@ -1492,8 +1546,65 @@ func _settings_open() -> bool:
 	return _settings_panel != null and is_instance_valid(_settings_panel)
 
 
+func _intel_open() -> bool:
+	return _intel_panel != null and is_instance_valid(_intel_panel)
+
+
+func _check_first_encounter_intel() -> void:
+	if _intel_open() or _settings_open() or _finishing or not _running:
+		return
+	for zombie in _zombies:
+		if zombie == null or not is_instance_valid(zombie) or not zombie.is_alive:
+			continue
+		if zombie.position.x > INTEL_TRIGGER_X:
+			continue
+		var ztype := String(zombie.zombie_type)
+		if ztype.is_empty() or GameState.has_seen_zombie(ztype):
+			continue
+		GameState.mark_zombie_seen(ztype)
+		_open_zombie_intel(ztype)
+		return
+
+
+func _open_zombie_intel(zombie_type: String) -> void:
+	if _intel_open():
+		return
+	if not ResourceLoader.exists(ZOMBIE_INTEL_PATH):
+		return
+	var script_res := load(ZOMBIE_INTEL_PATH) as GDScript
+	if script_res == null:
+		return
+	var panel: Node = script_res.new()
+	if not (panel is Control):
+		if panel != null:
+			panel.queue_free()
+		return
+	get_tree().paused = true
+	if _pause_root != null:
+		_pause_root.visible = false
+	_intel_panel = panel as Control
+	if _intel_panel.has_signal("dismissed"):
+		_intel_panel.connect("dismissed", _close_zombie_intel)
+	add_child(_intel_panel)
+	if _intel_panel.has_method("show_zombie"):
+		_intel_panel.call("show_zombie", zombie_type)
+	elif _intel_panel.has_method("setup"):
+		_intel_panel.call("setup", zombie_type)
+	if AudioManager.has_method("play_ui_click"):
+		AudioManager.play_ui_click()
+	_show_cursor()
+
+
+func _close_zombie_intel() -> void:
+	if _intel_panel != null and is_instance_valid(_intel_panel):
+		_intel_panel.queue_free()
+	_intel_panel = null
+	get_tree().paused = false
+	_sync_cursor()
+
+
 func _open_settings() -> void:
-	if _settings_open():
+	if _settings_open() or _intel_open():
 		return
 	if not ResourceLoader.exists(SETTINGS_PANEL_PATH):
 		return
@@ -1505,6 +1616,7 @@ func _open_settings() -> void:
 		if panel != null:
 			panel.queue_free()
 		return
+	_settings_from_pause = (_pause_root != null and _pause_root.visible)
 	get_tree().paused = true
 	if _pause_root != null:
 		_pause_root.visible = false
@@ -1519,9 +1631,16 @@ func _close_settings() -> void:
 	if _settings_panel != null and is_instance_valid(_settings_panel):
 		_settings_panel.queue_free()
 	_settings_panel = null
-	if _pause_root != null:
-		_pause_root.visible = false
-	get_tree().paused = false
+	if _settings_from_pause and _pause_root != null:
+		_settings_from_pause = false
+		_refresh_pause_texts()
+		_pause_root.visible = true
+		get_tree().paused = true
+	else:
+		_settings_from_pause = false
+		if _pause_root != null:
+			_pause_root.visible = false
+		get_tree().paused = false
 	_sync_cursor()
 
 
@@ -1533,10 +1652,15 @@ func _show_cursor() -> void:
 
 func _sync_cursor() -> void:
 	var tree := get_tree()
-	var menu_visible := (not _running) or _finishing or _settings_open() or (tree != null and tree.paused)
+	var menu_visible := (not _running) or _finishing or _settings_open() or _intel_open() or (tree != null and tree.paused)
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE if menu_visible else Input.MOUSE_MODE_HIDDEN)
 	if _hud != null and is_instance_valid(_hud):
 		_hud.set_cursor_visible(menu_visible)
+
+
+func _on_language_changed(_lang: String) -> void:
+	_refresh_pause_texts()
+	_update_hud()
 
 
 func _restart_night() -> void:
@@ -1674,34 +1798,54 @@ func _build_pause_layer() -> void:
 	column.add_theme_constant_override("separation", 10)
 	card.add_child(column)
 
-	var title := Label.new()
-	title.text = "NIGHT %d PAUSED" % _day
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 26)
-	title.add_theme_color_override("font_color", ACCENT)
-	column.add_child(title)
+	_pause_title = Label.new()
+	_pause_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_pause_title.add_theme_font_size_override("font_size", 26)
+	_pause_title.add_theme_color_override("font_color", ACCENT)
+	column.add_child(_pause_title)
 
-	var status := Label.new()
-	status.text = "BARRICADE %d / %d   -   %d HOSTILES LEFT" % [
-		int(round(GameState.barricade_hp)), int(round(GameState.barricade_max_hp)),
-		_zombies.size() + (0 if _spawner == null else _spawner.get_remaining_to_spawn()),
-	]
-	status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	status.add_theme_font_size_override("font_size", 12)
-	status.add_theme_color_override("font_color", TEXT_DIM)
-	column.add_child(status)
+	_pause_status = Label.new()
+	_pause_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_pause_status.add_theme_font_size_override("font_size", 12)
+	_pause_status.add_theme_color_override("font_color", TEXT_DIM)
+	column.add_child(_pause_status)
 
-	column.add_child(_pause_button("RESUME", func() -> void: _set_paused(false), true))
-	column.add_child(_pause_button("SETTINGS", _open_settings, false))
-	column.add_child(_pause_button("RESTART NIGHT", _restart_night, false))
-	column.add_child(_pause_button("MAIN MENU", _return_to_title, false))
+	_pause_buttons.clear()
+	_pause_buttons["resume"] = _pause_button(Loc.t("pause.resume"), func() -> void: _set_paused(false), true)
+	_pause_buttons["settings"] = _pause_button(Loc.t("pause.settings"), _open_settings, false)
+	_pause_buttons["restart"] = _pause_button(Loc.t("pause.restart"), _restart_night, false)
+	_pause_buttons["menu"] = _pause_button(Loc.t("pause.main_menu"), _return_to_title, false)
+	for key in ["resume", "settings", "restart", "menu"]:
+		column.add_child(_pause_buttons[key])
 
-	var hint := Label.new()
-	hint.text = "ESC RESUMES"
-	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	hint.add_theme_font_size_override("font_size", 10)
-	hint.add_theme_color_override("font_color", TEXT_DIM)
-	column.add_child(hint)
+	_pause_hint = Label.new()
+	_pause_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_pause_hint.add_theme_font_size_override("font_size", 10)
+	_pause_hint.add_theme_color_override("font_color", TEXT_DIM)
+	column.add_child(_pause_hint)
+	_refresh_pause_texts()
+
+
+func _refresh_pause_texts() -> void:
+	if _pause_title != null and is_instance_valid(_pause_title):
+		_pause_title.text = "%s · %s" % [Loc.t("hud.night_title", [_day]), Loc.t("pause.title").to_upper()]
+	if _pause_status != null and is_instance_valid(_pause_status):
+		var left := _zombies.size() + (0 if _spawner == null else _spawner.get_remaining_to_spawn())
+		_pause_status.text = Loc.t("pause.status", [
+			int(round(GameState.barricade_hp)), int(round(GameState.barricade_max_hp)), left,
+		])
+	if _pause_hint != null and is_instance_valid(_pause_hint):
+		_pause_hint.text = Loc.t("pause.esc_hint")
+	var key_map := {
+		"resume": "pause.resume",
+		"settings": "pause.settings",
+		"restart": "pause.restart",
+		"menu": "pause.main_menu",
+	}
+	for id in key_map:
+		var btn: Variant = _pause_buttons.get(id, null)
+		if is_instance_valid(btn) and btn is Button:
+			(btn as Button).text = Loc.t(String(key_map[id]))
 
 
 func _pause_button(text: String, callback: Callable, primary: bool) -> Button:

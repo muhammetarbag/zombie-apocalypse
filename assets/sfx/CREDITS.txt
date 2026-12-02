@@ -1,0 +1,41 @@
+Zombie Apocalypse — Real Recorded Audio Credits (CC0 / CC-BY)
+All WAV files in assets/sfx/ are converted from real open-licensed recordings via ffmpeg (16-bit 22050 Hz PCM).
+
+- pistol.wav, shotgun.wav, rifle.wav, assault_rifle.wav:
+  Source: https://opengameart.org/content/gunshot-sounds (cz.wav, shotty.wav, mosin.wav, sks.wav)
+  License: CC0 1.0 Universal (Public Domain)
+- smg.wav:
+  Source: https://opengameart.org/content/chaingun-pistol-rifle-shotgun-shots (cg1.wav)
+  Author: Michel Baradari | License: CC-BY 3.0
+- reload.wav:
+  Source: https://opengameart.org/content/gun-reload-sounds (gunreload1.wav)
+  License: CC0 1.0 Universal
+- dry_fire.wav:
+  Source: https://opengameart.org/content/empty-gun-shot (dry_fire_click.mp3)
+  License: CC0 / CC-BY OpenGameArt
+- rpg_fire.wav, rpg_boom.wav, rpg.wav, bloater_explode.wav:
+  Source: https://opengameart.org/content/rocket-launch & https://opengameart.org/content/explosions-0
+  License: CC0 / CC-BY OpenGameArt
+- zombie_groan.wav:
+  Source: https://opengameart.org/content/zombie-moans
+  Author: Darsycho | License: CC0 1.0 Universal
+- zombie_attack.wav, zombie_die.wav, zombie_hit.wav:
+  Source: https://opengameart.org/content/zombie-skeleton-monster-voice-effects
+  Author: ArcadeParty | License: CC0 1.0 Universal
+- headshot.wav, bloater_explode.wav (wet layer), zombie_hit.wav (impact layer):
+  Source: OpenGameArt Extreme Splatter SFX pack (CC0)
+- spitter_spit.wav:
+  Source: OpenGameArt Slime / Water Splashes pack (CC0)
+- melee.wav:
+  Source: https://opengameart.org/content/punch-slap-n-kick (qubodupPunch02.ogg)
+  Author: Iwan 'qubodup' Gabovitch | License: CC0 1.0 Universal
+- barricade_hit.wav, barricade_shock.wav:
+  Source: OpenGameArt Wood & Metal Foley pack (wood_slam_04.ogg, hammer_03.ogg, CC0)
+- wave_horn.wav:
+  Source: OpenGameArt Horn / Siren SFX (horn.ogg, CC0)
+- ui_click.wav:
+  Source: OpenGameArt UI Sound Effects Library (Click_Electronic, CC0 / CC-BY)
+- menu_ambience.wav:
+  Source: OpenGameArt Dark Ambience Loop (dark_ambience.ogg, CC0 / CC-BY)
+- rain_loop.wav:
+  Source: OpenGameArt Real Rain Sound Effects (rain/1.ogg, CC0)

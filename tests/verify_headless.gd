@@ -12,7 +12,8 @@ func _begin() -> void:
 	# Wait for the first frame so `root` is inside the tree: only then do the
 	# test nodes get real global transforms instead of a zero origin.
 	await process_frame
-	_run_all()
+	await _run_all()
+	await process_frame
 	print("[VERIFY_3D] Passed: %d, Failed: %d" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
 
@@ -259,6 +260,300 @@ func _verify_systems_and_scenes() -> void:
 		_check(packed is PackedScene, "Main.tscn is PackedScene")
 
 
+func _asset_exists(path: String) -> bool:
+	return ResourceLoader.exists(path) or FileAccess.file_exists(path)
+
+
+func _verify_v5_features() -> void:
+	# 1. Loc EN/TR + settings.json merge
+	var loc: Node = root.get_node_or_null("Loc")
+	_check(loc != null, "v5: Loc autoload present")
+	var audio: Node = root.get_node_or_null("AudioManager")
+	_check(audio != null, "v5: AudioManager autoload present")
+	var gs: Node = root.get_node_or_null("GameState")
+	_check(gs != null, "v5: GameState autoload present")
+
+	var settings_path := "user://settings.json"
+	var had_settings := FileAccess.file_exists(settings_path)
+	var orig_settings := ""
+	if had_settings:
+		var rf := FileAccess.open(settings_path, FileAccess.READ)
+		if rf != null:
+			orig_settings = rf.get_as_text()
+			rf.close()
+
+	if loc != null:
+		var lang_sig := {"changed": false, "lang": ""}
+		var on_lang := func(new_lang: String) -> void:
+			lang_sig["changed"] = true
+			lang_sig["lang"] = new_lang
+		loc.connect("language_changed", on_lang)
+
+		loc.call("set_language", "en")
+		_check(str(loc.get("language")) == "en", "v5: Loc language set to en")
+		_check(str(loc.call("t", "menu.new_game")) == "New Game", "v5: Loc EN menu.new_game")
+		_check(str(loc.call("t", "hud.day", [3])) == "Day 3", "v5: Loc EN formatted hud.day")
+		_check(str(loc.call("t", "nonexistent.v5.key")) == "nonexistent.v5.key", "v5: Loc unknown key fallback")
+
+		loc.call("set_language", "tr")
+		_check(lang_sig["changed"] and lang_sig["lang"] == "tr", "v5: Loc language_changed emitted for tr")
+		_check(str(loc.get("language")) == "tr", "v5: Loc language set to tr")
+		_check(str(loc.call("t", "menu.new_game")) == "Yeni Oyun", "v5: Loc TR menu.new_game")
+		_check(str(loc.call("t", "workshop.skills")) == "Hayatta Kalan Nitelikleri", "v5: Loc TR workshop.skills")
+		_check(str(loc.call("t", "hud.day", [3])) == "Gün 3", "v5: Loc TR formatted hud.day")
+
+		if audio != null:
+			audio.call("set_master_volume", 0.72)
+			audio.call("save_settings")
+			var sf := FileAccess.open(settings_path, FileAccess.READ)
+			var merged: Variant = JSON.parse_string(sf.get_as_text()) if sf != null else null
+			if sf != null:
+				sf.close()
+			_check(merged is Dictionary, "v5: settings.json is valid JSON dictionary")
+			if merged is Dictionary:
+				var md: Dictionary = merged
+				_check(str(md.get("language", "")) == "tr", "v5: AudioManager.save_settings preserves Loc language")
+				_check(md.has("master_volume") and is_equal_approx(float(md["master_volume"]), 0.72), "v5: settings.json has master_volume")
+			loc.call("set_language", "en")
+			var sf2 := FileAccess.open(settings_path, FileAccess.READ)
+			var merged2: Variant = JSON.parse_string(sf2.get_as_text()) if sf2 != null else null
+			if sf2 != null:
+				sf2.close()
+			if merged2 is Dictionary:
+				_check((merged2 as Dictionary).has("master_volume"), "v5: Loc.set_language preserves AudioManager keys")
+
+		loc.disconnect("language_changed", on_lang)
+
+	# 2. 24 real WAVs + CREDITS.txt
+	var required_wavs := [
+		"menu_ambience.wav", "ui_click.wav", "pistol.wav", "shotgun.wav",
+		"smg.wav", "rifle.wav", "assault_rifle.wav", "rpg.wav",
+		"reload.wav", "dry_fire.wav", "melee.wav", "zombie_groan.wav",
+		"zombie_hit.wav", "zombie_die.wav", "zombie_attack.wav", "bloater_explode.wav",
+		"spitter_spit.wav", "barricade_hit.wav", "wave_horn.wav", "rain_loop.wav",
+	]
+	for w in required_wavs:
+		_check(_asset_exists("res://assets/sfx/" + w), "v5: SFX WAV exists: " + w)
+	var sfx_dir := DirAccess.open("res://assets/sfx")
+	var wav_count := 0
+	if sfx_dir != null:
+		for f in sfx_dir.get_files():
+			if str(f).to_lower().ends_with(".wav"):
+				wav_count += 1
+	_check(wav_count >= 24, "v5: At least 24 WAV files in assets/sfx (found %d)" % wav_count)
+	_check(_asset_exists("res://assets/sfx/CREDITS.txt"), "v5: assets/sfx/CREDITS.txt exists")
+	if FileAccess.file_exists("res://assets/sfx/CREDITS.txt"):
+		var cf := FileAccess.open("res://assets/sfx/CREDITS.txt", FileAccess.READ)
+		_check(cf != null and cf.get_length() > 100, "v5: CREDITS.txt is non-empty")
+		if cf != null:
+			cf.close()
+
+	# 3. 6 weapon icons + 5 attachment icons + 2 flags + 6 PBR maps
+	for wid in ["pistol", "shotgun", "smg", "rifle", "assault_rifle", "rpg"]:
+		_check(_asset_exists("res://assets/ui/weapons/%s.png" % wid), "v5: Weapon UI icon exists: " + wid)
+	for aid in ["laser", "red_dot", "flash_hider", "extended_mag", "heavy_barrel"]:
+		_check(_asset_exists("res://assets/ui/attachments/%s.png" % aid), "v5: Attachment UI icon exists: " + aid)
+	_check(_asset_exists("res://assets/ui/flags/tr.png"), "v5: Flag TR icon exists")
+	_check(_asset_exists("res://assets/ui/flags/us.png"), "v5: Flag US icon exists")
+	for base_tex in ["tex_asphalt", "tex_wood_steel", "tex_bunker_wall"]:
+		_check(_asset_exists("res://assets/textures/%s_normal.png" % base_tex), "v5: PBR normal exists: " + base_tex)
+		_check(_asset_exists("res://assets/textures/%s_roughness.png" % base_tex), "v5: PBR roughness exists: " + base_tex)
+
+	# 4. Attachment +/- multipliers + preview_attachment_id + 0..10 stat ratings
+	var gd_script := load("res://data/game_data.gd") as GDScript
+	if gd_script != null:
+		var atts: Dictionary = gd_script.get("ATTACHMENTS")
+		_check(float(atts["laser"].get("spread_mult", 1.0)) < 1.0 and float(atts["laser"].get("reload_mult", 1.0)) > 1.0, "v5: laser has +/- modifiers")
+		_check(float(atts["red_dot"].get("headshot_bonus", 0.0)) > 0.0 and float(atts["red_dot"].get("reload_mult", 1.0)) > 1.0, "v5: red_dot has +/- modifiers")
+		_check(float(atts["flash_hider"].get("recoil_mult", 1.0)) < 1.0 and float(atts["flash_hider"].get("damage_mult", 1.0)) < 1.0, "v5: flash_hider has +/- modifiers")
+		_check(float(atts["extended_mag"].get("mag_mult", 1.0)) > 1.0 and float(atts["extended_mag"].get("reload_mult", 1.0)) > 1.0, "v5: extended_mag has +/- modifiers")
+		_check(float(atts["heavy_barrel"].get("damage_mult", 1.0)) > 1.0 and float(atts["heavy_barrel"].get("fire_rate_mult", 1.0)) < 1.0, "v5: heavy_barrel has +/- modifiers")
+
+	if gs != null:
+		gs.call("reset_new_game")
+		var base_rifle: Dictionary = gs.call("get_weapon_stats", "rifle", "")
+		var prev_rifle: Dictionary = gs.call("get_weapon_stats", "rifle", "heavy_barrel")
+		_check(str(prev_rifle.get("preview_attachment_id", "")) == "heavy_barrel", "v5: preview_attachment_id returned")
+		_check(float(prev_rifle.get("damage", 0.0)) > float(base_rifle.get("damage", 0.0)), "v5: preview heavy_barrel boosts damage")
+		_check(float(prev_rifle.get("fire_rate", 0.0)) < float(base_rifle.get("fire_rate", 0.0)), "v5: preview heavy_barrel lowers fire_rate")
+		for rkey in ["rating_damage", "rating_accuracy", "rating_fire_rate", "rating_stability", "rating_handling"]:
+			var rv: float = float(prev_rifle.get(rkey, -1.0))
+			_check(rv >= 0.0 and rv <= 10.0, "v5: %s in 0..10 (%.2f)" % [rkey, rv])
+
+	# 5. 4 survivor skills + save/load persistence
+	if gd_script != null:
+		var skills_dict: Variant = gd_script.get("PLAYER_SKILLS")
+		_check(skills_dict is Dictionary and (skills_dict as Dictionary).size() == 4, "v5: 4 PLAYER_SKILLS defined")
+	if gs != null:
+		gs.call("reset_new_game")
+		gs.set("scrap", 1000)
+		var base_hp: float = float(gs.call("get_barricade_max_hp"))
+		var base_rep: int = int(gs.call("get_repair_cost", 100.0))
+		var base_ammo: int = int(gs.call("get_ammo_pack_amount", "pistol"))
+		var base_pistol: Dictionary = gs.call("get_weapon_stats", "pistol")
+
+		_check(bool(gs.call("upgrade_skill", "marksmanship")), "v5: upgrade marksmanship")
+		_check(bool(gs.call("upgrade_skill", "fast_hands")), "v5: upgrade fast_hands")
+		_check(bool(gs.call("upgrade_skill", "fortification")), "v5: upgrade fortification")
+		_check(bool(gs.call("upgrade_skill", "scavenger")), "v5: upgrade scavenger")
+
+		var skilled_pistol: Dictionary = gs.call("get_weapon_stats", "pistol")
+		_check(float(skilled_pistol.get("spread_deg", 99.0)) < float(base_pistol.get("spread_deg", 0.0)), "v5: marksmanship tightens spread")
+		_check(float(skilled_pistol.get("headshot_mult", 0.0)) > float(base_pistol.get("headshot_mult", 0.0)), "v5: marksmanship boosts headshot_mult")
+		_check(float(skilled_pistol.get("reload_time", 99.0)) < float(base_pistol.get("reload_time", 0.0)), "v5: fast_hands reduces reload_time")
+		_check(float(gs.call("get_barricade_max_hp")) > base_hp, "v5: fortification boosts barricade_max_hp")
+		_check(int(gs.call("get_repair_cost", 100.0)) <= base_rep, "v5: fortification reduces repair cost")
+		_check(int(gs.call("apply_scrap_bonus", 100)) > 100, "v5: scavenger boosts scrap gain")
+		_check(int(gs.call("get_ammo_pack_amount", "pistol")) > base_ammo, "v5: scavenger boosts ammo pack amount")
+
+		# 8a. seen_zombies persistence alongside skills
+		for zt in ["walker", "runner", "brute", "spitter", "bloater"]:
+			gs.call("mark_zombie_seen", zt)
+			_check(bool(gs.call("has_seen_zombie", zt)), "v5.1: marked zombie seen: " + zt)
+
+		var tmp_save := "user://verify_v5_tmp_save.json"
+		_check(bool(gs.call("save_game", tmp_save)), "v5: save_game to temp path")
+		gs.call("reset_new_game")
+		_check(int(gs.call("get_skill_level", "marksmanship")) == 0, "v5: reset_new_game resets skills")
+		_check(not bool(gs.call("has_seen_zombie", "walker")), "v5.1: reset_new_game clears seen_zombies")
+		_check(bool(gs.call("load_game", tmp_save)), "v5: load_game from temp path")
+		for sk in ["marksmanship", "fast_hands", "fortification", "scavenger"]:
+			_check(int(gs.call("get_skill_level", sk)) == 1, "v5: skill persisted across save/load: " + sk)
+		for zt in ["walker", "runner", "brute", "spitter", "bloater"]:
+			_check(bool(gs.call("has_seen_zombie", zt)), "v5.1: seen_zombie persisted: " + zt)
+		gs.call("delete_save", tmp_save)
+		gs.call("reset_new_game")
+
+	# 6. Player weapon-specific 3D arms/hands + RPG shoulder height
+	var player_s := load("res://scripts/entities/player.gd") as GDScript
+	if player_s != null:
+		var poses: Dictionary = player_s.get("WEAPON_POSES")
+		for wid in ["pistol", "shotgun", "smg", "rifle", "assault_rifle", "rpg"]:
+			_check(poses.has(wid), "v5.1: WEAPON_POSES has " + wid)
+		var rpg_y: float = float(poses["rpg"]["pivot_pos"].y)
+		var pistol_y: float = float(poses["pistol"]["pivot_pos"].y)
+		_check(rpg_y > pistol_y and rpg_y >= 1.55, "v5.1: RPG pivot_pos.y at shoulder height (%.2f)" % rpg_y)
+
+		var p: Node3D = player_s.new() as Node3D
+		if p != null:
+			root.add_child(p)
+			p.call("setup")
+			_check(p.get("_arms_root") != null, "v5.1: Player _arms_root built")
+			_check(p.get("_arm_upper_right") != null and p.get("_arm_fore_right") != null and p.get("_glove_right") != null, "v5.1: Player right arm + glove built")
+			_check(p.get("_arm_upper_left") != null and p.get("_arm_fore_left") != null and p.get("_glove_left") != null, "v5.1: Player left arm + glove built")
+			p.set("weapon_id", "rpg")
+			p.call("_refresh_weapon_model")
+			var pivot: Node3D = p.get("_weapon_pivot") as Node3D
+			_check(pivot != null and pivot.position.y >= 1.55, "v5.1: Player RPG weapon pivot at shoulder height")
+			root.remove_child(p)
+			p.queue_free()
+
+	# 7. WaveSpawner full-street -4.5..+4.5 distribution
+	var ws_s := load("res://scripts/systems/wave_spawner.gd") as GDScript
+	if ws_s != null:
+		_check(is_equal_approx(float(ws_s.get("SPAWN_MIN_Z")), -4.5), "v5.1: WaveSpawner SPAWN_MIN_Z == -4.5")
+		_check(is_equal_approx(float(ws_s.get("SPAWN_MAX_Z")), 4.5), "v5.1: WaveSpawner SPAWN_MAX_Z == 4.5")
+		var ws: Node = ws_s.new() as Node
+		if ws != null:
+			var zs: Array[float] = []
+			ws.connect("spawn_zombie", func(_zt: String, pos: Vector3, _hs: float) -> void:
+				zs.append(pos.z)
+			)
+			ws.call("start_wave", 5)
+			for _i in 60:
+				ws.call("tick_spawner", 1.0)
+			var min_z := 99.0
+			var max_z := -99.0
+			for z_val in zs:
+				min_z = minf(min_z, z_val)
+				max_z = maxf(max_z, z_val)
+			_check(zs.size() >= 10, "v5.1: WaveSpawner spawned >= 10 zombies on day 5")
+			_check(min_z >= -4.5 and max_z <= 4.5, "v5.1: WaveSpawner Z within [-4.5, 4.5]")
+			_check(min_z < -1.5 and max_z > 1.5, "v5.1: WaveSpawner spans full street (%.2f .. %.2f)" % [min_z, max_z])
+			ws.queue_free()
+
+	# 8b. ZombieIntelPanel 5 types
+	var intel_s := _load_script("res://scripts/ui/zombie_intel_panel.gd")
+	if intel_s != null:
+		var panel: Control = intel_s.new() as Control
+		_check(panel != null, "v5.1: ZombieIntelPanel instantiated")
+		if panel != null:
+			root.add_child(panel)
+			_check(panel.has_signal("dismissed"), "v5.1: ZombieIntelPanel has dismissed signal")
+			for zt in ["walker", "runner", "brute", "spitter", "bloater"]:
+				panel.call("setup", zt)
+				_check(str(panel.call("get_zombie_type")) == zt, "v5.1: ZombieIntelPanel setup for " + zt)
+			root.remove_child(panel)
+			panel.queue_free()
+
+	# 9. AudioManager menu music
+	if audio != null:
+		_check(audio.has_method("start_menu_music") and audio.has_method("stop_menu_music"), "v5: AudioManager has menu music methods")
+		audio.call("start_menu_music")
+		_check(bool(audio.get("_menu_wanted")), "v5: AudioManager start_menu_music sets _menu_wanted")
+		audio.call("play_ui_click")
+		audio.call("stop_menu_music")
+		_check(not bool(audio.get("_menu_wanted")) and not bool(audio.call("is_menu_music_playing")), "v5: AudioManager stop_menu_music stops menu music")
+
+	# 10. PrepWorkshop / Settings / Main live EN <-> TR switching
+	var settings_path_gd := "res://scripts/ui/settings_panel.gd"
+	if not _asset_exists(settings_path_gd):
+		settings_path_gd = "res://scripts/scenes/settings_panel.gd"
+	var live_nodes: Array[Node] = []
+
+	var prep_s := load("res://scripts/scenes/prep_workshop.gd") as GDScript
+	if prep_s != null:
+		var prep_n: Node = prep_s.new() as Node
+		if prep_n != null:
+			root.add_child(prep_n)
+			live_nodes.append(prep_n)
+	var settings_s := _load_script(settings_path_gd)
+	if settings_s != null:
+		var set_n: Node = settings_s.new() as Node
+		if set_n != null:
+			root.add_child(set_n)
+			live_nodes.append(set_n)
+	var main_packed := load("res://scenes/Main.tscn") as PackedScene
+	if main_packed != null:
+		var main_n: Node = main_packed.instantiate()
+		if main_n != null:
+			root.add_child(main_n)
+			live_nodes.append(main_n)
+
+	_check(live_nodes.size() == 3, "v5: PrepWorkshop, SettingsPanel, and Main instantiated for live loc test")
+	if loc != null:
+		loc.call("set_language", "tr")
+		await process_frame
+		_check(str(loc.get("language")) == "tr", "v5: Live switch to TR with UI screens mounted")
+		loc.call("set_language", "en")
+		await process_frame
+		_check(str(loc.get("language")) == "en", "v5: Live switch to EN with UI screens mounted")
+
+	for n in live_nodes:
+		if is_instance_valid(n):
+			if n.get_parent() != null:
+				n.get_parent().remove_child(n)
+			n.queue_free()
+
+	# Cleanup: restore Loc to 'en', AudioManager to defaults, and restore/clean settings.json
+	if audio != null:
+		audio.call("stop_menu_music")
+		audio.call("set_master_volume", 0.55)
+		audio.call("set_sfx_volume", 0.60)
+		audio.call("set_ambience_volume", 0.35)
+		audio.call("set_muted", false)
+		audio.call("save_settings")
+	if loc != null:
+		loc.call("set_language", "en")
+	if had_settings:
+		var wf := FileAccess.open(settings_path, FileAccess.WRITE)
+		if wf != null:
+			wf.store_string(orig_settings)
+			wf.close()
+	elif FileAccess.file_exists(settings_path):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(settings_path))
+
+
 func _run_all() -> void:
 	_verify_assets()
 	var gd_s := _load_script("res://data/game_data.gd")
@@ -273,3 +568,4 @@ func _run_all() -> void:
 		_load_script("res://scripts/systems/projectile.gd")
 	)
 	_verify_systems_and_scenes()
+	await _verify_v5_features()

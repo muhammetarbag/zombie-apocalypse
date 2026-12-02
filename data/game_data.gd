@@ -41,6 +41,9 @@ const WEAPONS: Dictionary = {
 	"pistol": {
 		"id": "pistol",
 		"name": "9mm Pistol",
+		"name_key": "weapon.pistol.name",
+		"desc_key": "weapon.pistol.desc",
+		"icon_path": "res://assets/ui/weapons/pistol.png",
 		"damage": 28.0,
 		"fire_rate": 4.2,
 		"mag_size": 12,
@@ -69,6 +72,9 @@ const WEAPONS: Dictionary = {
 	"shotgun": {
 		"id": "shotgun",
 		"name": "Pump Shotgun",
+		"name_key": "weapon.shotgun.name",
+		"desc_key": "weapon.shotgun.desc",
+		"icon_path": "res://assets/ui/weapons/shotgun.png",
 		"damage": 18.0,
 		"fire_rate": 1.15,
 		"mag_size": 6,
@@ -97,6 +103,9 @@ const WEAPONS: Dictionary = {
 	"smg": {
 		"id": "smg",
 		"name": "Tactical SMG",
+		"name_key": "weapon.smg.name",
+		"desc_key": "weapon.smg.desc",
+		"icon_path": "res://assets/ui/weapons/smg.png",
 		"damage": 19.0,
 		"fire_rate": 11.0,
 		"mag_size": 32,
@@ -125,6 +134,9 @@ const WEAPONS: Dictionary = {
 	"rifle": {
 		"id": "rifle",
 		"name": "Marksman Rifle",
+		"name_key": "weapon.rifle.name",
+		"desc_key": "weapon.rifle.desc",
+		"icon_path": "res://assets/ui/weapons/rifle.png",
 		"damage": 82.0,
 		"fire_rate": 1.7,
 		"mag_size": 8,
@@ -153,6 +165,9 @@ const WEAPONS: Dictionary = {
 	"assault_rifle": {
 		"id": "assault_rifle",
 		"name": "Assault Rifle",
+		"name_key": "weapon.assault_rifle.name",
+		"desc_key": "weapon.assault_rifle.desc",
+		"icon_path": "res://assets/ui/weapons/assault_rifle.png",
 		"damage": 34.0,
 		"fire_rate": 8.2,
 		"mag_size": 30,
@@ -181,6 +196,9 @@ const WEAPONS: Dictionary = {
 	"rpg": {
 		"id": "rpg",
 		"name": "RPG Launcher",
+		"name_key": "weapon.rpg.name",
+		"desc_key": "weapon.rpg.desc",
+		"icon_path": "res://assets/ui/weapons/rpg.png",
 		"damage": 220.0,
 		"fire_rate": 0.55,
 		"mag_size": 1,
@@ -212,67 +230,112 @@ const ATTACHMENTS: Dictionary = {
 	"laser": {
 		"id": "laser",
 		"name": "Laser Sight",
+		"name_key": "attachment.laser.name",
+		"desc_key": "attachment.laser.desc",
 		"cost": 45,
-		"desc": "Tightens spread by 35% and projects a visible red aim beam.",
-		"spread_mult": 0.65,
-		"recoil_mult": 1.0,
-		"headshot_bonus": 0.0,
-		"mag_mult": 1.0,
-		"reload_mult": 1.0,
+		"icon_path": "res://assets/ui/attachments/laser.png",
+		"desc": "Tightens spread by 28% and steadies recoil, but the extra rail hardware slows reloads by 4%.",
+		"spread_mult": 0.72,
+		"recoil_mult": 0.88,
 		"damage_mult": 1.0,
+		"mag_mult": 1.0,
+		"reload_mult": 1.04,
+		"fire_rate_mult": 1.0,
+		"headshot_bonus": 0.0,
 		"blast_mult": 1.0,
+		"stat_deltas": [
+			{"stat": "accuracy", "delta": 2.0, "text_key": "stat.accuracy", "value_text": "+2", "positive": true},
+			{"stat": "stability", "delta": 1.0, "text_key": "stat.stability", "value_text": "+1", "positive": true},
+			{"stat": "handling", "delta": -1.0, "text_key": "stat.handling", "value_text": "-1", "positive": false},
+		],
 	},
 	"red_dot": {
 		"id": "red_dot",
 		"name": "Red Dot Optic",
+		"name_key": "attachment.red_dot.name",
+		"desc_key": "attachment.red_dot.desc",
 		"cost": 55,
-		"desc": "Precision optic reticle, +0.35x headshot multiplier, -15% spread.",
-		"spread_mult": 0.85,
+		"icon_path": "res://assets/ui/attachments/red_dot.png",
+		"desc": "Best accuracy in the game (+3) and +0.25x headshot, at the cost of 6% slower reloads.",
+		"spread_mult": 0.62,
 		"recoil_mult": 1.0,
-		"headshot_bonus": 0.35,
-		"mag_mult": 1.0,
-		"reload_mult": 1.0,
 		"damage_mult": 1.0,
+		"mag_mult": 1.0,
+		"reload_mult": 1.06,
+		"fire_rate_mult": 1.0,
+		"headshot_bonus": 0.25,
 		"blast_mult": 1.0,
+		"stat_deltas": [
+			{"stat": "accuracy", "delta": 3.0, "text_key": "stat.accuracy", "value_text": "+3", "positive": true},
+			{"stat": "headshot", "delta": 0.25, "text_key": "stat.headshot", "value_text": "+0.25x", "positive": true},
+			{"stat": "handling", "delta": -1.0, "text_key": "stat.handling", "value_text": "-1", "positive": false},
+		],
 	},
 	"flash_hider": {
 		"id": "flash_hider",
 		"name": "Flash Hider",
+		"name_key": "attachment.flash_hider.name",
+		"desc_key": "attachment.flash_hider.desc",
 		"cost": 50,
-		"desc": "Cuts recoil by 40% and suppresses muzzle flash.",
-		"spread_mult": 0.92,
-		"recoil_mult": 0.60,
-		"headshot_bonus": 0.0,
+		"icon_path": "res://assets/ui/attachments/flash_hider.png",
+		"desc": "Cuts recoil by 32% and hides the muzzle flash, but the pressure bleed costs 4% damage.",
+		"spread_mult": 0.88,
+		"recoil_mult": 0.68,
+		"damage_mult": 0.96,
 		"mag_mult": 1.0,
 		"reload_mult": 1.0,
-		"damage_mult": 1.0,
+		"fire_rate_mult": 1.0,
+		"headshot_bonus": 0.0,
 		"blast_mult": 1.0,
+		"stat_deltas": [
+			{"stat": "stability", "delta": 2.0, "text_key": "stat.stability", "value_text": "+2", "positive": true},
+			{"stat": "accuracy", "delta": 1.0, "text_key": "stat.accuracy", "value_text": "+1", "positive": true},
+			{"stat": "damage", "delta": -4.0, "text_key": "stat.damage", "value_text": "-4%", "positive": false},
+		],
 	},
 	"extended_mag": {
 		"id": "extended_mag",
 		"name": "Extended Mag",
+		"name_key": "attachment.extended_mag.name",
+		"desc_key": "attachment.extended_mag.desc",
 		"cost": 65,
-		"desc": "+40% magazine capacity and 12% faster reloads.",
+		"icon_path": "res://assets/ui/attachments/extended_mag.png",
+		"desc": "+50% magazine capacity, but the heavier drum slows reloads by 18%.",
 		"spread_mult": 1.0,
 		"recoil_mult": 1.0,
-		"headshot_bonus": 0.0,
-		"mag_mult": 1.40,
-		"reload_mult": 0.88,
 		"damage_mult": 1.0,
+		"mag_mult": 1.50,
+		"reload_mult": 1.18,
+		"fire_rate_mult": 1.0,
+		"headshot_bonus": 0.0,
 		"blast_mult": 1.0,
+		"stat_deltas": [
+			{"stat": "magazine", "delta": 50.0, "text_key": "stat.magazine", "value_text": "+50%", "positive": true},
+			{"stat": "reload", "delta": -18.0, "text_key": "stat.reload", "value_text": "-18%", "positive": false},
+		],
 	},
 	"heavy_barrel": {
 		"id": "heavy_barrel",
 		"name": "Heavy Barrel",
+		"name_key": "attachment.heavy_barrel.name",
+		"desc_key": "attachment.heavy_barrel.desc",
 		"cost": 80,
-		"desc": "+20% bullet damage and +15% blast radius.",
-		"spread_mult": 0.95,
-		"recoil_mult": 1.05,
-		"headshot_bonus": 0.0,
+		"icon_path": "res://assets/ui/attachments/heavy_barrel.png",
+		"desc": "+22% damage and +15% blast, paid for with 8% fire rate and 12% more recoil.",
+		"spread_mult": 1.0,
+		"recoil_mult": 1.12,
+		"damage_mult": 1.22,
 		"mag_mult": 1.0,
 		"reload_mult": 1.0,
-		"damage_mult": 1.20,
+		"fire_rate_mult": 0.92,
+		"headshot_bonus": 0.0,
 		"blast_mult": 1.15,
+		"stat_deltas": [
+			{"stat": "damage", "delta": 22.0, "text_key": "stat.damage", "value_text": "+22%", "positive": true},
+			{"stat": "blast", "delta": 15.0, "text_key": "stat.blast", "value_text": "+15%", "positive": true},
+			{"stat": "fire_rate", "delta": -8.0, "text_key": "stat.fire_rate", "value_text": "-8%", "positive": false},
+			{"stat": "stability", "delta": -1.0, "text_key": "stat.stability", "value_text": "-1", "positive": false},
+		],
 	},
 }
 
@@ -280,6 +343,8 @@ const BARRICADE_TIERS: Array[Dictionary] = [
 	{
 		"tier": 0,
 		"name": "Wood Barricade",
+		"name_key": "barricade.t0.name",
+		"desc_key": "barricade.t0.desc",
 		"max_hp": 300.0,
 		"thorns_damage": 0.0,
 		"stun_duration": 0.0,
@@ -291,6 +356,8 @@ const BARRICADE_TIERS: Array[Dictionary] = [
 	{
 		"tier": 1,
 		"name": "Steel Plating",
+		"name_key": "barricade.t1.name",
+		"desc_key": "barricade.t1.desc",
 		"max_hp": 550.0,
 		"thorns_damage": 0.0,
 		"stun_duration": 0.0,
@@ -302,6 +369,8 @@ const BARRICADE_TIERS: Array[Dictionary] = [
 	{
 		"tier": 2,
 		"name": "Barbed Wire",
+		"name_key": "barricade.t2.name",
+		"desc_key": "barricade.t2.desc",
 		"max_hp": 800.0,
 		"thorns_damage": 15.0,
 		"stun_duration": 0.0,
@@ -313,6 +382,8 @@ const BARRICADE_TIERS: Array[Dictionary] = [
 	{
 		"tier": 3,
 		"name": "Shock Bunker Door",
+		"name_key": "barricade.t3.name",
+		"desc_key": "barricade.t3.desc",
 		"max_hp": 1150.0,
 		"thorns_damage": 22.0,
 		"stun_duration": 0.9,
@@ -472,6 +543,61 @@ const ZOMBIES: Dictionary = {
 }
 
 
+const SKILL_MAX_LEVEL := 5
+const SKILL_COSTS: Array[int] = [45, 75, 115, 165, 230]
+
+const PLAYER_SKILL_ORDER: Array[String] = [
+	"marksmanship",
+	"fast_hands",
+	"fortification",
+	"scavenger",
+]
+
+## Survivor attributes: 4 skills, level 0..5, cost table shared by all four.
+const PLAYER_SKILLS: Dictionary = {
+	"marksmanship": {
+		"id": "marksmanship",
+		"name": "Marksmanship",
+		"name_key": "skill.marksmanship.name",
+		"desc_key": "skill.marksmanship.desc",
+		"max_level": SKILL_MAX_LEVEL,
+		"costs": SKILL_COSTS,
+		"spread_mult_per_level": 0.92,
+		"headshot_bonus_per_level": 0.08,
+	},
+	"fast_hands": {
+		"id": "fast_hands",
+		"name": "Fast Hands",
+		"name_key": "skill.fast_hands.name",
+		"desc_key": "skill.fast_hands.desc",
+		"max_level": SKILL_MAX_LEVEL,
+		"costs": SKILL_COSTS,
+		"reload_mult_per_level": 0.91,
+	},
+	"fortification": {
+		"id": "fortification",
+		"name": "Fortification",
+		"name_key": "skill.fortification.name",
+		"desc_key": "skill.fortification.desc",
+		"max_level": SKILL_MAX_LEVEL,
+		"costs": SKILL_COSTS,
+		"barricade_hp_bonus_per_level": 0.15,
+		"repair_cost_reduction_per_level": 0.10,
+		"repair_cost_floor": 0.50,
+	},
+	"scavenger": {
+		"id": "scavenger",
+		"name": "Scavenger",
+		"name_key": "skill.scavenger.name",
+		"desc_key": "skill.scavenger.desc",
+		"max_level": SKILL_MAX_LEVEL,
+		"costs": SKILL_COSTS,
+		"scrap_bonus_per_level": 0.12,
+		"ammo_pack_bonus_per_level": 0.15,
+	},
+}
+
+
 static func get_effective_weapon_stats(weapon_id: String, attachments: Array) -> Dictionary:
 	if not WEAPONS.has(weapon_id):
 		return {}
@@ -484,14 +610,15 @@ static func get_effective_weapon_stats(weapon_id: String, attachments: Array) ->
 		if not ATTACHMENTS.has(att_id):
 			continue
 		var att: Dictionary = ATTACHMENTS[att_id]
-		stats["damage"] = float(stats["damage"]) * float(att["damage_mult"])
-		stats["spread_deg"] = float(stats["spread_deg"]) * float(att["spread_mult"])
-		stats["recoil"] = float(stats["recoil"]) * float(att["recoil_mult"])
-		stats["headshot_mult"] = float(stats["headshot_mult"]) + float(att["headshot_bonus"])
-		stats["reload_time"] = float(stats["reload_time"]) * float(att["reload_mult"])
-		stats["blast_radius"] = float(stats["blast_radius"]) * float(att["blast_mult"])
-		stats["world_blast_radius"] = float(stats["world_blast_radius"]) * float(att["blast_mult"])
-		mag_mult_total *= float(att["mag_mult"])
+		stats["damage"] = float(stats["damage"]) * float(att.get("damage_mult", 1.0))
+		stats["spread_deg"] = float(stats["spread_deg"]) * float(att.get("spread_mult", 1.0))
+		stats["recoil"] = float(stats["recoil"]) * float(att.get("recoil_mult", 1.0))
+		stats["headshot_mult"] = float(stats["headshot_mult"]) + float(att.get("headshot_bonus", 0.0))
+		stats["reload_time"] = float(stats["reload_time"]) * float(att.get("reload_mult", 1.0))
+		stats["fire_rate"] = float(stats["fire_rate"]) * float(att.get("fire_rate_mult", 1.0))
+		stats["blast_radius"] = float(stats["blast_radius"]) * float(att.get("blast_mult", 1.0))
+		stats["world_blast_radius"] = float(stats["world_blast_radius"]) * float(att.get("blast_mult", 1.0))
+		mag_mult_total *= float(att.get("mag_mult", 1.0))
 
 	var base_mag := int(stats["mag_size"])
 	if mag_mult_total > 1.0:

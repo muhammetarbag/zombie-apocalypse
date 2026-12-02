@@ -1,0 +1,401 @@
+extends Node
+
+## Localization autoload registered as `Loc` in project.godot.
+## Deliberately NO `class_name` - the autoload name must stay the only global
+## handle (same contract as GameState / AudioManager in Godot 4).
+##
+## Usage: Loc.t("workshop.title"), Loc.t("hud.day", [GameState.day])
+## Missing keys fall back to English, then to the raw key so the UI never blank.
+
+signal language_changed(lang: String)
+
+const SETTINGS_PATH := "user://settings.json"
+const DEFAULT_LANGUAGE := "en"
+const SUPPORTED_LANGUAGES: Array[String] = ["en", "tr"]
+
+var language: String = "en"
+
+## key -> { "en": String, "tr": String }
+const STRINGS: Dictionary = {
+	# --- Title / main menu ---
+	"app.title": {"en": "Zombie Apocalypse", "tr": "Zombi Kıyameti"},
+	"title.tagline": {"en": "Fifteen nights behind the barricade.", "tr": "Barikatın arkasında on beş gece."},
+	"menu.new_game": {"en": "New Game", "tr": "Yeni Oyun"},
+	"menu.continue": {"en": "Continue", "tr": "Devam Et"},
+	"menu.settings": {"en": "Settings", "tr": "Ayarlar"},
+	"menu.quit": {"en": "Quit", "tr": "Çıkış"},
+	"menu.language": {"en": "Language", "tr": "Dil"},
+	"menu.save_found": {"en": "Save found · Day %d", "tr": "Kayıt bulundu · Gün %d"},
+
+	# --- HUD ---
+	"hud.day": {"en": "Day %d", "tr": "Gün %d"},
+	"hud.scrap": {"en": "Scrap", "tr": "Hurda"},
+	"hud.kills": {"en": "Kills", "tr": "Öldürme"},
+	"hud.headshots": {"en": "Headshots", "tr": "Kafa Vuruşu"},
+	"hud.wave": {"en": "Wave %d", "tr": "Dalga %d"},
+	"hud.remaining": {"en": "Remaining: %d", "tr": "Kalan: %d"},
+	"hud.ammo": {"en": "Ammo", "tr": "Cephane"},
+	"hud.health": {"en": "Health", "tr": "Can"},
+	"hud.barricade": {"en": "Barricade", "tr": "Barikat"},
+	"hud.reloading": {"en": "Reloading", "tr": "Şarjör Değişiyor"},
+	"hud.low_ammo": {"en": "Low Ammo", "tr": "Cephane Az"},
+	"hud.ally_down": {"en": "%s is down", "tr": "%s yaralandı"},
+	"hud.interact_hint": {"en": "Press E to interact", "tr": "Etkileşim için E'ye bas"},
+
+	# --- Pause ---
+	"pause.title": {"en": "Paused", "tr": "Duraklatıldı"},
+	"pause.resume": {"en": "Resume", "tr": "Devam Et"},
+	"pause.restart": {"en": "Restart Night", "tr": "Geceyi Yeniden Başlat"},
+	"pause.settings": {"en": "Settings", "tr": "Ayarlar"},
+	"pause.main_menu": {"en": "Main Menu", "tr": "Ana Menü"},
+
+	# --- Settings ---
+	"settings.title": {"en": "Settings", "tr": "Ayarlar"},
+	"settings.master": {"en": "Master Volume", "tr": "Ana Ses"},
+	"settings.sfx": {"en": "SFX Volume", "tr": "Efekt Sesi"},
+	"settings.ambience": {"en": "Ambience Volume", "tr": "Ortam Sesi"},
+	"settings.muted": {"en": "Mute All", "tr": "Sesi Kapat"},
+	"settings.language": {"en": "Language", "tr": "Dil"},
+	"settings.close": {"en": "Close", "tr": "Kapat"},
+
+	# --- Shelter workshop ---
+	"workshop.title": {"en": "Shelter Workshop", "tr": "Sığınak Atölyesi"},
+	"workshop.subtitle": {"en": "Spend scrap before the next wave.", "tr": "Bir sonraki dalgadan önce hurdayı harca."},
+	"workshop.barricade": {"en": "Barricade", "tr": "Barikat"},
+	"workshop.skills": {"en": "Survivor Skills", "tr": "Hayatta Kalan Nitelikleri"},
+	"workshop.survivors": {"en": "Survivors", "tr": "Hayatta Kalanlar"},
+	"workshop.armory": {"en": "Armory", "tr": "Cephanelik"},
+	"workshop.weapon_select": {"en": "Select Weapon", "tr": "Silah Seç"},
+	"workshop.attachments": {"en": "Attachments", "tr": "Eklentiler"},
+	"workshop.ammo": {"en": "Ammo", "tr": "Cephane"},
+	"workshop.slot_1": {"en": "Slot 1", "tr": "Yuva 1"},
+	"workshop.slot_2": {"en": "Slot 2", "tr": "Yuva 2"},
+	"workshop.start_night": {"en": "Start Night", "tr": "Geceyi Başlat"},
+	"workshop.buy": {"en": "Buy", "tr": "Satın Al"},
+	"workshop.installed": {"en": "Installed", "tr": "Takılı"},
+	"workshop.equip": {"en": "Equip", "tr": "Kuşan"},
+	"workshop.equipped": {"en": "Equipped", "tr": "Kuşanıldı"},
+	"workshop.locked": {"en": "Locked", "tr": "Kilitli"},
+	"workshop.unlock_day": {"en": "Unlocks on day %d", "tr": "Gün %d'de açılır"},
+	"workshop.cost": {"en": "%d scrap", "tr": "%d hurda"},
+	"workshop.free": {"en": "Free", "tr": "Bedava"},
+	"workshop.upgrade": {"en": "Upgrade", "tr": "Yükselt"},
+	"workshop.max_tier": {"en": "Max tier", "tr": "En üst kademe"},
+	"workshop.repair": {"en": "Repair · %d", "tr": "Tamir Et · %d"},
+	"workshop.tier": {"en": "Tier %d", "tr": "Kademe %d"},
+	"workshop.level": {"en": "Level %d / %d", "tr": "Seviye %d / %d"},
+	"workshop.maxed": {"en": "MAX", "tr": "MAKS"},
+	"workshop.next_level": {"en": "Next level: %d", "tr": "Sonraki seviye: %d"},
+	"workshop.stat_preview": {"en": "Preview", "tr": "Önizleme"},
+	"workshop.recruit": {"en": "Recruit Survivor", "tr": "Hayatta Kalan Al"},
+	"workshop.no_survivors": {"en": "No survivors yet", "tr": "Henüz hayatta kalan yok"},
+	"workshop.ally_status": {"en": "%s · %s", "tr": "%s · %s"},
+
+	# --- Stat labels ---
+	"stat.damage": {"en": "Damage", "tr": "Hasar"},
+	"stat.accuracy": {"en": "Accuracy", "tr": "İsabet"},
+	"stat.fire_rate": {"en": "Fire Rate", "tr": "Atış Hızı"},
+	"stat.stability": {"en": "Stability", "tr": "Denge"},
+	"stat.handling": {"en": "Handling", "tr": "Kullanım"},
+	"stat.magazine": {"en": "Magazine", "tr": "Şarjör"},
+	"stat.reload": {"en": "Reload Speed", "tr": "Şarjör Hızı"},
+	"stat.headshot": {"en": "Headshot", "tr": "Kafa Vuruşu"},
+	"stat.blast": {"en": "Blast", "tr": "Patlama"},
+
+	# --- Weapons ---
+	"weapon.pistol.name": {"en": "9mm Pistol", "tr": "9mm Tabanca"},
+	"weapon.pistol.desc": {"en": "Sidearm: cheap, accurate and always on your hip.", "tr": "Yan silah: ucuz, isabetli ve her zaman belinde."},
+	"weapon.shotgun.name": {"en": "Pump Shotgun", "tr": "Pompalı Tüfek"},
+	"weapon.shotgun.desc": {"en": "Seven pellets per shell. Devastating up close, brutal recoil.", "tr": "Fişek başına yedi saçma. Yakında yıkıcı, tekmesi ağır."},
+	"weapon.smg.name": {"en": "Tactical SMG", "tr": "Taktik Hafif Makineli"},
+	"weapon.smg.desc": {"en": "High rate of fire with moderate spread. Ideal for thinning the horde.", "tr": "Yüksek atış hızı, orta isabet. Sürüyü seyreltmek için ideal."},
+	"weapon.rifle.name": {"en": "Marksman Rifle", "tr": "Nişancı Tüfeği"},
+	"weapon.rifle.desc": {"en": "Slow, surgical and lethal at any range. Every round pierces three bodies.", "tr": "Yavaş, cerrahi ve her mesafede ölümcül. Her kurşun üç gövdeyi deler."},
+	"weapon.assault_rifle.name": {"en": "Assault Rifle", "tr": "Taarruz Tüfeği"},
+	"weapon.assault_rifle.desc": {"en": "Balanced full-auto: solid damage with manageable recoil.", "tr": "Dengeli tam otomatik: sağlam hasar, kontrol edilebilir tepme."},
+	"weapon.rpg.name": {"en": "RPG Launcher", "tr": "RPG Lanseri"},
+	"weapon.rpg.desc": {"en": "One rocket wipes a whole pack. Tiny magazine, slow reload.", "tr": "Tek roket bütün bir grubu siler. Küçük şarjör, yavaş dolum."},
+
+	# --- Attachments ---
+	"attachment.laser.name": {"en": "Laser Sight", "tr": "Lazer Nişangah"},
+	"attachment.laser.desc": {"en": "Much tighter spread and steadier recoil, but the extra rail hardware slows reloads.", "tr": "Çok daha sıkı isabet ve daha oturaklı tepme; ancak ek ray donanımı şarjör değişimini yavaşlatır."},
+	"attachment.red_dot.name": {"en": "Red Dot Optic", "tr": "Kırmızı Nokta Dürbün"},
+	"attachment.red_dot.desc": {"en": "Best accuracy in the game and a big headshot bonus, at the cost of slower handling.", "tr": "Oyundaki en iyi isabet ve büyük kafa vuruşu bonusu; karşılığında kullanım yavaşlar."},
+	"attachment.flash_hider.name": {"en": "Flash Hider", "tr": "Alev Gizleyici"},
+	"attachment.flash_hider.desc": {"en": "Tames recoil and hides the muzzle flash, but the pressure bleed costs some damage.", "tr": "Tepmeyi dizginler ve namlu alevini gizler; basınç kaybı bir miktar hasar götürür."},
+	"attachment.extended_mag.name": {"en": "Extended Mag", "tr": "Genişletilmiş Şarjör"},
+	"attachment.extended_mag.desc": {"en": "Half again the magazine capacity. The heavier drum slows reload speed.", "tr": "Şarjör kapasitesi yarı yarıya artar. Ağırlaşan şarjör, dolum hızını düşürür."},
+	"attachment.heavy_barrel.name": {"en": "Heavy Barrel", "tr": "Ağır Namlu"},
+	"attachment.heavy_barrel.desc": {"en": "Big damage and blast boost, paid for with fire rate, stability and handling.", "tr": "Büyük hasar ve patlama artışı; bedeli atış hızı, denge ve kullanım."},
+
+	# --- Barricade tiers ---
+	"barricade.t0.name": {"en": "Wood Barricade", "tr": "Ahşap Barikat"},
+	"barricade.t0.desc": {"en": "Reinforced timber planks holding the street entrance.", "tr": "Sokak girişini tutan takviyeli ahşap kalaslar."},
+	"barricade.t1.name": {"en": "Steel Plating", "tr": "Çelik Kaplama"},
+	"barricade.t1.desc": {"en": "Bolted sheet steel plates for heavy impact resistance.", "tr": "Ağır darbelere dayanıklı, cıvatalı çelik saclar."},
+	"barricade.t2.name": {"en": "Barbed Wire", "tr": "Dikenli Tel"},
+	"barricade.t2.desc": {"en": "Razor coils shred melee attackers for 15 thorns damage.", "tr": "Jiletli kangallar yakın saldırganları 15 diken hasarıyla parçalar."},
+	"barricade.t3.name": {"en": "Shock Bunker Door", "tr": "Şoklu Bunker Kapısı"},
+	"barricade.t3.desc": {"en": "Electrified bulkhead: 22 thorns damage and a 0.9s stun.", "tr": "Elektrikli kapı: 22 diken hasarı ve 0.9 sn sersemletme."},
+
+	# --- Survivor skills ---
+	"skill.marksmanship.name": {"en": "Marksmanship", "tr": "Nişancılık"},
+	"skill.marksmanship.desc": {"en": "Each level tightens spread by 8% and adds +0.08x headshot damage.", "tr": "Her seviye isabeti %8 sıkılaştırır ve +0.08x kafa vuruşu hasarı ekler."},
+	"skill.fast_hands.name": {"en": "Fast Hands", "tr": "Hızlı Eller"},
+	"skill.fast_hands.desc": {"en": "Each level cuts reload time by 9%.", "tr": "Her seviye şarjör değiştirme süresini %9 kısaltır."},
+	"skill.fortification.name": {"en": "Fortification", "tr": "Tahkimat"},
+	"skill.fortification.desc": {"en": "Each level adds 15% barricade HP and cuts repair cost by 10% (floor 50%).", "tr": "Her seviye barikat canını %15 artırır, tamir maliyetini %10 düşürür (alt sınır %50)."},
+	"skill.scavenger.name": {"en": "Scavenger", "tr": "Hurda Toplayıcı"},
+	"skill.scavenger.desc": {"en": "Each level adds 12% scrap gain and 15% ammo pack size.", "tr": "Her seviye hurda kazancını %12, cephane paketi miktarını %15 artırır."},
+
+	# --- Battle banners ---
+	"banner.night_start": {"en": "Night %d", "tr": "Gece %d"},
+	"banner.wave_start": {"en": "Wave %d incoming", "tr": "Dalga %d geliyor"},
+	"banner.wave_cleared": {"en": "Wave cleared", "tr": "Dalga temizlendi"},
+	"banner.day_cleared": {"en": "Day %d survived", "tr": "Gün %d atlatıldı"},
+	"banner.final_wave": {"en": "Final wave", "tr": "Son dalga"},
+	"banner.endless_wave": {"en": "Endless night %d", "tr": "Sonsuz gece %d"},
+	"banner.barricade_breached": {"en": "Barricade breached!", "tr": "Barikat yarıldı!"},
+	"banner.barricade_critical": {"en": "Barricade critical", "tr": "Barikat kritik"},
+	"banner.weapon_unlocked": {"en": "%s unlocked", "tr": "%s açıldı"},
+	"banner.attachment_installed": {"en": "%s installed", "tr": "%s takıldı"},
+	"banner.skill_upgraded": {"en": "%s · level %d", "tr": "%s · seviye %d"},
+	"banner.ally_recruited": {"en": "%s joined the shelter", "tr": "%s sığınağa katıldı"},
+	"banner.out_of_ammo": {"en": "Out of ammo", "tr": "Cephane bitti"},
+	"banner.boss_incoming": {"en": "Brute incoming", "tr": "Dev geliyor"},
+
+	# --- Victory ---
+	"victory.title": {"en": "You Survived", "tr": "Hayatta Kaldın"},
+	"victory.body": {"en": "Fifteen nights behind the barricade. The street still holds.", "tr": "Barikatın arkasında on beş gece. Sokak hâlâ bizim."},
+	"victory.days": {"en": "Days survived: %d", "tr": "Atlatılan gün: %d"},
+	"victory.kills": {"en": "Total kills: %d", "tr": "Toplam öldürme: %d"},
+	"victory.headshots": {"en": "Headshots: %d", "tr": "Kafa vuruşu: %d"},
+	"victory.endless": {"en": "Continue Endless", "tr": "Sonsuz Moda Devam Et"},
+	"victory.main_menu": {"en": "Main Menu", "tr": "Ana Menü"},
+
+	# --- Game over ---
+	"gameover.title": {"en": "You Died", "tr": "Öldün"},
+	"gameover.body": {"en": "Day %d was one night too many.", "tr": "Gün %d bir gece fazla geldi."},
+	"gameover.day": {"en": "Reached day %d", "tr": "Gün %d'ye ulaşıldı"},
+	"gameover.kills": {"en": "Kills: %d", "tr": "Öldürme: %d"},
+	"gameover.retry": {"en": "Retry", "tr": "Tekrar Dene"},
+	"gameover.main_menu": {"en": "Main Menu", "tr": "Ana Menü"},
+
+	# --- Common ---
+	"common.on": {"en": "On", "tr": "Açık"},
+	"common.off": {"en": "Off", "tr": "Kapalı"},
+	"common.back": {"en": "Back", "tr": "Geri"},
+	"common.close": {"en": "Close", "tr": "Kapat"},
+	"common.confirm": {"en": "Confirm", "tr": "Onayla"},
+	"common.cancel": {"en": "Cancel", "tr": "İptal"},
+	"common.yes": {"en": "Yes", "tr": "Evet"},
+	"common.no": {"en": "No", "tr": "Hayır"},
+	"common.continue": {"en": "Continue", "tr": "Devam Et"},
+
+	# --- Extra Settings / HUD / Workshop keys ---
+	"settings.audio_mix": {"en": "Audio Mix", "tr": "Ses Karışımı"},
+	"settings.master_desc": {"en": "Overall game output", "tr": "Genel oyun ses seviyesi"},
+	"settings.sfx_desc": {"en": "Gunshots, reloads and impacts", "tr": "Silah, şarjör ve darbe sesleri"},
+	"settings.ambience_desc": {"en": "Menu atmosphere and street rain", "tr": "Menü ambiyansı ve sokak yağmuru"},
+	"settings.sound_on": {"en": "Sound On", "tr": "Ses Açık"},
+	"settings.muted_label": {"en": "Muted", "tr": "Sessiz"},
+	"settings.test_sound": {"en": "Test Sound", "tr": "Sesi Dene"},
+	"hud.night_title": {"en": "NIGHT %d", "tr": "GECE %d"},
+	"hud.hostiles": {"en": "%d / %d HOSTILES", "tr": "%d / %d DÜŞMAN"},
+	"hud.integrity": {"en": "INTEGRITY %d / %d", "tr": "DAYANIKLILIK %d / %d"},
+	"hud.survivors": {"en": "SURVIVORS %d / %d", "tr": "MÜTTEFİK %d / %d"},
+	"hud.controls": {"en": "W/S MOVE  LMB FIRE  R RELOAD  Q SWAP  SPACE MELEE  ESC PAUSE", "tr": "W/S HAREKET  SOL TIK ATEŞ  R ŞARJÖR  Q SİLAH  BOŞLUK YAKIN  ESC DURAKLAT"},
+	"hud.no_ammo_sub": {"en": "Press R to reload", "tr": "Şarjör için R'ye bas"},
+	"hud.hostiles_street": {"en": "%d hostiles in the street", "tr": "Sokakta %d düşman var"},
+	"hud.night_held_sub": {"en": "%d kills - %d headshots - %d scrap", "tr": "%d öldürme - %d kafa - %d hurda"},
+	"hud.barricade_lost_sub": {"en": "Night %d is lost", "tr": "Gece %d kaybedildi"},
+	"pause.esc_hint": {"en": "ESC resumes", "tr": "ESC devam ettirir"},
+	"pause.status": {"en": "Barricade %d / %d  ·  %d hostiles left", "tr": "Barikat %d / %d  ·  %d düşman kaldı"},
+	"workshop.night_expected": {"en": "Night %d of %d · %d hostiles expected", "tr": "Gece %d / %d · %d düşman bekleniyor"},
+	"workshop.full_integrity": {"en": "Barricade at full integrity", "tr": "Barikat tam sağlam"},
+	"workshop.buy_ammo": {"en": "+%d Ammo · %d Scrap", "tr": "+%d Cephane · %d Hurda"},
+	"workshop.reserve_mag": {"en": "Reserve %d  ·  Mag %d / %d", "tr": "Yedek %d  ·  Şarjör %d / %d"},
+	"workshop.defend_night": {"en": "Defend Night %d", "tr": "Gece %d'yi Savun"},
+	"workshop.allies_max": {"en": "Squad Full (%d / %d)", "tr": "Ekip Dolu (%d / %d)"},
+	"workshop.hover_hint": {"en": "Hover an attachment to preview stat changes", "tr": "Nitelik değişimini görmek için eklentinin üzerine gel"},
+	"workshop.slot_active": {"en": "Slot %d", "tr": "Yuva %d"},
+
+	# --- First-Encounter Zombie Field Dossier ---
+	"intel.badge": {"en": "NEW THREAT IDENTIFIED", "tr": "YENİ TEHDİT TESPİT EDİLDİ"},
+	"intel.threat": {"en": "Threat", "tr": "Tehdit"},
+	"intel.hp": {"en": "Health", "tr": "Can"},
+	"intel.speed": {"en": "Speed", "tr": "Hız"},
+	"intel.damage": {"en": "Damage", "tr": "Hasar"},
+	"intel.scrap": {"en": "Scrap", "tr": "Hurda"},
+	"intel.ability_label": {"en": "Behavior & Ability", "tr": "Davranış ve Özellik"},
+	"intel.tip_label": {"en": "Tactical Note", "tr": "Taktik Not"},
+	"intel.continue": {"en": "Continue Combat", "tr": "Savaşa Devam Et"},
+	"intel.hint": {"en": "Press Space, Enter or Esc to resume", "tr": "Devam etmek için Boşluk, Enter veya Esc"},
+
+	"zombie.walker.name": {"en": "Walker", "tr": "Yürüyen"},
+	"zombie.walker.threat": {"en": "LOW", "tr": "DÜŞÜK"},
+	"zombie.walker.ability": {"en": "Slow relentless shambler that attacks the barricade in groups.", "tr": "Barikata sürü halinde saldıran yavaş ama inatçı zombi."},
+	"zombie.walker.tip": {"en": "Aim for the head to conserve ammo and earn clean scrap.", "tr": "Cephane tasarrufu için kafaya nişan al."},
+
+	"zombie.runner.name": {"en": "Runner", "tr": "Koşucu"},
+	"zombie.runner.threat": {"en": "MEDIUM", "tr": "ORTA"},
+	"zombie.runner.ability": {"en": "Sprints rapidly down the street and slashes the barricade fast.", "tr": "Sokakta hızla depar atıp barikatı seri darbelerle parçalar."},
+	"zombie.runner.tip": {"en": "Prioritize Runners early with SMG or accurate sidearm bursts.", "tr": "Barikata varmadan önce Koşucuları öncelikli olarak indir."},
+
+	"zombie.brute.name": {"en": "Brute", "tr": "Dev Zombi"},
+	"zombie.brute.threat": {"en": "HIGH", "tr": "YÜKSEK"},
+	"zombie.brute.ability": {"en": "Heavily armored hulk (35% body armor) that deals massive barricade damage.", "tr": "Zırhlı dev gövde (%35 gövde zırhı); barikata ağır hasar verir."},
+	"zombie.brute.tip": {"en": "Body armor does NOT protect the head — use Marksman Rifle, Heavy Barrel or RPG.", "tr": "Gövde zırhı kafayı korumaz — Nişancı Tüfeği, Ağır Namlu veya RPG kullan."},
+
+	"zombie.spitter.name": {"en": "Spitter", "tr": "Asit Tüküren"},
+	"zombie.spitter.threat": {"en": "HIGH", "tr": "YÜKSEK"},
+	"zombie.spitter.ability": {"en": "Stops mid-street and launches corrosive acid projectiles at the barricade.", "tr": "Yolun ortasında durup barikata uzaktan aşındırıcı asit tükürür."},
+	"zombie.spitter.tip": {"en": "Eliminate from long range before it locks into firing position.", "tr": "Atış mesafesine girmeden uzaktan vurarak sustur."},
+
+	"zombie.bloater.name": {"en": "Bloater", "tr": "Şişkin"},
+	"zombie.bloater.threat": {"en": "CRITICAL", "tr": "KRİTİK"},
+	"zombie.bloater.ability": {"en": "Volatile gas-filled corpse that explodes violently on death, damaging nearby barricade.", "tr": "Öldüğünde şiddetle patlayan gaz dolu ceset; yakındaysa barikata ağır hasar verir."},
+	"zombie.bloater.tip": {"en": "NEVER let it reach the barricade! Detonate it far out in the street.", "tr": "Barikata ASLA yaklaştırma! Sokağın ortasındayken patlat."},
+}
+
+
+func _ready() -> void:
+	load_language()
+
+
+func set_language(lang: String) -> void:
+	var normalized: String = _normalize(lang)
+	if normalized == language:
+		save_language()
+		return
+	language = normalized
+	save_language()
+	language_changed.emit(language)
+
+
+func t(key: String, args: Array = []) -> String:
+	var text: String = key
+	var entry: Variant = STRINGS.get(key, null)
+	if entry is Dictionary:
+		var table: Dictionary = entry
+		var candidate: Variant = table.get(language, null)
+		if candidate is String and not (candidate as String).is_empty():
+			text = String(candidate)
+		else:
+			var fallback: Variant = table.get(DEFAULT_LANGUAGE, null)
+			text = String(fallback) if fallback is String else key
+	if args.is_empty():
+		return text
+	return _format_safe(text, args)
+
+
+func has_key(key: String) -> bool:
+	return STRINGS.has(key)
+
+
+func get_language() -> String:
+	return language
+
+
+func load_language() -> void:
+	var data: Dictionary = _read_settings()
+	var stored: Variant = data.get("language", null)
+	var resolved: String = _normalize(String(stored)) if stored is String else DEFAULT_LANGUAGE
+	if resolved == language:
+		return
+	language = resolved
+	language_changed.emit(language)
+
+
+func save_language() -> void:
+	# Merge into settings.json so AudioManager's volume keys survive untouched.
+	var data: Dictionary = _read_settings()
+	data["language"] = language
+	var file: FileAccess = FileAccess.open(SETTINGS_PATH, FileAccess.WRITE)
+	if file == null:
+		push_warning("Loc: cannot write %s" % SETTINGS_PATH)
+		return
+	file.store_string(JSON.stringify(data, "\t"))
+	file.close()
+
+
+func _read_settings() -> Dictionary:
+	if not FileAccess.file_exists(SETTINGS_PATH):
+		return {}
+	var file: FileAccess = FileAccess.open(SETTINGS_PATH, FileAccess.READ)
+	if file == null:
+		return {}
+	var text: String = file.get_as_text()
+	file.close()
+	if text.strip_edges().is_empty():
+		return {}
+	var parsed: Variant = JSON.parse_string(text)
+	if parsed is Dictionary:
+		return (parsed as Dictionary).duplicate(true)
+	return {}
+
+
+func _normalize(lang: String) -> String:
+	var lowered: String = lang.strip_edges().to_lower()
+	if lowered.begins_with("tr"):
+		return "tr"
+	return DEFAULT_LANGUAGE
+
+
+func _format_safe(text: String, args: Array) -> String:
+	var specs: Array = _find_specifiers(text)
+	if specs.is_empty() or specs.size() != args.size():
+		return text
+	var converted: Array = []
+	for index in specs.size():
+		var spec: String = String(specs[index])
+		var kind: String = spec.substr(spec.length() - 1, 1)
+		var value: Variant = args[index]
+		match kind:
+			"d", "i", "x", "X", "o", "c":
+				converted.append(int(value))
+			"f":
+				converted.append(float(value))
+			_:
+				converted.append(str(value))
+	return text % converted
+
+
+func _find_specifiers(text: String) -> Array:
+	var specs: Array = []
+	var index: int = 0
+	var total: int = text.length()
+	while index < total:
+		if text.unicode_at(index) != 37:  # '%'
+			index += 1
+			continue
+		index += 1
+		if index >= total:
+			break
+		if text.unicode_at(index) == 37:  # literal '%%'
+			index += 1
+			continue
+		var start: int = index - 1
+		while index < total and _is_flag_char(text.unicode_at(index)):
+			index += 1
+		while index < total and _is_digit_char(text.unicode_at(index)):
+			index += 1
+		if index < total and text.unicode_at(index) == 46:  # '.'
+			index += 1
+			while index < total and _is_digit_char(text.unicode_at(index)):
+				index += 1
+		if index >= total:
+			break
+		var conversion: String = text.substr(index, 1)
+		index += 1
+		if "sdifxXoc".contains(conversion):
+			specs.append(text.substr(start, index - start))
+	return specs
+
+
+func _is_flag_char(code: int) -> bool:
+	return code == 45 or code == 43 or code == 32 or code == 48 or code == 35
+
+
+func _is_digit_char(code: int) -> bool:
+	return code >= 48 and code <= 57

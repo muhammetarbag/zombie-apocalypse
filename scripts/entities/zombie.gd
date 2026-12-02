@@ -12,10 +12,21 @@ extends Node3D
 signal died(zombie: Zombie, was_headshot: bool, scrap_reward: int)
 signal spit_projectile(origin: Vector3, target_pos: Vector3, damage: float, speed: float)
 signal exploded(pos: Vector3, radius: float, damage: float, source_zombie: Zombie)
+signal attacked(zombie: Zombie, hit_z: float)
 
 const HEALTH_BAR_WIDTH := 0.92
 const BAR_OFFSET_Y := 0.24
 const DEATH_TIME := 0.9
+
+## The horde owns the full road now, not a narrow centre lane.
+const ROAD_MIN_Z := -4.6
+const ROAD_MAX_Z := 4.6
+const TARGET_Z_MIN := -2.85
+const TARGET_Z_MAX := 2.85
+const SWAY_SPAN := 3.0
+const SWAY_AMPLITUDE := 0.38
+## Slight lift + cool bias so the cutout separates from the wet asphalt.
+const RIM_TINT := Color(1.07, 1.09, 1.13)
 
 const ANIM_SHEET_PATTERN := "res://assets/sprites/anim/zombie_%s_sheet.png"
 const ANIM_SHEET_FRAMES := 8
@@ -44,6 +55,7 @@ var sprite_path: String = ""
 var anim_sheet_path: String = ""
 
 var _sprite: Sprite3D = null
+var _rim_sprite: Sprite3D = null
 var _shadow: Node3D = null
 var _bar_root: Node3D = null
 var _bar_fill: MeshInstance3D = null
@@ -69,6 +81,10 @@ var _head_radius: float = 0.21
 var _body_radius: float = 0.42
 var _head_y: float = 1.61
 var _body_y: float = 0.76
+var _target_z: float = 0.0
+var _lane_z: float = 0.0
+var _sway_phase: float = 0.0
+var _sway_speed: float = 0.7
 
 
 func setup(p_type: String, spawn_pos: Vector3, hp_scale: float = 1.0) -> void:
@@ -95,6 +111,12 @@ func setup(p_type: String, spawn_pos: Vector3, hp_scale: float = 1.0) -> void:
 	_body_y = world_height * 0.52
 	_head_y = world_height - _head_radius
 	position = Vector3(spawn_pos.x, 0.0, spawn_pos.z)
+	# Every zombie picks its own spot on the barricade and a personal sway, so
+	# the horde walks in diagonally instead of single file down the middle.
+	_target_z = randf_range(TARGET_Z_MIN, TARGET_Z_MAX)
+	_lane_z = clampf(spawn_pos.z, ROAD_MIN_Z, ROAD_MAX_Z)
+	_sway_phase = randf_range(0.0, TAU)
+	_sway_speed = randf_range(0.55, 0.95)
 	_dead_timer = -1.0
 	_flash = 0.0
 	_stun_flash = 0.0
@@ -120,7 +142,8 @@ func take_damage(amount: float, is_headshot: bool = false, knockback: float = 0.
 	_apply_bar()
 	if knockback > 0.0:
 		position.x = minf(GameData.SPAWN_X, position.x + knockback * 0.06)
-		position.z = clampf(position.z + randf_range(-0.06, 0.06), GameData.LANE_MIN_Z, GameData.LANE_MAX_Z)
+		position.z = clampf(position.z + randf_range(-0.06, 0.06), ROAD_MIN_Z, ROAD_MAX_Z)
+		_lane_z = clampf(_lane_z, ROAD_MIN_Z, ROAD_MAX_Z)
 	if hp <= 0.0:
 		_die(is_headshot)
 
@@ -181,9 +204,15 @@ func tick_zombie(delta: float, barricade: Node) -> void:
 	_moving = moving
 	if moving:
 		position.x = maxf(stop_x, position.x - _speed * delta)
-		position.z = lerpf(position.z, 0.0, clampf(delta * 1.2, 0.0, 1.0))
+		# Diagonal approach: steer toward the zombie's own barricade spot while a
+		# slow sine sway keeps the line organic, fading out near the gate.
+		_lane_z = lerpf(_lane_z, _target_z, clampf(delta * 0.9, 0.0, 1.0))
+		var open_road := clampf((position.x - barricade_x - 1.2) / SWAY_SPAN, 0.0, 1.0)
+		var sway := sin(_walk_phase * _sway_speed + _sway_phase) * SWAY_AMPLITUDE * open_road
+		position.z = clampf(_lane_z + sway, ROAD_MIN_Z, ROAD_MAX_Z)
 		_walk_phase += delta * (5.0 + _speed * 2.0)
 	elif ranged:
+		_settle_lane(delta)
 		if _attack_cd <= 0.0:
 			_attack_cd = _attack_interval
 			_lunge = 1.0
@@ -195,11 +224,19 @@ func tick_zombie(delta: float, barricade: Node) -> void:
 				spit_speed
 			)
 	else:
+		_settle_lane(delta)
 		if _attack_cd <= 0.0:
 			_attack_cd = _attack_interval
 			_lunge = 1.0
 			if barricade != null and is_instance_valid(barricade) and barricade.has_method("apply_damage"):
 				barricade.apply_damage(_attack_damage, self, global_position.z)
+			attacked.emit(self, global_position.z)
+
+
+func _settle_lane(delta: float) -> void:
+	_lane_z = lerpf(_lane_z, _target_z, clampf(delta * 1.6, 0.0, 1.0))
+	position.z = lerpf(position.z, clampf(_lane_z, ROAD_MIN_Z, ROAD_MAX_Z),
+		clampf(delta * 2.2, 0.0, 1.0))
 
 
 func _process(delta: float) -> void:
@@ -230,6 +267,8 @@ func _die(was_headshot: bool) -> void:
 	_dead_timer = DEATH_TIME
 	if _sprite != null:
 		_death_rot = _sprite.rotation.z
+	if _rim_sprite != null:
+		_rim_sprite.visible = false
 	if _bar_root != null:
 		_bar_root.visible = false
 	if _stun_light != null:
@@ -285,6 +324,8 @@ func _set_frame(value: int) -> void:
 	if _sprite == null or not is_instance_valid(_sprite) or _sprite.frame == value:
 		return
 	_sprite.frame = value
+	if _rim_sprite != null and is_instance_valid(_rim_sprite):
+		_rim_sprite.frame = value
 
 
 func _apply_tint() -> void:
@@ -292,7 +333,7 @@ func _apply_tint() -> void:
 		return
 	if not is_alive:
 		return
-	var tint := Color(1.0, 1.0, 1.0)
+	var tint := RIM_TINT
 	if _flash > 0.0:
 		tint = tint.lerp(Color(1.0, 0.22, 0.20), clampf(_flash, 0.0, 1.0) * 0.85)
 	var stun_amount := 0.0
@@ -364,6 +405,34 @@ func _build_sprite() -> void:
 	sprite.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	add_child(sprite)
 	_sprite = sprite
+	_build_rim(sprite, texture)
+
+
+## Slightly larger copy drawn just behind the body: only the overlapping border
+## survives, which reads as a cool bright rim that lifts the zombie off the wet
+## asphalt without washing out the painted cutout.
+func _build_rim(sprite: Sprite3D, texture: Texture2D) -> void:
+	var rim := Sprite3D.new()
+	rim.name = "RimLightCutout"
+	rim.texture = texture
+	rim.hframes = sprite.hframes
+	rim.vframes = 1
+	rim.frame = 0
+	rim.pixel_size = sprite.pixel_size
+	rim.offset = sprite.offset
+	rim.centered = true
+	rim.shaded = true
+	rim.transparent = true
+	rim.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
+	rim.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
+	rim.double_sided = true
+	rim.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	rim.render_priority = -1
+	rim.scale = Vector3(1.05, 1.045, 1.0)
+	rim.position = Vector3(0.0, 0.0, -0.025)
+	rim.modulate = Color(0.60, 0.80, 1.0, 0.55)
+	add_child(rim)
+	_rim_sprite = rim
 
 
 func _build_shadow() -> void:
