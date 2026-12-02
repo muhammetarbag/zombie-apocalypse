@@ -7,11 +7,13 @@ const LANE_MIN_Y := 390.0
 const LANE_MAX_Y := 665.0
 
 # --- 3D street coordinates (meters, Y = 0 is the asphalt) ---
-const SHELTER_WALL_X := -7.8
-const ALLY_X := -5.6
-const PLAYER_X := -4.6
-const BARRICADE_X := -3.2
-const SPAWN_X := 15.5
+# Left ~42% Hideout camp, middle-left KAPI / barricade, right ~55% street.
+const HIDEOUT_BACK_X := -10.5
+const SHELTER_WALL_X := HIDEOUT_BACK_X
+const ALLY_X := -3.4
+const PLAYER_X := -2.3
+const BARRICADE_X := -1.2
+const SPAWN_X := 14.5
 const LANE_MIN_Z := -2.35
 const LANE_MAX_Z := 2.35
 
@@ -61,6 +63,8 @@ const WEAPONS: Dictionary = {
 		"sfx": "pistol",
 		"length": 20.0,
 		"color": Color(0.85, 0.85, 0.9),
+		"weapon_model_path": "res://assets/models/wpn_pistol.glb",
+		"muzzle_length": 0.42,
 	},
 	"shotgun": {
 		"id": "shotgun",
@@ -87,6 +91,8 @@ const WEAPONS: Dictionary = {
 		"sfx": "shotgun",
 		"length": 34.0,
 		"color": Color(0.75, 0.55, 0.35),
+		"weapon_model_path": "res://assets/models/wpn_shotgun.glb",
+		"muzzle_length": 0.92,
 	},
 	"smg": {
 		"id": "smg",
@@ -113,6 +119,8 @@ const WEAPONS: Dictionary = {
 		"sfx": "smg",
 		"length": 26.0,
 		"color": Color(0.55, 0.65, 0.75),
+		"weapon_model_path": "res://assets/models/wpn_smg.glb",
+		"muzzle_length": 0.65,
 	},
 	"rifle": {
 		"id": "rifle",
@@ -139,6 +147,8 @@ const WEAPONS: Dictionary = {
 		"sfx": "rifle",
 		"length": 42.0,
 		"color": Color(0.65, 0.72, 0.58),
+		"weapon_model_path": "res://assets/models/wpn_rifle.glb",
+		"muzzle_length": 1.24,
 	},
 	"assault_rifle": {
 		"id": "assault_rifle",
@@ -165,6 +175,8 @@ const WEAPONS: Dictionary = {
 		"sfx": "assault_rifle",
 		"length": 38.0,
 		"color": Color(0.45, 0.52, 0.58),
+		"weapon_model_path": "res://assets/models/wpn_assault_rifle.glb",
+		"muzzle_length": 0.96,
 	},
 	"rpg": {
 		"id": "rpg",
@@ -191,6 +203,8 @@ const WEAPONS: Dictionary = {
 		"sfx": "rpg_fire",
 		"length": 46.0,
 		"color": Color(0.48, 0.58, 0.36),
+		"weapon_model_path": "res://assets/models/wpn_rpg.glb",
+		"muzzle_length": 1.28,
 	},
 }
 

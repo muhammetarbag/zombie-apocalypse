@@ -1,9 +1,10 @@
 class_name Ally
 extends Node3D
 
-## AI survivor holding the line behind the barricade. Shaded Sprite3D cutout
-## with a contact shadow, a 3D rifle pivot that tracks the nearest zombie and
-## a real muzzle flash light.
+## AI survivor holding the line at `GameData.ALLY_X` (-3.4), behind the KAPI gate.
+## Shaded Sprite3D cutout with a contact shadow, a 3D rifle pivot that tracks the
+## nearest zombie and a real muzzle flash light. Every shot deals real damage to
+## the targeted zombie.
 
 signal fired(origin: Vector3, target_pos: Vector3, weapon_id: String)
 
@@ -11,6 +12,7 @@ const SPRITE_PATH := "res://assets/sprites/ally.png"
 const SPRITE_WORLD_HEIGHT := 1.78
 const EYE_HEIGHT := 1.35
 const MAX_RANGE := 22.0
+const MUZZLE_REACH := 0.82
 
 var ally_name: String = "Rex"
 var weapon_id: String = "pistol"
@@ -34,7 +36,7 @@ var _has_target: bool = false
 func setup(data: Dictionary, lane_z: float) -> void:
 	_clear_rig()
 	ally_name = String(data.get("name", ally_name))
-	weapon_id = String(data.get("weapon_id", weapon_id))
+	weapon_id = String(data.get("weapon_id", data.get("weapon", weapon_id)))
 	if not GameData.WEAPONS.has(weapon_id):
 		weapon_id = "pistol"
 	accuracy = clampf(float(data.get("accuracy", accuracy)), 0.0, 1.0)
@@ -72,7 +74,7 @@ func tick_ai(delta: float, zombies: Array) -> void:
 
 func get_muzzle_pos() -> Vector3:
 	var dir := _aim_dir if _has_target else Vector3.RIGHT
-	return global_position + Vector3(0.0, EYE_HEIGHT, 0.0) + dir * 0.5
+	return global_position + Vector3(0.0, EYE_HEIGHT, 0.0) + dir * MUZZLE_REACH
 
 
 func _fire_at(target: Zombie) -> void:
@@ -87,7 +89,7 @@ func _fire_at(target: Zombie) -> void:
 	_flash = 1.0
 	_recoil = 1.0
 	var damage := float(stats.get("damage", 8.0))
-	var is_headshot := target.check_hit(hit_point, 0.05) == "head"
+	var is_headshot := target.check_hit(hit_point, 0.10) == "head"
 	if is_headshot:
 		damage *= float(stats.get("headshot_mult", 1.0))
 	target.take_damage(damage, is_headshot, float(stats.get("world_knockback", 0.0)))
@@ -113,6 +115,7 @@ func _pick_target(zombies: Array) -> Zombie:
 func _apply_pose() -> void:
 	if _grip != null:
 		_grip.basis = _basis_along_x(_aim_dir)
+		_grip.position = Vector3(0.0, 1.24, 0.0) - _aim_dir * (_recoil * 0.05)
 	if _sprite != null and is_instance_valid(_sprite):
 		_sprite.flip_h = _aim_dir.x < -0.02
 		_sprite.position.y = absf(sin(_bob)) * 0.015 - _recoil * 0.02
@@ -159,11 +162,11 @@ func _build_grip() -> void:
 	_grip.name = "WeaponGrip"
 	_grip.position = Vector3(0.0, 1.24, 0.0)
 	add_child(_grip)
-	var tint: Color = stats.get("color", Color(0.6, 0.6, 0.65))
+	var tint: Color = stats.get("color", Color(0.62, 0.64, 0.68))
 	var material := StandardMaterial3D.new()
 	material.albedo_color = tint
-	material.metallic = 0.8
-	material.roughness = 0.4
+	material.metallic = 0.72
+	material.roughness = 0.42
 
 	var receiver := BoxMesh.new()
 	receiver.size = Vector3(0.46, 0.09, 0.11)
@@ -189,7 +192,7 @@ func _build_grip() -> void:
 func _build_muzzle_light() -> void:
 	_muzzle_light = OmniLight3D.new()
 	_muzzle_light.name = "MuzzleLight"
-	_muzzle_light.position = Vector3(0.82, 0.0, 0.0)
+	_muzzle_light.position = Vector3(MUZZLE_REACH, 0.0, 0.0)
 	_muzzle_light.light_color = Color(1.0, 0.74, 0.38)
 	_muzzle_light.light_energy = 0.0
 	_muzzle_light.omni_range = 3.0

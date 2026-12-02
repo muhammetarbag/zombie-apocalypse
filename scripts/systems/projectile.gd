@@ -1,19 +1,31 @@
 class_name Projectile
 extends Node3D
 
-## 3D bullet / RPG rocket / acid glob with swept segment-vs-sphere collision.
-## Head spheres are tested first so a shot that grazes the skull always counts
-## as a headshot. Rockets only ever emit `rocket_exploded` - the blast damage
-## and sound are handled once by the battle scene, never here.
+## 3D bullet / RPG rocket / acid glob with a three-stage trajectory sweep.
+## Bullets fly dead straight from the muzzle, blow through the crosshair and only
+## stop at `X = 18.0`, so nothing standing on the firing lane survives:
+##   1. 3D segment vs head sphere (always scored as a headshot),
+##   2. 3D horizontal-corridor cylinder across the street lane,
+##   3. camera != null -> 2D screen-projected line vs the zombie's projected
+##      head circle / body rect while the bullet crosses that zombie's X.
+## Rockets only ever emit `rocket_exploded` - blast damage and sound belong to
+## the battle scene, never here.
 
 signal hit_zombie(zombie: Zombie, pos: Vector3, damage: float, is_headshot: bool, knockback: float)
 signal rocket_exploded(pos: Vector3, radius: float, damage: float)
 signal acid_hit_barricade(pos: Vector3, damage: float)
 
 const MAX_LIFETIME := 3.2
-const MAX_RANGE := 36.0
+const MAX_TRAVEL := 42.0
+const BULLET_END_X := 18.0
 const TRACER_LENGTH := 0.85
 const ROCKET_LIFETIME := 2.6
+const MAX_RANGE := 36.0
+const HEAD_MARGIN := 0.08
+const CORRIDOR_MARGIN := 0.28
+const CORRIDOR_MIN_Y := 0.05
+const CORRIDOR_TOP_MARGIN := 0.20
+const SCREEN_LANE_TOLERANCE := 2.4
 
 var active: bool = true
 var is_rocket: bool = false
@@ -93,7 +105,7 @@ func setup_acid(origin: Vector3, target_pos: Vector3, p_speed: float, p_damage: 
 	_build_acid_visual()
 
 
-func tick_projectile(delta: float, zombies: Array, barricade: Node) -> bool:
+func tick_projectile(delta: float, zombies: Array, barricade: Node, camera: Camera3D = null) -> bool:
 	if not active:
 		return true
 	if is_acid:
@@ -114,25 +126,30 @@ func tick_projectile(delta: float, zombies: Array, barricade: Node) -> bool:
 			return true
 		return false
 
-	var hits := _collect_hits(zombies)
+	if position.x > BULLET_END_X:
+		position.x = BULLET_END_X
+
+	var hits := _collect_hits(zombies, camera)
 	if not hits.is_empty():
 		for entry in hits:
 			var zombie: Zombie = entry["zombie"]
 			var is_head := bool(entry["head"])
 			var impact: Vector3 = entry["pos"]
 			var dealt := damage * (headshot_mult if is_head else 1.0)
-			hit_zombie.emit(zombie, impact, dealt, is_head, knockback)
 			_hit_ids[zombie.get_instance_id()] = true
-			position = impact
+			hit_zombie.emit(zombie, impact, dealt, is_head, knockback)
 			pierce -= 1
 			if pierce <= 0:
 				active = false
 				return true
 
+	if position.x >= BULLET_END_X:
+		active = false
+		return true
 	if position.y <= 0.02:
 		active = false
 		return true
-	if _life > MAX_LIFETIME or _travel > MAX_RANGE:
+	if _life > MAX_LIFETIME or _travel > MAX_TRAVEL:
 		active = false
 		return true
 	return false
@@ -159,7 +176,7 @@ func _tick_acid(delta: float, barricade: Node) -> bool:
 	return true
 
 
-func _collect_hits(zombies: Array) -> Array:
+func _collect_hits(zombies: Array, camera: Camera3D) -> Array:
 	var hits: Array = []
 	for entry in zombies:
 		if entry == null or not is_instance_valid(entry) or not (entry is Zombie):
@@ -167,20 +184,167 @@ func _collect_hits(zombies: Array) -> Array:
 		var zombie := entry as Zombie
 		if not zombie.is_alive or _hit_ids.has(zombie.get_instance_id()):
 			continue
-		var head_t := _segment_sphere(_prev, position, zombie.get_head_world_pos(), zombie.get_head_radius() + 0.03)
-		var body_t := _segment_sphere(_prev, position, zombie.get_body_world_pos(), zombie.get_body_radius() + 0.02)
-		if head_t < 0.0 and body_t < 0.0:
+
+		var head_pos := zombie.get_head_world_pos()
+		var head_radius := zombie.get_head_radius() + HEAD_MARGIN
+
+		var head_t := _segment_sphere(_prev, position, head_pos, head_radius)
+		if head_t >= 0.0:
+			hits.append({
+				"t": head_t,
+				"zombie": zombie,
+				"head": true,
+				"pos": _prev.lerp(position, head_t),
+			})
 			continue
-		var is_head := head_t >= 0.0
-		var t := head_t if is_head else body_t
-		hits.append({
-			"t": t,
-			"zombie": zombie,
-			"head": is_head,
-			"pos": _prev.lerp(position, t),
-		})
+
+		var corridor_t := _corridor_hit(zombie)
+		if corridor_t >= 0.0:
+			var impact := _prev.lerp(position, corridor_t)
+			impact.z = lerpf(impact.z, zombie.global_position.z, 0.85)
+			impact.y = clampf(impact.y, CORRIDOR_MIN_Y, maxf(CORRIDOR_MIN_Y, zombie.get_head_world_pos().y))
+			hits.append({
+				"t": corridor_t,
+				"zombie": zombie,
+				"head": false,
+				"pos": impact,
+			})
+			continue
+
+		if camera != null and is_instance_valid(camera):
+			var screen := _screen_hit(zombie, camera)
+			if not screen.is_empty():
+				hits.append({
+					"t": float(screen["t"]),
+					"zombie": zombie,
+					"head": bool(screen["head"]),
+					"pos": _prev.lerp(position, float(screen["t"])),
+				})
 	hits.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["t"]) < float(b["t"]))
 	return hits
+
+
+func _corridor_hit(zombie: Zombie) -> float:
+	var world_radius := _zombie_metric(zombie, "world_radius", 0.42)
+	var world_height := _zombie_metric(zombie, "world_height", 1.82)
+	var center_2d := Vector2(zombie.global_position.x, zombie.global_position.z)
+	var a := Vector2(_prev.x, _prev.z)
+	var b := Vector2(position.x, position.z)
+	var ab := b - a
+	var len_sq := ab.length_squared()
+	var t := 0.0
+	if len_sq > 0.000001:
+		t = clampf((center_2d - a).dot(ab) / len_sq, 0.0, 1.0)
+	var closest := a + ab * t
+	if closest.distance_to(center_2d) > world_radius + CORRIDOR_MARGIN:
+		return -1.0
+	var height_at := lerpf(_prev.y, position.y, t)
+	if height_at < CORRIDOR_MIN_Y or height_at > world_height + CORRIDOR_TOP_MARGIN:
+		return -1.0
+	if (zombie.global_position - _prev).dot(dir) < -0.25:
+		return -1.0
+	return t
+
+
+func _screen_hit(zombie: Zombie, camera: Camera3D) -> Dictionary:
+	var zpos := zombie.global_position
+	if absf(position.z - zpos.z) > SCREEN_LANE_TOLERANCE:
+		return {}
+	if not _crosses_x(zpos.x):
+		return {}
+
+	var a := camera.unproject_position(_prev)
+	var b := camera.unproject_position(position)
+	if a.distance_to(b) < 0.5:
+		return {}
+
+	var head_world := zombie.get_head_world_pos()
+	var head_center := camera.unproject_position(head_world)
+	var head_px := _screen_radius(camera, head_world, zombie.get_head_radius() + HEAD_MARGIN)
+	var head_t := _screen_segment_circle(a, b, head_center, head_px)
+	if head_t >= 0.0:
+		return {"head": true, "t": head_t}
+
+	var rect := _screen_body_rect(camera, zombie)
+	if _screen_segment_rect(a, b, rect):
+		return {"head": false, "t": 0.5}
+	return {}
+
+
+func _crosses_x(target_x: float) -> bool:
+	var lo := minf(_prev.x, position.x) - 0.35
+	var hi := maxf(_prev.x, position.x) + 0.35
+	return target_x >= lo and target_x <= hi
+
+
+func _screen_body_rect(camera: Camera3D, zombie: Zombie) -> Rect2:
+	var zpos := zombie.global_position
+	var world_height := _zombie_metric(zombie, "world_height", 1.82)
+	var world_radius := _zombie_metric(zombie, "world_radius", 0.42)
+	var feet := camera.unproject_position(Vector3(zpos.x, 0.05, zpos.z))
+	var crown := camera.unproject_position(Vector3(zpos.x, world_height, zpos.z))
+	var middle := camera.unproject_position(Vector3(zpos.x, world_height * 0.5, zpos.z))
+	var half_width := _screen_radius(camera, Vector3(zpos.x, world_height * 0.5, zpos.z), world_radius)
+	var top := minf(feet.y, crown.y)
+	var bottom := maxf(feet.y, crown.y)
+	return Rect2(
+		Vector2(middle.x - half_width, top),
+		Vector2(maxf(6.0, half_width * 2.0), maxf(8.0, bottom - top))
+	)
+
+
+func _screen_radius(camera: Camera3D, center: Vector3, radius: float) -> float:
+	var origin_px := camera.unproject_position(center)
+	var side_px := camera.unproject_position(center + Vector3(radius, 0.0, 0.0))
+	var up_px := camera.unproject_position(center + Vector3(0.0, radius, 0.0))
+	return maxf(4.0, maxf(origin_px.distance_to(side_px), origin_px.distance_to(up_px)))
+
+
+func _screen_segment_circle(a: Vector2, b: Vector2, center: Vector2, radius: float) -> float:
+	var ab := b - a
+	var ac := center - a
+	var len_sq := ab.length_squared()
+	if len_sq <= 0.0001:
+		return 0.0 if ac.length() <= radius else -1.0
+	var t := clampf(ac.dot(ab) / len_sq, 0.0, 1.0)
+	if (a + ab * t).distance_to(center) > radius:
+		return -1.0
+	return t
+
+
+func _screen_segment_rect(a: Vector2, b: Vector2, rect: Rect2) -> bool:
+	if rect.has_point(a) or rect.has_point(b):
+		return true
+	var tl := rect.position
+	var tr := Vector2(rect.position.x + rect.size.x, rect.position.y)
+	var bl := Vector2(rect.position.x, rect.position.y + rect.size.y)
+	var br := rect.position + rect.size
+	return (
+		_segments_cross(a, b, tl, tr)
+		or _segments_cross(a, b, tr, br)
+		or _segments_cross(a, b, br, bl)
+		or _segments_cross(a, b, bl, tl)
+	)
+
+
+func _segments_cross(a: Vector2, b: Vector2, c: Vector2, d: Vector2) -> bool:
+	var r := b - a
+	var s := d - c
+	var denom := r.x * s.y - r.y * s.x
+	if absf(denom) < 0.00001:
+		return false
+	var ac := c - a
+	var t := (ac.x * s.y - ac.y * s.x) / denom
+	var u := (ac.x * r.y - ac.y * r.x) / denom
+	return t >= 0.0 and t <= 1.0 and u >= 0.0 and u <= 1.0
+
+
+func _zombie_metric(zombie: Zombie, metric: String, fallback: float) -> float:
+	var value: Variant = zombie.get(metric)
+	if value == null:
+		return fallback
+	var number := float(value)
+	return number if number > 0.0001 else fallback
 
 
 func _rocket_hit(zombies: Array) -> bool:

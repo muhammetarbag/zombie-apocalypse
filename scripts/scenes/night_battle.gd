@@ -1,9 +1,10 @@
 class_name NightBattle
 extends Node3D
 
-## A single night on the street: one angled 3D camera, a rainy diorama of wet
-## asphalt, a concrete shelter on the left, ruined towers in the fog and the
-## horde streaming out of the right-hand mist.
+## A single night on the street, framed from a 3/4 oblique side angle: the open
+## warm Hideout camp fills the left of the frame, the lit KAPI gate holds the
+## middle-left and the rainy street runs away to the right where the horde
+## streams out of the mist.
 ##
 ## The world root stays PAUSABLE while the HUD and the pause card stay ALWAYS,
 ## so ESC freezes the fight without freezing the menus.
@@ -16,22 +17,38 @@ const AIM_PLANE_Y := 1.15
 const BULLET_SPEED := 92.0
 const ROCKET_SPEED := 26.0
 
-const CAMERA_POSITION := Vector3(1.2, 4.5, 13.8)
-const CAMERA_ROTATION := Vector3(-14.5, 0.0, 0.0)
+## 3/4 oblique side angle: left ~42% Hideout camp, middle-left lit KAPI gate,
+## right ~55% rainy street.
+const CAMERA_POSITION := Vector3(-1.0, 5.8, 13.8)
+const CAMERA_TARGET := Vector3(0.2, 0.75, 0.0)
 const CAMERA_FOV := 38.0
 
-const SHELTER_WALL_X := -7.8
-const ALLY_X := -5.6
-const PLAYER_X := -4.6
-const BARRICADE_X := -3.2
-const SPAWN_X := 15.5
+const HIDEOUT_BACK_X := -10.5
+const ALLY_X := -3.4
+const PLAYER_X := -2.3
+const BARRICADE_X := -1.2
+const SPAWN_X := 14.5
 const LANE_MIN_Z := -2.35
 const LANE_MAX_Z := 2.35
+
+## The aim point can never slide back behind the gate, so every bullet keeps to
+## a level corridor down the street instead of cutting across the Hideout.
+const AIM_MIN_X := BARRICADE_X + 0.6
 
 const ASPHALT_TEX := "res://assets/textures/tex_asphalt.jpg"
 const BUNKER_TEX := "res://assets/textures/tex_bunker_wall.jpg"
 const RUINS_TEX := "res://assets/textures/tex_building_ruins.jpg"
 const SKYLINE_TEX := "res://assets/art/bg_night_street.jpg"
+
+const MODEL_CARAVAN := "res://assets/models/caravan.glb"
+const MODEL_FIRE_BARREL := "res://assets/models/fire_barrel.glb"
+const MODEL_WORKBENCH := "res://assets/models/workbench.glb"
+const MODEL_BARRELS := "res://assets/models/barrels_cluster.glb"
+
+const FIRE_POSITION := Vector3(-4.8, 0.0, -0.3)
+const FIRE_LIGHT_ENERGY := 3.5
+const FIRE_LIGHT_RANGE := 9.0
+const EMBER_COUNT := 22
 
 const PANEL_BG := Color(0.03, 0.05, 0.08, 0.9)
 const PANEL_EDGE := Color(0.34, 0.66, 0.8, 0.4)
@@ -56,6 +73,11 @@ var _allies: Array[Ally] = []
 var _zombies: Array[Zombie] = []
 var _projectiles: Array[Projectile] = []
 var _lamp_lights: Array[Dictionary] = []
+var _fire_light: OmniLight3D = null
+var _caravan_light: OmniLight3D = null
+var _gate_light: SpotLight3D = null
+var _flames: Array[MeshInstance3D] = []
+var _embers: Array[Dictionary] = []
 
 var _day: int = 1
 var _running: bool = false
@@ -129,6 +151,7 @@ func _process(delta: float) -> void:
 	_update_aim()
 	_update_camera()
 	_update_lamp_flicker()
+	_update_fire_fx(delta)
 	_tick_actors(delta)
 	_update_hud()
 	_check_wave_cleared()
@@ -155,24 +178,27 @@ func _build_world() -> void:
 	_build_camera()
 	_build_world_environment()
 	_build_ground()
-	_build_shelter()
+	_build_hideout_yard()
+	_build_hideout_props()
+	_build_hideout_lights()
+	_build_fire_fx()
 	_build_ruins()
 	_build_streetlamps()
 	_build_skyline()
-	_build_foreground()
+	_build_street_details()
 	_build_vfx()
 
 
 func _build_camera() -> void:
 	_camera = Camera3D.new()
 	_camera.name = "ActionCamera"
-	_camera.position = CAMERA_POSITION
-	_camera.rotation_degrees = CAMERA_ROTATION
 	_camera.fov = CAMERA_FOV
 	_camera.near = 0.1
-	_camera.far = 150.0
+	_camera.far = 160.0
 	_camera.current = true
 	_world_root.add_child(_camera)
+	_camera.position = CAMERA_POSITION
+	_camera.look_at(CAMERA_TARGET, Vector3.UP)
 
 
 func _build_world_environment() -> void:
@@ -222,7 +248,7 @@ func _build_world_environment() -> void:
 	var moon := DirectionalLight3D.new()
 	moon.name = "Moonlight"
 	moon.light_color = Color(0.52, 0.66, 0.90)
-	moon.light_energy = 0.32
+	moon.light_energy = 0.65
 	moon.rotation_degrees = Vector3(-52.0, 38.0, 0.0)
 	moon.shadow_enabled = true
 	moon.directional_shadow_max_distance = 45.0
@@ -241,10 +267,10 @@ func _build_ground() -> void:
 
 	var street := MeshInstance3D.new()
 	var street_mesh := PlaneMesh.new()
-	street_mesh.size = Vector2(48.0, 11.2)
+	street_mesh.size = Vector2(36.0, 11.2)
 	street.mesh = street_mesh
 	street.material_override = asphalt
-	street.position = Vector3(4.0, 0.0, 0.0)
+	street.position = Vector3(13.0, 0.0, 0.0)
 	street.name = "WetAsphalt"
 	_world_root.add_child(street)
 
@@ -256,17 +282,17 @@ func _build_ground() -> void:
 	curb_material.albedo_color = Color(0.30, 0.32, 0.34)
 	curb_material.roughness = 0.55
 
-	_world_root.add_child(_make_box(Vector3(48.0, 0.18, 2.6), Vector3(4.0, 0.09, -4.05), concrete, "FarSidewalk"))
-	_world_root.add_child(_make_box(Vector3(48.0, 0.18, 2.6), Vector3(4.0, 0.09, 4.05), concrete, "NearSidewalk"))
-	_world_root.add_child(_make_box(Vector3(48.0, 0.24, 0.22), Vector3(4.0, 0.12, -2.72), curb_material, "FarCurb"))
-	_world_root.add_child(_make_box(Vector3(48.0, 0.24, 0.22), Vector3(4.0, 0.12, 2.72), curb_material, "NearCurb"))
+	_world_root.add_child(_make_box(Vector3(30.0, 0.18, 2.6), Vector3(14.0, 0.09, -4.05), concrete, "FarSidewalk"))
+	_world_root.add_child(_make_box(Vector3(30.0, 0.18, 2.6), Vector3(14.0, 0.09, 4.05), concrete, "NearSidewalk"))
+	_world_root.add_child(_make_box(Vector3(30.0, 0.24, 0.22), Vector3(14.0, 0.12, -2.72), curb_material, "FarCurb"))
+	_world_root.add_child(_make_box(Vector3(30.0, 0.24, 0.22), Vector3(14.0, 0.12, 2.72), curb_material, "NearCurb"))
 
 	var paint := StandardMaterial3D.new()
 	paint.albedo_color = Color(0.46, 0.40, 0.24)
 	paint.roughness = 0.48
-	for index in 9:
+	for index in 8:
 		var dash := _make_box(Vector3(1.10, 0.012, 0.10),
-			Vector3(-1.4 + float(index) * 1.9, 0.014, 0.0), paint, "LaneDash%d" % index)
+			Vector3(0.9 + float(index) * 1.9, 0.014, 0.0), paint, "LaneDash%d" % index)
 		_world_root.add_child(dash)
 
 	var puddle := StandardMaterial3D.new()
@@ -275,7 +301,7 @@ func _build_ground() -> void:
 	puddle.metallic = 0.9
 	puddle.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	var puddle_spots := [
-		Vector3(-0.6, 0.016, 1.6), Vector3(4.8, 0.016, -1.2),
+		Vector3(0.4, 0.016, 1.6), Vector3(4.8, 0.016, -1.2),
 		Vector3(9.4, 0.016, 1.9), Vector3(13.2, 0.016, -1.8),
 		Vector3(2.0, 0.016, -2.1),
 	]
@@ -307,83 +333,367 @@ func _build_ground() -> void:
 	_world_root.add_child(manhole)
 
 
-func _build_shelter() -> void:
+func _build_hideout_yard() -> void:
+	# The closed concrete box is gone: an open, warm gravel courtyard fenced at
+	# the back reads as a lived-in camp while the camera keeps a clear view in.
 	var bunker_texture := _load_texture(BUNKER_TEX)
-	var wall := StandardMaterial3D.new()
-	wall.albedo_texture = bunker_texture
-	wall.albedo_color = Color(1.0, 1.0, 1.0) if bunker_texture != null else Color(0.30, 0.31, 0.32)
-	wall.roughness = 0.78
-	wall.uv1_scale = Vector3(2.5, 2.5, 1.0)
+	var yard_material := StandardMaterial3D.new()
+	yard_material.albedo_texture = bunker_texture
+	yard_material.albedo_color = Color(0.94, 0.82, 0.64) if bunker_texture != null else Color(0.24, 0.19, 0.14)
+	yard_material.roughness = 0.94
+	yard_material.uv1_scale = Vector3(4.0, 5.0, 1.0)
+	yard_material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 
-	var block := _make_box(Vector3(6.4, 5.6, 11.6),
-		Vector3(SHELTER_WALL_X - 3.2, 2.8, 0.0), wall, "ShelterBlock")
-	_world_root.add_child(block)
+	var yard := MeshInstance3D.new()
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(9.6, 11.8)
+	yard.mesh = plane
+	yard.material_override = yard_material
+	yard.position = Vector3(HIDEOUT_BACK_X + 4.8, 0.025, 0.0)
+	yard.name = "HideoutYardFloor"
+	_world_root.add_child(yard)
 
-	var roof_material := StandardMaterial3D.new()
-	roof_material.albedo_color = Color(0.18, 0.19, 0.21)
-	roof_material.roughness = 0.7
-	_world_root.add_child(_make_box(Vector3(7.0, 0.35, 12.2),
-		Vector3(SHELTER_WALL_X - 3.25, 5.75, 0.0), roof_material, "ShelterRoof"))
+	var gravel := StandardMaterial3D.new()
+	gravel.albedo_color = Color(0.30, 0.24, 0.17)
+	gravel.roughness = 0.96
+	var gravel_spots := [
+		Vector3(-6.9, 0.028, -3.9), Vector3(-9.4, 0.028, 2.3), Vector3(-3.6, 0.028, -2.6),
+	]
+	for index in gravel_spots.size():
+		var patch := MeshInstance3D.new()
+		var patch_mesh := PlaneMesh.new()
+		patch_mesh.size = Vector2(2.6 - float(index) * 0.4, 1.6 + float(index) * 0.3)
+		patch.mesh = patch_mesh
+		patch.material_override = gravel
+		patch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		patch.position = gravel_spots[index]
+		patch.rotation_degrees = Vector3(0.0, float(index) * 21.0, 0.0)
+		patch.name = "YardGravel%d" % index
+		_world_root.add_child(patch)
 
-	var steel := StandardMaterial3D.new()
-	steel.albedo_color = Color(0.20, 0.22, 0.25)
-	steel.metallic = 0.65
-	steel.roughness = 0.40
-	_world_root.add_child(_make_box(Vector3(0.30, 2.90, 2.00),
-		Vector3(SHELTER_WALL_X + 0.06, 1.45, 1.30), steel, "DoorFrame"))
+	var concrete := StandardMaterial3D.new()
+	concrete.albedo_texture = bunker_texture
+	concrete.albedo_color = Color(0.84, 0.82, 0.78) if bunker_texture != null else Color(0.24, 0.25, 0.26)
+	concrete.roughness = 0.86
+	concrete.uv1_scale = Vector3(3.0, 1.0, 1.0)
+	_world_root.add_child(_make_box(Vector3(0.45, 0.70, 13.0),
+		Vector3(HIDEOUT_BACK_X, 0.35, 0.0), concrete, "HideoutBackBase"))
 
-	var door_glow := StandardMaterial3D.new()
-	door_glow.albedo_color = Color(0.16, 0.10, 0.05)
-	door_glow.emission_enabled = true
-	door_glow.emission = Color(1.0, 0.62, 0.26)
-	door_glow.emission_energy_multiplier = 1.8
-	_world_root.add_child(_make_box(Vector3(0.08, 2.40, 1.60),
-		Vector3(SHELTER_WALL_X - 0.02, 1.25, 1.30), door_glow, "DoorGlow"))
+	var sheet := StandardMaterial3D.new()
+	sheet.albedo_color = Color(0.27, 0.28, 0.30)
+	sheet.metallic = 0.62
+	sheet.roughness = 0.58
+	for index in 9:
+		var lean := float(index % 2) * 0.06 - 0.03
+		var panel := _make_box(Vector3(0.08, 1.90, 1.38),
+			Vector3(HIDEOUT_BACK_X + lean, 1.66, -5.62 + float(index) * 1.40), sheet,
+			"FencePanel%d" % index)
+		panel.rotation_degrees = Vector3(0.0, float(index % 2) * 2.0 - 1.0, 0.0)
+		_world_root.add_child(panel)
 
-	var warm_light := OmniLight3D.new()
-	warm_light.name = "ShelterInteriorLight"
-	warm_light.light_color = Color(1.0, 0.58, 0.24)
-	warm_light.light_energy = 3.4
-	warm_light.omni_range = 8.0
-	warm_light.omni_attenuation = 1.4
-	warm_light.shadow_enabled = false
-	warm_light.position = Vector3(SHELTER_WALL_X + 0.75, 1.9, 1.30)
-	_world_root.add_child(warm_light)
+	var post_material := StandardMaterial3D.new()
+	post_material.albedo_color = Color(0.19, 0.20, 0.22)
+	post_material.metallic = 0.7
+	post_material.roughness = 0.5
+	for index in 10:
+		var post := MeshInstance3D.new()
+		var post_mesh := CylinderMesh.new()
+		post_mesh.top_radius = 0.06
+		post_mesh.bottom_radius = 0.075
+		post_mesh.height = 2.70
+		post_mesh.radial_segments = 8
+		post.mesh = post_mesh
+		post.material_override = post_material
+		post.position = Vector3(HIDEOUT_BACK_X + 0.03, 1.35, -6.30 + float(index) * 1.40)
+		post.name = "FencePost%d" % index
+		_world_root.add_child(post)
 
-	_world_root.add_child(_make_box(Vector3(1.50, 0.14, 2.40),
-		Vector3(SHELTER_WALL_X + 0.72, 3.05, 1.30), roof_material, "DoorCanopy"))
+	_world_root.add_child(_make_box(Vector3(0.10, 0.10, 12.9),
+		Vector3(HIDEOUT_BACK_X, 2.62, 0.0), post_material, "FenceTopRail"))
+
+	# Short returns only at the far corners: the near edge stays open so nothing
+	# ever stands between the camera and the courtyard.
+	for edge in [-1.0, 1.0]:
+		_world_root.add_child(_make_box(Vector3(2.20, 2.40, 0.09),
+			Vector3(HIDEOUT_BACK_X + 1.10, 1.20, 6.35 * float(edge)), sheet, "FenceReturn"))
 
 	var sign_label := Label3D.new()
-	sign_label.name = "ShelterSign"
-	sign_label.text = "SHELTER 07"
+	sign_label.name = "HideoutSign"
+	sign_label.text = "HIDEOUT 07"
 	sign_label.font_size = 48
 	sign_label.pixel_size = 0.010
-	sign_label.modulate = Color(0.95, 0.82, 0.52, 1.0)
+	sign_label.modulate = Color(0.96, 0.84, 0.56, 1.0)
 	sign_label.outline_size = 10
 	sign_label.outline_modulate = Color(0.02, 0.02, 0.02, 0.9)
-	sign_label.position = Vector3(SHELTER_WALL_X + 0.08, 3.75, 1.30)
+	sign_label.position = Vector3(HIDEOUT_BACK_X + 0.10, 2.10, 3.90)
 	sign_label.rotation_degrees = Vector3(0.0, 90.0, 0.0)
 	_world_root.add_child(sign_label)
 
-	var slit_material := StandardMaterial3D.new()
-	slit_material.albedo_color = Color(0.05, 0.06, 0.07)
-	slit_material.emission_enabled = true
-	slit_material.emission = Color(0.42, 0.62, 0.86)
-	slit_material.emission_energy_multiplier = 0.7
-	_world_root.add_child(_make_box(Vector3(0.06, 0.32, 1.20),
-		Vector3(SHELTER_WALL_X + 0.02, 3.35, -2.40), slit_material, "ShelterSlitA"))
-	_world_root.add_child(_make_box(Vector3(0.06, 0.32, 1.20),
-		Vector3(SHELTER_WALL_X + 0.02, 3.35, -4.30), slit_material, "ShelterSlitB"))
-
-	var sandbag := StandardMaterial3D.new()
-	sandbag.albedo_color = Color(0.27, 0.26, 0.20)
-	sandbag.roughness = 0.9
+	# One strung line of bulbs keeps the camp readable from the road.
+	var bulb_material := StandardMaterial3D.new()
+	bulb_material.albedo_color = Color(0.35, 0.24, 0.10)
+	bulb_material.emission_enabled = true
+	bulb_material.emission = Color(1.0, 0.70, 0.34)
+	bulb_material.emission_energy_multiplier = 2.6
+	var wire_material := StandardMaterial3D.new()
+	wire_material.albedo_color = Color(0.10, 0.10, 0.11)
+	wire_material.roughness = 0.85
+	var from_point := Vector3(-8.60, 2.95, 1.30)
+	var to_point := Vector3(-4.20, 3.10, -1.10)
+	var previous := from_point
 	for index in 7:
-		var bag := _make_box(Vector3(0.62, 0.34, 0.42),
-			Vector3(SHELTER_WALL_X + 0.55 + float(index % 2) * 0.18, 0.17 + float(index / 2) * 0.30,
-				2.55 + float(index % 3) * 0.48), sandbag, "Sandbag%d" % index)
-		bag.rotation_degrees = Vector3(0.0, float(index) * 11.0, 0.0)
-		_world_root.add_child(bag)
+		var t := (float(index) + 0.5) / 7.0
+		var point := from_point.lerp(to_point, t) + Vector3(0.0, -0.28 * sin(PI * t), 0.0)
+		var bulb := MeshInstance3D.new()
+		var bulb_mesh := SphereMesh.new()
+		bulb_mesh.radius = 0.055
+		bulb_mesh.height = 0.11
+		bulb_mesh.radial_segments = 6
+		bulb_mesh.rings = 4
+		bulb.mesh = bulb_mesh
+		bulb.material_override = bulb_material
+		bulb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		bulb.position = point
+		bulb.name = "StringBulb%d" % index
+		_world_root.add_child(bulb)
+		if index > 0:
+			var span := previous.distance_to(point)
+			var wire := _make_box(Vector3(0.018, 0.018, span), (previous + point) * 0.5,
+				wire_material, "StringWire%d" % index)
+			wire.look_at_from_position((previous + point) * 0.5, point, Vector3.UP)
+			_world_root.add_child(wire)
+		previous = point
+
+
+func _build_hideout_props() -> void:
+	var placements: Array[Dictionary] = [
+		{"path": MODEL_CARAVAN, "pos": Vector3(-6.7, 0.0, -2.0), "yaw": 14.0,
+			"fallback": Vector3(4.6, 2.3, 2.1)},
+		{"path": MODEL_FIRE_BARREL, "pos": FIRE_POSITION, "yaw": 0.0,
+			"fallback": Vector3(0.76, 1.05, 0.76)},
+		{"path": MODEL_WORKBENCH, "pos": Vector3(-7.4, 0.0, 1.45), "yaw": -28.0,
+			"fallback": Vector3(2.2, 1.55, 0.95)},
+		{"path": MODEL_BARRELS, "pos": Vector3(-4.4, 0.0, 1.85), "yaw": 24.0,
+			"fallback": Vector3(1.9, 1.15, 1.3)},
+		{"path": MODEL_BARRELS, "pos": Vector3(-8.8, 0.0, -0.2), "yaw": -58.0,
+			"fallback": Vector3(1.9, 1.15, 1.3)},
+	]
+	for index in placements.size():
+		var entry: Dictionary = placements[index]
+		var anchor := Node3D.new()
+		anchor.name = "HideoutProp%d" % index
+		anchor.position = entry["pos"] as Vector3
+		anchor.rotation_degrees = Vector3(0.0, float(entry["yaw"]), 0.0)
+		_world_root.add_child(anchor)
+		var model := _instantiate_glb(String(entry["path"]))
+		if model == null:
+			model = _hideout_placeholder(entry["fallback"] as Vector3, index)
+		if model != null:
+			anchor.add_child(model)
+
+
+func _instantiate_glb(path: String) -> Node3D:
+	if path.is_empty() or not ResourceLoader.exists(path):
+		return null
+	var resource: Resource = load(path)
+	if resource == null:
+		return null
+	var scene := resource as PackedScene
+	if scene == null:
+		return null
+	var instance: Node = scene.instantiate()
+	if instance is Node3D:
+		return instance as Node3D
+	if instance != null:
+		instance.queue_free()
+	return null
+
+
+## Dev stand-in so the courtyard still reads when the .glb files are missing.
+func _hideout_placeholder(size: Vector3, index: int) -> Node3D:
+	var root := Node3D.new()
+	root.name = "HideoutPlaceholder%d" % index
+	var material := StandardMaterial3D.new()
+	material.albedo_color = Color(0.20, 0.17, 0.14)
+	material.roughness = 0.74
+	root.add_child(_make_box(size, Vector3(0.0, size.y * 0.5, 0.0), material, "Body"))
+	if index == 0 or index == 1:
+		var glow := StandardMaterial3D.new()
+		glow.albedo_color = Color(0.30, 0.18, 0.06)
+		glow.emission_enabled = true
+		glow.emission = Color(1.0, 0.62, 0.24)
+		glow.emission_energy_multiplier = 2.0
+		root.add_child(_make_box(Vector3(size.x * 0.45, size.y * 0.18, 0.06),
+			Vector3(0.0, size.y * 0.62, size.z * 0.5), glow, "Window"))
+	return root
+
+
+func _build_hideout_lights() -> void:
+	_fire_light = OmniLight3D.new()
+	_fire_light.name = "FireBarrelLight"
+	_fire_light.light_color = Color(1.0, 0.52, 0.20)
+	_fire_light.light_energy = FIRE_LIGHT_ENERGY
+	_fire_light.omni_range = FIRE_LIGHT_RANGE
+	_fire_light.omni_attenuation = 1.25
+	_fire_light.shadow_enabled = false
+	_fire_light.position = FIRE_POSITION + Vector3(0.0, 1.15, 0.0)
+	_world_root.add_child(_fire_light)
+
+	_caravan_light = OmniLight3D.new()
+	_caravan_light.name = "CaravanWindowLight"
+	_caravan_light.light_color = Color(1.0, 0.66, 0.32)
+	_caravan_light.light_energy = 2.2
+	_caravan_light.omni_range = 7.5
+	_caravan_light.omni_attenuation = 1.45
+	_caravan_light.shadow_enabled = false
+	_caravan_light.position = Vector3(-6.7, 1.55, -0.62)
+	_world_root.add_child(_caravan_light)
+
+	# Gate floodlight: the 4-tier barricade texture has to read from the road.
+	var housing := StandardMaterial3D.new()
+	housing.albedo_color = Color(0.11, 0.12, 0.13)
+	housing.metallic = 0.7
+	housing.roughness = 0.45
+	_world_root.add_child(_make_box(Vector3(0.14, 1.50, 0.14),
+		Vector3(BARRICADE_X - 0.08, 3.45, 0.20), housing, "GateLightMast"))
+	_world_root.add_child(_make_box(Vector3(0.52, 0.24, 0.44),
+		Vector3(BARRICADE_X + 0.06, 4.20, 0.20), housing, "GateLightHousing"))
+	var lens := StandardMaterial3D.new()
+	lens.albedo_color = Color(0.30, 0.25, 0.14)
+	lens.emission_enabled = true
+	lens.emission = Color(1.0, 0.86, 0.62)
+	lens.emission_energy_multiplier = 3.0
+	_world_root.add_child(_make_box(Vector3(0.10, 0.17, 0.34),
+		Vector3(BARRICADE_X + 0.34, 4.19, 0.20), lens, "GateLightLens"))
+
+	_gate_light = SpotLight3D.new()
+	_gate_light.name = "GateFloodlight"
+	_gate_light.light_color = Color(1.0, 0.88, 0.66)
+	_gate_light.light_energy = 4.2
+	_gate_light.spot_range = 15.0
+	_gate_light.spot_angle = 58.0
+	_gate_light.spot_angle_attenuation = 1.15
+	_gate_light.spot_attenuation = 0.9
+	_gate_light.shadow_enabled = true
+	_world_root.add_child(_gate_light)
+	_gate_light.position = Vector3(BARRICADE_X, 4.2, 0.2)
+	_gate_light.look_at(Vector3(BARRICADE_X + 1.7, 0.85, 0.2), Vector3.UP)
+
+	var fill := OmniLight3D.new()
+	fill.name = "HideoutFill"
+	fill.light_color = Color(1.0, 0.70, 0.42)
+	fill.light_energy = 1.15
+	fill.omni_range = 11.0
+	fill.omni_attenuation = 1.7
+	fill.shadow_enabled = false
+	fill.position = Vector3(-6.4, 3.30, 0.90)
+	_world_root.add_child(fill)
+
+
+func _build_fire_fx() -> void:
+	_flames.clear()
+	for index in 3:
+		var flame := MeshInstance3D.new()
+		var sphere := SphereMesh.new()
+		sphere.radius = 0.17
+		sphere.height = 0.34
+		sphere.radial_segments = 10
+		sphere.rings = 6
+		flame.mesh = sphere
+		var material := StandardMaterial3D.new()
+		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		material.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		material.disable_receive_shadows = true
+		material.disable_ambient_light = true
+		material.albedo_color = Color(1.0, 0.55, 0.18, 0.80 - float(index) * 0.16)
+		flame.material_override = material
+		flame.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		flame.position = FIRE_POSITION + Vector3(float(index - 1) * 0.07, 1.02, 0.0)
+		flame.scale = Vector3(0.90 - float(index) * 0.16, 1.90 - float(index) * 0.35,
+			0.90 - float(index) * 0.16)
+		flame.name = "Flame%d" % index
+		_world_root.add_child(flame)
+		_flames.append(flame)
+
+	_embers.clear()
+	for index in EMBER_COUNT:
+		var ember := MeshInstance3D.new()
+		var spark := SphereMesh.new()
+		spark.radius = 0.026
+		spark.height = 0.052
+		spark.radial_segments = 6
+		spark.rings = 3
+		ember.mesh = spark
+		var ember_material := StandardMaterial3D.new()
+		ember_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		ember_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		ember_material.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		ember_material.disable_receive_shadows = true
+		ember_material.disable_ambient_light = true
+		ember_material.albedo_color = Color(1.0, 0.58, 0.18, 0.9)
+		ember.material_override = ember_material
+		ember.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		ember.name = "FireEmber%d" % index
+		_world_root.add_child(ember)
+		var entry := {
+			"node": ember,
+			"material": ember_material,
+			"velocity": Vector3.ZERO,
+			"life": 0.0,
+			"duration": 1.0,
+			"scale": 1.0,
+		}
+		_embers.append(entry)
+		_respawn_ember(entry)
+		entry["life"] = randf_range(0.0, float(entry["duration"]))
+
+
+func _respawn_ember(ember: Dictionary) -> void:
+	var node: MeshInstance3D = ember["node"] as MeshInstance3D
+	if node == null or not is_instance_valid(node):
+		return
+	node.position = FIRE_POSITION + Vector3(randf_range(-0.22, 0.22), 0.92,
+		randf_range(-0.22, 0.22))
+	ember["velocity"] = Vector3(randf_range(-0.34, 0.34), randf_range(0.95, 1.95),
+		randf_range(-0.34, 0.34))
+	ember["duration"] = randf_range(0.9, 1.9)
+	ember["life"] = 0.0
+	ember["scale"] = randf_range(0.55, 1.30)
+
+
+func _update_fire_fx(delta: float) -> void:
+	for ember in _embers:
+		var node: MeshInstance3D = ember["node"] as MeshInstance3D
+		if node == null or not is_instance_valid(node):
+			continue
+		var duration := maxf(float(ember["duration"]), 0.05)
+		var life := float(ember["life"]) + delta
+		if life >= duration:
+			_respawn_ember(ember)
+			continue
+		ember["life"] = life
+		var velocity: Vector3 = ember["velocity"]
+		velocity.y += 0.55 * delta
+		velocity.x += sin(_clock * 3.1 + life * 5.0) * 0.30 * delta
+		ember["velocity"] = velocity
+		node.position += velocity * delta
+		var fade := clampf(life / duration, 0.0, 1.0)
+		var material: StandardMaterial3D = ember["material"] as StandardMaterial3D
+		if material != null:
+			material.albedo_color = Color(1.0, 0.62 - 0.30 * fade, 0.18, (1.0 - fade) * 0.95)
+		node.scale = Vector3.ONE * (float(ember["scale"]) * (1.0 - 0.55 * fade))
+
+	for index in _flames.size():
+		var flame: MeshInstance3D = _flames[index]
+		if flame == null or not is_instance_valid(flame):
+			continue
+		var phase := float(index) * 2.1
+		var wobble := sin(_clock * 9.5 + phase) * 0.5 + sin(_clock * 23.7 + phase * 1.7) * 0.5
+		flame.position = FIRE_POSITION + Vector3(float(index - 1) * 0.07 + 0.05 * wobble,
+			1.02 + 0.09 * wobble, 0.03 * wobble)
+		flame.scale = Vector3(0.86 - float(index) * 0.15,
+			1.85 - float(index) * 0.32 + 0.32 * wobble, 0.86 - float(index) * 0.15)
 
 
 func _build_ruins() -> void:
@@ -442,10 +752,12 @@ func _build_streetlamps() -> void:
 	metal.metallic = 0.75
 	metal.roughness = 0.45
 
+	# Brighter pools so the horde and the wet asphalt never vanish in the dark.
 	var lamps := [
-		{"x": -6.4, "z": -3.35, "tilt": 9.0, "energy": 3.2, "broken": false},
-		{"x": 2.2, "z": -3.35, "tilt": -6.0, "energy": 2.6, "broken": false},
-		{"x": 10.2, "z": -3.35, "tilt": 5.0, "energy": 1.4, "broken": true},
+		{"x": 0.9, "z": -3.45, "tilt": 8.0, "yaw": 180.0, "energy": 4.5, "broken": false},
+		{"x": 6.2, "z": -3.45, "tilt": -6.0, "yaw": 180.0, "energy": 4.5, "broken": false},
+		{"x": 11.4, "z": -3.45, "tilt": 5.0, "yaw": 180.0, "energy": 4.5, "broken": true},
+		{"x": 15.2, "z": 3.45, "tilt": -4.0, "yaw": 0.0, "energy": 4.5, "broken": false},
 	]
 
 	for index in lamps.size():
@@ -453,6 +765,7 @@ func _build_streetlamps() -> void:
 		var x := float(entry["x"])
 		var z := float(entry["z"])
 		var tilt := float(entry["tilt"])
+		var yaw := float(entry["yaw"])
 
 		var pole := MeshInstance3D.new()
 		var pole_mesh := CylinderMesh.new()
@@ -467,8 +780,9 @@ func _build_streetlamps() -> void:
 		pole.name = "LampPole%d" % index
 		_world_root.add_child(pole)
 
+		var arm_sign := -1.0 if z < 0.0 else 1.0
 		var head := _make_box(Vector3(1.0, 0.12, 0.26),
-			Vector3(x + 0.42, 4.82, z), metal, "LampHead%d" % index)
+			Vector3(x + 0.42, 4.82, z + 0.10 * arm_sign), metal, "LampHead%d" % index)
 		head.rotation_degrees = Vector3(0.0, 0.0, tilt)
 		_world_root.add_child(head)
 
@@ -485,18 +799,18 @@ func _build_streetlamps() -> void:
 		bulb_material.emission = Color(1.0, 0.72, 0.38)
 		bulb_material.emission_energy_multiplier = 2.4
 		bulb.material_override = bulb_material
-		bulb.position = Vector3(x + 0.86, 4.74, z)
+		bulb.position = Vector3(x + 0.86, 4.74, z + 0.10 * arm_sign)
 		bulb.name = "LampBulb%d" % index
 		_world_root.add_child(bulb)
 
 		var spot := SpotLight3D.new()
 		spot.name = "LampSpot%d" % index
-		spot.position = Vector3(x + 0.86, 4.70, z + 0.25)
-		spot.rotation_degrees = Vector3(-62.0, 0.0, 0.0)
+		spot.position = Vector3(x + 0.86, 4.70, z + 0.10 * arm_sign)
+		spot.rotation_degrees = Vector3(-58.0, yaw, 0.0)
 		spot.light_color = Color(1.0, 0.72, 0.38)
 		spot.light_energy = float(entry["energy"])
-		spot.spot_range = 12.0
-		spot.spot_angle = 45.0
+		spot.spot_range = 17.0
+		spot.spot_angle = 52.0
 		spot.spot_angle_attenuation = 1.25
 		spot.spot_attenuation = 1.1
 		spot.shadow_enabled = false
@@ -510,17 +824,17 @@ func _build_streetlamps() -> void:
 
 		var pool := MeshInstance3D.new()
 		var pool_mesh := PlaneMesh.new()
-		pool_mesh.size = Vector2(3.0, 3.0)
+		pool_mesh.size = Vector2(3.4, 3.4)
 		pool.mesh = pool_mesh
 		var pool_material := StandardMaterial3D.new()
 		pool_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		pool_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		pool_material.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-		pool_material.albedo_color = Color(1.0, 0.68, 0.32, 0.10)
+		pool_material.albedo_color = Color(1.0, 0.68, 0.32, 0.12)
 		pool_material.disable_receive_shadows = true
 		pool.material_override = pool_material
 		pool.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		pool.position = Vector3(x + 1.4, 0.02, z + 1.6)
+		pool.position = Vector3(x + 1.4, 0.02, z - 1.6 * arm_sign)
 		pool.name = "LampPool%d" % index
 		_world_root.add_child(pool)
 
@@ -545,55 +859,21 @@ func _build_skyline() -> void:
 	_world_root.add_child(backdrop)
 
 
-func _build_foreground() -> void:
-	var body_material := StandardMaterial3D.new()
-	body_material.albedo_color = Color(0.13, 0.15, 0.16)
-	body_material.metallic = 0.55
-	body_material.roughness = 0.45
-	var wreck := Node3D.new()
-	wreck.name = "WreckedCar"
-	wreck.position = Vector3(7.6, 0.0, 3.6)
-	wreck.rotation_degrees = Vector3(0.0, 14.0, 0.0)
-	_world_root.add_child(wreck)
-	wreck.add_child(_make_box(Vector3(3.40, 0.72, 1.55), Vector3(0.0, 0.58, 0.0),
-		body_material, "Body"))
-	wreck.add_child(_make_box(Vector3(1.70, 0.60, 1.40), Vector3(-0.20, 1.18, 0.0),
-		body_material, "Cabin"))
-	var glass := StandardMaterial3D.new()
-	glass.albedo_color = Color(0.08, 0.12, 0.16, 0.7)
-	glass.roughness = 0.12
-	glass.metallic = 0.4
-	var glass_pane := _make_box(Vector3(0.05, 0.42, 1.25), Vector3(0.62, 1.20, 0.0),
-		glass, "BrokenGlass")
-	wreck.add_child(glass_pane)
-
-	var tyre := StandardMaterial3D.new()
-	tyre.albedo_color = Color(0.07, 0.07, 0.08)
-	tyre.roughness = 0.9
-	for wheel_index in 4:
-		var wheel := MeshInstance3D.new()
-		var wheel_mesh := CylinderMesh.new()
-		wheel_mesh.top_radius = 0.32
-		wheel_mesh.bottom_radius = 0.32
-		wheel_mesh.height = 0.18
-		wheel_mesh.radial_segments = 12
-		wheel.mesh = wheel_mesh
-		wheel.material_override = tyre
-		wheel.position = Vector3(-1.05 + float(wheel_index % 2) * 2.1, 0.32,
-			-0.82 if wheel_index < 2 else 0.82)
-		wheel.rotation_degrees = Vector3(0.0, 0.0, 90.0)
-		wreck.add_child(wheel)
-
+func _build_street_details() -> void:
+	# Nothing tall or wide lives in the foreground any more: only low kerb
+	# clutter outside the walking lane so the horde path stays fully clear.
 	var debris_material := StandardMaterial3D.new()
 	debris_material.albedo_color = Color(0.17, 0.18, 0.17)
 	debris_material.roughness = 0.9
-	for index in 9:
-		var debris := _make_box(Vector3(0.30 + float(index % 4) * 0.16, 0.16,
-			0.24 + float(index % 3) * 0.12),
-			Vector3(-2.0 + float(index) * 1.9, 0.08, 3.1 - float(index % 3) * 0.35),
-			debris_material, "Debris%d" % index)
-		debris.rotation_degrees = Vector3(0.0, float(index) * 27.0, 0.0)
-		_world_root.add_child(debris)
+	var spots := [
+		Vector3(1.4, 0.08, -3.35), Vector3(3.8, 0.08, 3.30), Vector3(6.6, 0.08, -3.45),
+		Vector3(9.8, 0.08, 3.35), Vector3(12.6, 0.08, -3.40), Vector3(15.4, 0.08, 3.30),
+	]
+	for index in spots.size():
+		var chunk := _make_box(Vector3(0.42 + float(index % 3) * 0.24, 0.13 + float(index % 2) * 0.08,
+			0.34), spots[index], debris_material, "KerbDebris%d" % index)
+		chunk.rotation_degrees = Vector3(0.0, float(index) * 37.0, 0.0)
+		_world_root.add_child(chunk)
 
 
 func _build_vfx() -> void:
@@ -703,65 +983,62 @@ func _update_aim() -> void:
 	var ray := normal.normalized()
 	if ray.length_squared() < 0.000001:
 		return
-	var hit := Vector3(2.0, AIM_PLANE_Y, 0.0)
-	if _pick_zombie_aim(origin, ray):
+	var muzzle := Vector3(PLAYER_X, AIM_PLANE_Y, 0.0)
+	if _player.has_method("get_muzzle_pos"):
+		muzzle = _player.get_muzzle_pos()
+	var hit := Vector3(muzzle.x + 6.0, muzzle.y, 0.0)
+	if _pick_zombie_head_screen(mouse):
+		# Cursor is over a skull: shoot exactly at that skull.
 		hit = _aim_pick
-	elif absf(ray.y) > 0.0001:
-		var distance := (AIM_PLANE_Y - origin.y) / ray.y
-		if distance > 0.0:
-			hit = origin + ray * distance
-		hit.y = AIM_PLANE_Y
-	hit.x = clampf(hit.x, BARRICADE_X - 0.5, SPAWN_X + 6.0)
-	hit.z = clampf(hit.z, LANE_MIN_Z - 3.5, LANE_MAX_Z + 3.5)
+	else:
+		# Otherwise stay on the level muzzle plane so the bullet runs the
+		# corridor flat instead of diving at the road surface.
+		if absf(ray.y) > 0.0001:
+			var distance := (muzzle.y - origin.y) / ray.y
+			if distance > 0.0:
+				hit = origin + ray * distance
+		hit.y = muzzle.y
+	hit.x = clampf(hit.x, AIM_MIN_X, SPAWN_X + 6.0)
+	hit.z = clampf(hit.z, LANE_MIN_Z - 3.0, LANE_MAX_Z + 3.0)
 	_aim_world = hit
 	_player.set_aim_world_pos(hit)
 
 
-## Casts the mouse ray against live zombies: head spheres first so a shot aimed
-## at the skull lands on the skull, then the torso spheres.
-func _pick_zombie_aim(origin: Vector3, ray: Vector3) -> bool:
-	for head_pass in [true, false]:
-		var best := INF
-		var best_point := Vector3.ZERO
-		var found := false
-		for zombie in _zombies:
-			if zombie == null or not is_instance_valid(zombie) or not zombie.is_alive:
-				continue
-			var center: Vector3 = zombie.get_body_world_pos()
-			var radius: float = zombie.get_body_radius()
-			if bool(head_pass):
-				center = zombie.get_head_world_pos()
-				radius = zombie.get_head_radius()
-			var dist := _ray_sphere_distance(origin, ray, center, radius)
-			if dist < 0.0 or dist >= best:
-				continue
-			# Land a hair inside the sphere so floating point cannot push the
-			# picked point back outside the hit volume.
-			best = dist
-			best_point = origin + ray * (dist + minf(radius * 0.05, 0.02))
-			found = true
-		if found:
-			_aim_pick = best_point
-			return true
-	return false
-
-
-func _ray_sphere_distance(origin: Vector3, ray: Vector3, center: Vector3, radius: float) -> float:
-	var to_center := center - origin
-	var along := to_center.dot(ray)
-	if along < 0.0:
-		return -1.0
-	var perp_sq := to_center.length_squared() - along * along
-	var radius_sq := radius * radius
-	if perp_sq > radius_sq:
-		return -1.0
-	return maxf(0.0, along - sqrt(maxf(radius_sq - perp_sq, 0.0)))
+## Screen-space head pick: while the cursor sits inside a zombie's projected
+## head circle the shot is taken straight at the skull, and the street keeps
+## its level corridor everywhere else.
+func _pick_zombie_head_screen(mouse: Vector2) -> bool:
+	var best := INF
+	var best_point := Vector3.ZERO
+	var found := false
+	for zombie in _zombies:
+		if zombie == null or not is_instance_valid(zombie) or not zombie.is_alive:
+			continue
+		var head: Vector3 = zombie.get_head_world_pos()
+		if head.x <= AIM_MIN_X or _camera.is_position_behind(head):
+			continue
+		var radius: float = zombie.get_head_radius()
+		var center_px := _camera.unproject_position(head)
+		var radius_px := 7.0
+		if not _camera.is_position_behind(head + Vector3.UP * radius):
+			radius_px = maxf(center_px.distance_to(
+				_camera.unproject_position(head + Vector3.UP * radius)) * 1.15, 7.0)
+		var offset := center_px.distance_to(mouse)
+		if offset > radius_px or offset >= best:
+			continue
+		best = offset
+		best_point = head
+		found = true
+	if found:
+		_aim_pick = best_point
+	return found
 
 
 func _update_camera() -> void:
 	if _camera == null or _vfx == null:
 		return
 	_camera.position = CAMERA_POSITION + _vfx.get_shake_offset()
+	_camera.look_at(CAMERA_TARGET, Vector3.UP)
 
 
 func _update_lamp_flicker() -> void:
@@ -775,6 +1052,14 @@ func _update_lamp_flicker() -> void:
 			light.light_energy = base * (0.35 + 0.65 * wave)
 		else:
 			light.light_energy = base
+
+	if _fire_light != null and is_instance_valid(_fire_light):
+		var flicker := 0.84 + 0.11 * sin(_clock * 11.3) + 0.05 * sin(_clock * 27.7 + 1.1)
+		_fire_light.light_energy = FIRE_LIGHT_ENERGY * clampf(flicker, 0.55, 1.12)
+	if _caravan_light != null and is_instance_valid(_caravan_light):
+		_caravan_light.light_energy = 2.2 * (0.96 + 0.04 * sin(_clock * 1.7))
+	if _gate_light != null and is_instance_valid(_gate_light):
+		_gate_light.light_energy = 4.2 * (0.99 + 0.01 * sin(_clock * 5.1))
 
 
 func _tick_actors(delta: float) -> void:
@@ -809,7 +1094,7 @@ func _tick_projectiles(delta: float) -> void:
 		var projectile := _projectiles[index]
 		var finished := true
 		if projectile != null and is_instance_valid(projectile):
-			finished = projectile.tick_projectile(delta, _zombies, _barricade)
+			finished = projectile.tick_projectile(delta, _zombies, _barricade, _camera)
 		if finished:
 			if projectile != null and is_instance_valid(projectile):
 				projectile.queue_free()
@@ -1367,6 +1652,11 @@ func _teardown() -> void:
 	_zombies.clear()
 	_projectiles.clear()
 	_lamp_lights.clear()
+	_flames.clear()
+	_embers.clear()
+	_fire_light = null
+	_caravan_light = null
+	_gate_light = null
 	_world_root = null
 	_actor_root = null
 	_zombie_root = null

@@ -1,9 +1,12 @@
 class_name Barricade
 extends Node3D
 
-## Real 3D four-tier street barricade built from meshes textured with the
-## Gemini Neon surface maps: timber planks and sandbags, bolted steel slabs,
-## razor-wire coils and an electrified bunker bulkhead. No flat 2D boxes.
+## Real 3D four-tier KAPI gate at `GameData.BARRICADE_X` (-1.2), built from
+## meshes textured with the Gemini Neon surface maps: timber planks and sandbags,
+## bolted steel slabs, razor-wire coils and an electrified bunker bulkhead. The
+## gate is framed by hinge/handle hardware, a warm overhead gate lamp and the
+## hideout perimeter fence posts on both Z edges. Albedo tints are kept mid-light
+## with moderate roughness so the textures stay readable under the night lights.
 
 signal damaged(current_hp: float, max_hp: float, hit_pos: Vector3)
 signal destroyed()
@@ -11,6 +14,7 @@ signal thorns_triggered(attacker: Node, damage: float, stun_duration: float)
 
 const SPAN_Z := 2.8
 const WALL_HEIGHT := 1.78
+const FENCE_EDGE_Z := SPAN_Z + 0.95
 const WOOD_TEXTURE := "res://assets/textures/tex_wood_steel.jpg"
 const BUNKER_TEXTURE := "res://assets/textures/tex_bunker_wall.jpg"
 
@@ -94,12 +98,12 @@ func _rebuild() -> void:
 	_shock_light = null
 	_shock_material = null
 
-	_wood_material = _make_material(WOOD_TEXTURE, Vector2(2.4, 1.2), Color(0.62, 0.50, 0.38), 0.0, 0.85)
-	_steel_material = _make_material(BUNKER_TEXTURE, Vector2(1.6, 1.0), Color(0.56, 0.60, 0.66), 0.72, 0.44)
-	_concrete_material = _make_material(BUNKER_TEXTURE, Vector2(2.4, 1.4), Color(0.56, 0.57, 0.56), 0.08, 0.92)
-	_sandbag_material = _make_material(WOOD_TEXTURE, Vector2(1.0, 1.0), Color(0.50, 0.43, 0.31), 0.0, 1.0)
-	_wire_material = _make_material("", Vector2.ONE, Color(0.44, 0.46, 0.49), 0.92, 0.34)
-	_rivet_material = _make_material("", Vector2.ONE, Color(0.74, 0.77, 0.80), 0.95, 0.28)
+	_wood_material = _make_material(WOOD_TEXTURE, Vector2(2.4, 1.2), Color(0.78, 0.62, 0.44), 0.0, 0.62)
+	_steel_material = _make_material(BUNKER_TEXTURE, Vector2(1.6, 1.0), Color(0.74, 0.78, 0.84), 0.55, 0.38)
+	_concrete_material = _make_material(BUNKER_TEXTURE, Vector2(2.4, 1.4), Color(0.76, 0.76, 0.74), 0.08, 0.70)
+	_sandbag_material = _make_material(WOOD_TEXTURE, Vector2(1.0, 1.0), Color(0.70, 0.60, 0.44), 0.0, 0.84)
+	_wire_material = _make_material("", Vector2.ONE, Color(0.72, 0.75, 0.80), 0.85, 0.32)
+	_rivet_material = _make_material("", Vector2.ONE, Color(0.90, 0.92, 0.95), 0.90, 0.24)
 
 	match tier:
 		0:
@@ -110,6 +114,44 @@ func _rebuild() -> void:
 			_build_razor()
 		_:
 			_build_bunker()
+
+	_build_gate_frame()
+	_build_hideout_fence()
+
+
+func _build_gate_frame() -> void:
+	var edge := SPAN_Z + 0.18
+	for side in [-1.0, 1.0]:
+		_add_box(Vector3(0.38, 2.44, 0.30), Vector3(0.02, 1.22, edge * side), _concrete_material)
+		_add_box(Vector3(0.46, 0.20, 0.38), Vector3(0.02, 2.44, edge * side), _steel_material)
+	_add_box(Vector3(0.40, 0.30, edge * 2.0 + 0.44), Vector3(0.02, 2.48, 0.0), _steel_material)
+	for hinge_y in [0.72, 1.68]:
+		_add_box(Vector3(0.24, 0.16, 0.32), Vector3(0.26, float(hinge_y), -edge + 0.12), _rivet_material)
+	_add_box(Vector3(0.10, 0.46, 0.10), Vector3(0.32, 1.05, edge - 0.18), _rivet_material)
+	_add_box(Vector3(0.16, 0.10, 0.16), Vector3(0.32, 1.05, edge - 0.18), _rivet_material)
+
+	_add_box(Vector3(0.18, 0.14, 0.46), Vector3(0.36, 2.68, 0.0), _make_emissive_material(Color(1.0, 0.90, 0.70), 2.6))
+	var lamp := OmniLight3D.new()
+	lamp.name = "GateLamp"
+	lamp.position = Vector3(0.46, 2.64, 0.0)
+	lamp.light_color = Color(1.0, 0.88, 0.68)
+	lamp.light_energy = 2.8
+	lamp.omni_range = 9.0
+	lamp.omni_attenuation = 1.25
+	lamp.shadow_enabled = false
+	_body.add_child(lamp)
+
+
+func _build_hideout_fence() -> void:
+	var rail_span := (FENCE_EDGE_Z - 0.68) * 2.0
+	for side in [-1.0, 1.0]:
+		var s: float = float(side)
+		var z: float = FENCE_EDGE_Z * s
+		_add_box(Vector3(0.26, 2.90, 0.26), Vector3(-0.34, 1.45, z), _steel_material)
+		_add_box(Vector3(0.32, 0.12, 0.32), Vector3(-0.34, 2.92, z), _rivet_material)
+		_add_box(Vector3(0.14, 0.14, 1.32), Vector3(-0.34, 2.36, z - 0.68 * s), _steel_material)
+	for rail_y in [2.52, 1.88, 1.24]:
+		_add_box(Vector3(0.06, 0.06, rail_span), Vector3(-0.34, float(rail_y), 0.0), _wire_material)
 
 
 func _build_timber() -> void:

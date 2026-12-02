@@ -2,9 +2,11 @@ class_name Player
 extends Node3D
 
 ## 3D side-view survivor. The body is the shaded transparent Sprite3D cutout of
-## the Gemini Neon player art with a soft contact shadow, a real SpotLight3D
-## flashlight that follows the aim, and a glowing red laser cylinder when the
-## Laser Sight attachment is installed.
+## `player_base.png` (barrel-free) with a soft contact shadow, a real SpotLight3D
+## flashlight that follows the aim, and the active Blender GLB weapon mounted on
+## a `WeaponPivot` at shoulder/hand height. The pivot swings smoothly toward the
+## cursor, kicks back on every shot, and `get_muzzle_pos()` resolves the exact
+## world-space barrel tip of the rotated model.
 
 signal weapon_fired(weapon_id: String, origin: Vector3, dir: Vector3, stats: Dictionary)
 signal melee_swung(origin: Vector3, range_m: float, damage: float)
@@ -13,16 +15,24 @@ signal reload_finished()
 signal dry_fired()
 signal weapon_swapped(slot_index: int, weapon_id: String)
 
-const SPRITE_PATH := "res://assets/sprites/player.png"
+const SPRITE_PATH := "res://assets/sprites/player_base.png"
+const SPRITE_FALLBACK_PATH := "res://assets/sprites/player.png"
 const SPRITE_WORLD_HEIGHT := 1.85
+const WEAPON_MODEL_PATTERN := "res://assets/models/wpn_%s.glb"
+const WEAPON_MODEL_SCALE := 1.22
+const WEAPON_PIVOT_POS := Vector3(0.24, 1.28, 0.16)
+const WEAPON_TURN_SPEED := 13.0
+const RECOIL_PUSH := 0.055
+const RECOIL_TILT_DEG := 5.5
 const MOVE_SPEED := 3.2
 const MOVE_ACCEL := 16.0
 const MELEE_RANGE := 1.7
 const MELEE_DAMAGE := 55.0
 const MELEE_COOLDOWN := 0.55
-const MUZZLE_HEIGHT := 1.30
+const MUZZLE_HEIGHT := 1.28
 const EYE_HEIGHT := 1.45
 const AIM_FALLBACK := Vector3(6.0, 1.1, 0.0)
+const AIM_LINE_RANGE := 18.0
 
 var weapon_id: String = "pistol"
 var stats: Dictionary = {}
@@ -38,10 +48,11 @@ var moving: bool = false
 var _ready_built: bool = false
 var _sprite: Sprite3D = null
 var _shadow: Node3D = null
-var _grip: Node3D = null
-var _gun_body: MeshInstance3D = null
-var _gun_barrel: MeshInstance3D = null
+var _weapon_pivot: Node3D = null
+var _weapon_model: Node3D = null
+var _muzzle_length: float = 0.42
 var _flashlight: SpotLight3D = null
+var _aim_line: MeshInstance3D = null
 var _laser_mesh: MeshInstance3D = null
 var _laser_dot: MeshInstance3D = null
 var _muzzle_light: OmniLight3D = null
@@ -69,9 +80,9 @@ func setup() -> void:
 	_build_sprite()
 	_build_shadow()
 	_build_flashlight()
+	_build_aim_line()
 	_build_laser()
-	_build_grip()
-	_build_muzzle()
+	_build_weapon_pivot()
 	_build_melee_flash()
 	_ready_built = true
 	set_aim_world_pos(AIM_FALLBACK)
@@ -116,12 +127,16 @@ func refresh_weapon() -> void:
 	laser_active = _attachments.has("laser")
 	_suppressed = 1.0 if _attachments.has("flash_hider") else 0.0
 
-	_refresh_gun_look()
+	_refresh_weapon_model()
 	_sync_state()
 
 
 func set_aim_world_pos(world_pos: Vector3) -> void:
 	aim_world_pos = world_pos
+
+
+func get_active_weapon_model_path() -> String:
+	return WEAPON_MODEL_PATTERN % weapon_id
 
 
 func try_fire() -> bool:
@@ -201,15 +216,20 @@ func try_melee() -> bool:
 
 
 func get_muzzle_pos() -> Vector3:
-	var flat := Vector3(aim_world_pos.x - global_position.x, 0.0, aim_world_pos.z - global_position.z)
-	if flat.length_squared() < 0.0001:
-		flat = Vector3.RIGHT
-	flat = flat.normalized()
-	return global_position + Vector3(0.0, MUZZLE_HEIGHT, 0.0) + flat * 0.55
+	if _weapon_pivot == null or not is_instance_valid(_weapon_pivot):
+		var flat_fallback := Vector3(aim_world_pos.x - global_position.x, 0.0, aim_world_pos.z - global_position.z)
+		if flat_fallback.length_squared() < 0.0001:
+			flat_fallback = Vector3.RIGHT
+		return global_position + Vector3(0.0, MUZZLE_HEIGHT, 0.0) + flat_fallback.normalized() * 0.55
+	var local := Vector3(_muzzle_length, 0.0, 0.0)
+	if _weapon_model != null and is_instance_valid(_weapon_model):
+		local += _weapon_model.position
+	return _weapon_pivot.global_transform * local
 
 
 func get_aim_dir() -> Vector3:
-	var dir := aim_world_pos - get_muzzle_pos()
+	var origin := global_position + WEAPON_PIVOT_POS
+	var dir := aim_world_pos - origin
 	if dir.length_squared() < 0.0001:
 		return Vector3.RIGHT
 	return dir.normalized()
@@ -236,6 +256,7 @@ func _process(delta: float) -> void:
 		_tick_movement(delta)
 		_tick_trigger()
 	_tick_bob(delta)
+	_tick_weapon_pivot(delta)
 	_update_aim_visuals()
 
 
@@ -332,16 +353,53 @@ func _tick_bob(delta: float) -> void:
 		_shadow.scale = Vector3(shadow_scale, 1.0, shadow_scale)
 
 
-func _update_aim_visuals() -> void:
-	if _grip == null:
+func _tick_weapon_pivot(delta: float) -> void:
+	if _weapon_pivot == null or not is_instance_valid(_weapon_pivot):
 		return
 	var dir := get_aim_dir()
-	_grip.basis = _basis_along_x(dir)
+	var target := _basis_along_x(dir)
+	if _kick > 0.001:
+		target = target * Basis(Vector3.BACK, deg_to_rad(RECOIL_TILT_DEG * _kick))
+	var current := _weapon_pivot.basis.orthonormalized()
+	var weight := clampf(delta * WEAPON_TURN_SPEED, 0.0, 1.0)
+	var blended := Quaternion(current).slerp(Quaternion(target), weight)
+	_weapon_pivot.basis = Basis(blended).orthonormalized()
+	if _weapon_model != null and is_instance_valid(_weapon_model):
+		_weapon_model.position = Vector3(-RECOIL_PUSH * _kick, 0.0, 0.0)
+	var tip := _muzzle_length + 0.02
+	if _muzzle_light != null:
+		_muzzle_light.position = Vector3(tip, -0.01, 0.0)
+	if _muzzle_flash != null:
+		_muzzle_flash.position = Vector3(tip, 0.0, 0.0)
+
+
+func _update_aim_visuals() -> void:
+	var dir := get_aim_dir()
 	if _sprite != null and is_instance_valid(_sprite):
 		_sprite.flip_h = dir.x < -0.02
 	if _flashlight != null:
 		_flashlight.basis = _basis_facing(dir)
+	_update_aim_line(dir)
 	_update_laser(dir)
+
+
+func _aim_line_end(dir: Vector3) -> Vector3:
+	var start := get_muzzle_pos()
+	var span := start.distance_to(aim_world_pos)
+	var reach := clampf(span + 4.0, 7.0, AIM_LINE_RANGE)
+	var finish := start + dir * reach
+	finish.y = maxf(finish.y, 0.06)
+	return finish
+
+
+func _update_aim_line(dir: Vector3) -> void:
+	if _aim_line == null or not is_instance_valid(_aim_line):
+		return
+	var show := not is_reloading and dir.length_squared() > 0.01
+	_aim_line.visible = show
+	if not show:
+		return
+	_place_beam(_aim_line, get_muzzle_pos(), _aim_line_end(dir))
 
 
 func _update_laser(dir: Vector3) -> void:
@@ -355,25 +413,37 @@ func _update_laser(dir: Vector3) -> void:
 	if not is_inside_tree():
 		return
 	var start := get_muzzle_pos()
-	var finish := aim_world_pos
-	if start.distance_to(finish) < 0.5:
-		finish = start + dir * 14.0
-	var beam_dir := (finish - start).normalized()
-	var length := clampf(start.distance_to(finish), 0.4, 22.0)
+	var finish := _aim_line_end(dir)
+	_place_beam(_laser_mesh, start, finish)
+	_laser_dot.global_position = finish
+
+
+func _place_beam(node: MeshInstance3D, start: Vector3, finish: Vector3) -> void:
+	if node == null or not is_instance_valid(node):
+		return
+	var delta := finish - start
+	var length := delta.length()
+	if length < 0.05:
+		node.visible = false
+		return
+	var beam_dir := delta / length
 	var up := Vector3.UP
 	if absf(beam_dir.dot(up)) > 0.995:
 		up = Vector3.BACK
 	var right := beam_dir.cross(up).normalized()
 	var up2 := right.cross(beam_dir).normalized()
 	var mid := start + beam_dir * (length * 0.5)
-	_laser_mesh.global_transform = Transform3D(Basis(right, beam_dir * length, up2), mid)
-	_laser_dot.global_position = start + beam_dir * length
+	node.global_transform = Transform3D(Basis(right, beam_dir * length, up2), mid)
 
 
 func _build_sprite() -> void:
 	var texture := _load_texture(SPRITE_PATH)
 	if texture == null:
-		push_warning("Player: sprite not found at %s" % SPRITE_PATH)
+		texture = _load_texture(SPRITE_FALLBACK_PATH)
+		if texture != null:
+			push_warning("Player: %s missing, falling back to %s" % [SPRITE_PATH, SPRITE_FALLBACK_PATH])
+	if texture == null:
+		push_warning("Player: no player sprite found")
 		return
 	var sprite := Sprite3D.new()
 	sprite.name = "Body"
@@ -414,6 +484,22 @@ func _build_flashlight() -> void:
 	add_child(_flashlight)
 
 
+func _build_aim_line() -> void:
+	var beam := CylinderMesh.new()
+	beam.top_radius = 0.006
+	beam.bottom_radius = 0.006
+	beam.height = 1.0
+	beam.radial_segments = 6
+	beam.rings = 1
+	_aim_line = MeshInstance3D.new()
+	_aim_line.name = "TacticalAimLine"
+	_aim_line.mesh = beam
+	_aim_line.material_override = _make_aim_line_material()
+	_aim_line.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_aim_line.visible = false
+	add_child(_aim_line)
+
+
 func _build_laser() -> void:
 	var beam := CylinderMesh.new()
 	beam.top_radius = 0.012
@@ -443,32 +529,21 @@ func _build_laser() -> void:
 	add_child(_laser_dot)
 
 
-func _build_grip() -> void:
-	_grip = Node3D.new()
-	_grip.name = "WeaponGrip"
-	_grip.position = Vector3(0.0, 1.28, 0.0)
-	add_child(_grip)
+func _build_weapon_pivot() -> void:
+	_weapon_pivot = Node3D.new()
+	_weapon_pivot.name = "WeaponPivot"
+	_weapon_pivot.position = WEAPON_PIVOT_POS
+	add_child(_weapon_pivot)
 
-	_gun_body = MeshInstance3D.new()
-	_gun_body.name = "Receiver"
-	_grip.add_child(_gun_body)
-
-	_gun_barrel = MeshInstance3D.new()
-	_gun_barrel.name = "Barrel"
-	_gun_barrel.rotation.z = PI * 0.5
-	_grip.add_child(_gun_barrel)
-
-
-func _build_muzzle() -> void:
 	_muzzle_light = OmniLight3D.new()
 	_muzzle_light.name = "MuzzleLight"
-	_muzzle_light.position = Vector3(0.86, 0.0, 0.0)
+	_muzzle_light.position = Vector3(_muzzle_length + 0.02, -0.01, 0.0)
 	_muzzle_light.light_color = Color(1.0, 0.72, 0.35)
 	_muzzle_light.light_energy = 0.0
 	_muzzle_light.omni_range = 3.4
 	_muzzle_light.omni_attenuation = 1.6
 	_muzzle_light.shadow_enabled = false
-	_grip.add_child(_muzzle_light)
+	_weapon_pivot.add_child(_muzzle_light)
 
 	var flash := SphereMesh.new()
 	flash.radius = 0.09
@@ -479,10 +554,10 @@ func _build_muzzle() -> void:
 	_muzzle_flash.name = "MuzzleFlash"
 	_muzzle_flash.mesh = flash
 	_muzzle_flash.material_override = _make_emissive(Color(1.0, 0.72, 0.30), 7.0)
-	_muzzle_flash.position = Vector3(0.84, 0.0, 0.0)
+	_muzzle_flash.position = Vector3(_muzzle_length + 0.02, 0.0, 0.0)
 	_muzzle_flash.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_muzzle_flash.visible = false
-	_grip.add_child(_muzzle_flash)
+	_weapon_pivot.add_child(_muzzle_flash)
 
 
 func _build_melee_flash() -> void:
@@ -497,31 +572,96 @@ func _build_melee_flash() -> void:
 	add_child(_melee_flash)
 
 
-func _refresh_gun_look() -> void:
-	if _gun_body == null or _gun_barrel == null:
+func _refresh_weapon_model() -> void:
+	if _weapon_pivot == null or not is_instance_valid(_weapon_pivot):
 		return
-	var tint: Color = stats.get("color", Color(0.6, 0.6, 0.65))
-	var material := StandardMaterial3D.new()
-	material.albedo_color = tint
-	material.metallic = 0.85
-	material.roughness = 0.35
-	_gun_body.material_override = material
-	_gun_barrel.material_override = material
+	_clear_weapon_model()
+	_muzzle_length = maxf(0.18, float(stats.get("muzzle_length", 0.42)))
 
+	var scene := _load_model_scene(get_active_weapon_model_path())
+	if scene != null:
+		var instance := scene.instantiate()
+		if instance is Node3D:
+			_weapon_model = instance as Node3D
+			_weapon_model.scale = Vector3.ONE * WEAPON_MODEL_SCALE
+		else:
+			instance.free()
+	if _weapon_model == null:
+		_weapon_model = _build_fallback_weapon()
+	_weapon_model.name = "WeaponModel"
+	_weapon_model.position = Vector3.ZERO
+	_weapon_pivot.add_child(_weapon_model)
+
+	if _muzzle_light != null:
+		_muzzle_light.position = Vector3(_muzzle_length + 0.02, -0.01, 0.0)
+	if _muzzle_flash != null:
+		_muzzle_flash.position = Vector3(_muzzle_length + 0.02, 0.0, 0.0)
+	if _weapon_pivot.is_inside_tree():
+		_weapon_pivot.basis = _basis_along_x(get_aim_dir())
+
+
+func _build_fallback_weapon() -> Node3D:
+	var root := Node3D.new()
+	root.name = "FallbackWeapon"
 	var is_rocket := weapon_id == "rpg"
-	var receiver := BoxMesh.new()
-	receiver.size = Vector3(0.78, 0.14, 0.14) if is_rocket else Vector3(0.46, 0.10, 0.12)
-	_gun_body.mesh = receiver
-	_gun_body.position = Vector3(0.30 if is_rocket else 0.26, 0.0, 0.0)
+	var material := StandardMaterial3D.new()
+	material.albedo_color = stats.get("color", Color(0.62, 0.64, 0.68))
+	material.metallic = 0.78
+	material.roughness = 0.38
 
-	var barrel := CylinderMesh.new()
-	barrel.top_radius = 0.055 if is_rocket else 0.028
-	barrel.bottom_radius = 0.055 if is_rocket else 0.028
-	barrel.height = 0.52 if is_rocket else 0.34
-	barrel.radial_segments = 10
-	_gun_barrel.mesh = barrel
-	_gun_barrel.position = Vector3(0.66 if is_rocket else 0.62, 0.0, 0.0)
-	_gun_barrel.rotation.z = PI * 0.5
+	var length := _muzzle_length
+	var receiver_len := clampf(length * 0.48, 0.16, 0.66)
+	var barrel_len := maxf(0.08, length - receiver_len)
+
+	var receiver := MeshInstance3D.new()
+	receiver.name = "Receiver"
+	var box := BoxMesh.new()
+	box.size = Vector3(receiver_len, 0.17 if is_rocket else 0.12, 0.16 if is_rocket else 0.11)
+	receiver.mesh = box
+	receiver.position = Vector3(receiver_len * 0.5, 0.0, 0.0)
+	receiver.material_override = material
+	root.add_child(receiver)
+
+	var barrel := MeshInstance3D.new()
+	barrel.name = "Barrel"
+	var tube := CylinderMesh.new()
+	var radius := 0.058 if is_rocket else 0.026
+	tube.top_radius = radius
+	tube.bottom_radius = radius
+	tube.height = barrel_len
+	tube.radial_segments = 10
+	barrel.mesh = tube
+	barrel.rotation.z = PI * 0.5
+	barrel.position = Vector3(receiver_len + barrel_len * 0.5, 0.0, 0.0)
+	barrel.material_override = material
+	root.add_child(barrel)
+
+	var grip := MeshInstance3D.new()
+	grip.name = "Grip"
+	var grip_box := BoxMesh.new()
+	grip_box.size = Vector3(0.09, 0.18, 0.09)
+	grip.mesh = grip_box
+	grip.position = Vector3(0.02, -0.13, 0.0)
+	grip.material_override = material
+	root.add_child(grip)
+	return root
+
+
+func _clear_weapon_model() -> void:
+	if _weapon_model != null and is_instance_valid(_weapon_model):
+		if _weapon_model.get_parent() != null:
+			_weapon_model.get_parent().remove_child(_weapon_model)
+		_weapon_model.queue_free()
+	_weapon_model = null
+
+
+func _load_model_scene(path: String) -> PackedScene:
+	if path.is_empty() or not ResourceLoader.exists(path):
+		return null
+	var resource: Resource = ResourceLoader.load(path)
+	if resource is PackedScene:
+		return resource as PackedScene
+	return null
 
 
 func _add_disc(parent: Node3D, radius: float, color: Color) -> void:
@@ -550,6 +690,18 @@ func _make_emissive(color: Color, energy: float) -> StandardMaterial3D:
 	material.emission = color
 	material.emission_energy_multiplier = energy
 	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	return material
+
+
+func _make_aim_line_material() -> StandardMaterial3D:
+	var material := StandardMaterial3D.new()
+	material.albedo_color = Color(0.72, 0.92, 1.0, 0.16)
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.emission_enabled = true
+	material.emission = Color(0.55, 0.85, 1.0)
+	material.emission_energy_multiplier = 0.55
+	material.cull_mode = BaseMaterial3D.CULL_DISABLED
 	return material
 
 
@@ -591,10 +743,10 @@ func _clear_rig() -> void:
 		child.queue_free()
 	_sprite = null
 	_shadow = null
-	_grip = null
-	_gun_body = null
-	_gun_barrel = null
+	_weapon_pivot = null
+	_weapon_model = null
 	_flashlight = null
+	_aim_line = null
 	_laser_mesh = null
 	_laser_dot = null
 	_muzzle_light = null
