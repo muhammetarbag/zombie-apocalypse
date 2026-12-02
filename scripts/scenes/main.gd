@@ -1,18 +1,20 @@
 extends Node
 
-## Game flow owner: title screen -> night battle -> shelter workshop -> ...
-## Victory after night 15 (with an endless continuation) and a game over screen
-## when the barricade falls.
+## Game flow owner: title -> night battle -> shelter workshop -> ...
+## Ends the campaign after night 15 with an endless continuation, and offers a
+## snapshot-backed retry when the barricade falls.
 
 const TITLE_BG_JPG := "res://assets/art/bg_title.jpg"
 const TITLE_BG_PNG := "res://assets/art/bg_title.png"
 const NIGHT_BG_JPG := "res://assets/art/bg_night_street.jpg"
-const MAX_WIDTH := 640.0
+const NIGHT_BG_PNG := "res://assets/art/bg_night_street.png"
+const MAX_WIDTH := 660.0
 
-const TEXT_MAIN := Color(0.9, 0.95, 0.99, 1.0)
+const TEXT_MAIN := Color(0.90, 0.95, 0.99, 1.0)
 const TEXT_DIM := Color(0.58, 0.68, 0.76, 1.0)
 const ACCENT := Color(0.98, 0.78, 0.35, 1.0)
-const DANGER := Color(0.95, 0.36, 0.3, 1.0)
+const DANGER := Color(0.95, 0.36, 0.30, 1.0)
+const COLD := Color(0.55, 0.76, 0.92, 1.0)
 
 var _battle: NightBattle = null
 
@@ -26,19 +28,28 @@ func show_title() -> void:
 	var screen := _new_screen(TITLE_BG_JPG)
 	var column := _menu_column(screen)
 
-	_heading(column, "LAST LIGHT", 56, ACCENT)
-	_subheading(column, "THE CITY FELL. ONE STREET IS STILL YOURS.", 14, TEXT_DIM)
+	_heading(column, "ZOMBIE APOCALYPSE", 54, ACCENT)
+	_subheading(column, "THE CITY FELL. ONE STREET IS STILL YOURS.", 13, TEXT_DIM)
+	_spacer(column, 6)
+	_decor_rule(column, ACCENT)
+	_spacer(column, 16)
+	_body(column, "Hold the barricade for %d nights. Scavenge scrap from the dead, "
+		% GameData.CAMPAIGN_DAYS
+		+ "rebuild the shelter between waves and keep the horde outside the door.")
+	_spacer(column, 8)
+
+	var status := _status_line()
+	if not status.is_empty():
+		_subheading(column, status, 12, COLD)
 	_spacer(column, 18)
-	_body(column, "Hold the barricade for %d nights. Scavenge scrap from the dead, " % GameData.CAMPAIGN_DAYS
-		+ "rebuild the shelter between waves and keep the horde outside.")
-	_spacer(column, 22)
 
 	_menu_button(column, "NEW GAME", _start_new_game, true)
 	var continue_button := _menu_button(column, "CONTINUE", _continue_game, false)
 	continue_button.disabled = not GameState.has_save()
 	_menu_button(column, "QUIT", _quit_game, false)
-	_spacer(column, 14)
-	_subheading(column, "MOVE W/S   AIM MOUSE   FIRE LMB   RELOAD R   SWAP Q   MELEE SPACE   PAUSE ESC", 11, TEXT_DIM)
+	_spacer(column, 12)
+	_subheading(column, "W/S MOVE   AIM MOUSE   FIRE LMB   RELOAD R   SWAP Q   MELEE SPACE   PAUSE ESC",
+		10, TEXT_DIM)
 
 
 func show_workshop() -> void:
@@ -88,20 +99,23 @@ func _on_shelter_fallen() -> void:
 	_show_game_over()
 
 
-func _show_victory(kills: int, headshots: int, scrap_earned: int, show_last_stand: bool = true) -> void:
+func _show_victory(kills: int, headshots: int, scrap_earned: int,
+		show_last_stand: bool = true) -> void:
 	_clear_screen()
 	var screen := _new_screen(TITLE_BG_JPG)
 	var column := _menu_column(screen)
 	_heading(column, "THE STREET HELD", 46, ACCENT)
-	_subheading(column, "FIFTEEN NIGHTS. THE SHELTER IS STILL STANDING.", 13, TEXT_DIM)
-	_spacer(column, 18)
+	_subheading(column, "FIFTEEN NIGHTS. THE SHELTER IS STILL STANDING.", 12, TEXT_DIM)
+	_spacer(column, 16)
 	if show_last_stand:
-		_body(column, "Last stand: %d kills, %d headshots, %d scrap earned.\nCampaign total: %d kills, %d headshots."
-			% [kills, headshots, scrap_earned, GameState.total_kills, GameState.total_headshots])
+		_body(column, "Last stand: %d kills, %d headshots, %d scrap earned.\n"
+			% [kills, headshots, scrap_earned]
+			+ "Campaign total: %d kills, %d headshots."
+			% [GameState.total_kills, GameState.total_headshots])
 	else:
 		_body(column, "Campaign total: %d kills, %d headshots.\nScrap banked: %d."
 			% [GameState.total_kills, GameState.total_headshots, GameState.scrap])
-	_spacer(column, 22)
+	_spacer(column, 20)
 	_menu_button(column, "CONTINUE ENDLESS MODE", _start_endless, true)
 	_menu_button(column, "MAIN MENU", show_title, false)
 
@@ -116,11 +130,11 @@ func _show_game_over() -> void:
 	var screen := _new_screen(TITLE_BG_JPG)
 	var column := _menu_column(screen)
 	_heading(column, "THE SHELTER HAS FALLEN", 38, DANGER)
-	_subheading(column, "NIGHT %d WAS ONE TOO MANY" % GameState.day, 13, TEXT_DIM)
-	_spacer(column, 18)
+	_subheading(column, "NIGHT %d WAS ONE TOO MANY" % GameState.day, 12, TEXT_DIM)
+	_spacer(column, 16)
 	_body(column, "The barricade came down and the street belongs to the dead.\n"
 		+ "Scrap banked: %d   -   Kills: %d" % [GameState.scrap, GameState.total_kills])
-	_spacer(column, 22)
+	_spacer(column, 20)
 	_menu_button(column, "RETRY NIGHT %d" % GameState.day, _retry_night, true)
 	_menu_button(column, "MAIN MENU", show_title, false)
 
@@ -134,6 +148,18 @@ func _retry_night() -> void:
 
 func _quit_game() -> void:
 	get_tree().quit()
+
+
+func _status_line() -> String:
+	if not GameState.has_save():
+		return ""
+	var label := "CAMPAIGN CLEARED   -   %d KILLS   -   %d SCRAP" % [
+		GameState.total_kills, GameState.scrap]
+	if GameState.campaign_won:
+		return label
+	if GameState.endless_mode:
+		return "ENDLESS MODE   -   NIGHT %d   -   %d SCRAP" % [GameState.day, GameState.scrap]
+	return "NIGHT %d OF %d   -   %d SCRAP" % [GameState.day, GameData.CAMPAIGN_DAYS, GameState.scrap]
 
 
 func _clear_screen() -> void:
@@ -160,7 +186,7 @@ func _new_screen(background_path: String) -> Control:
 
 	var veil := ColorRect.new()
 	veil.name = "Veil"
-	veil.color = Color(0.02, 0.03, 0.05, 0.66)
+	veil.color = Color(0.02, 0.03, 0.05, 0.68)
 	veil.set_anchors_preset(Control.PRESET_FULL_RECT)
 	veil.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	screen.add_child(veil)
@@ -213,13 +239,22 @@ func _body(column: VBoxContainer, text: String) -> Label:
 	return label
 
 
+func _decor_rule(column: VBoxContainer, color: Color) -> void:
+	var rule := ColorRect.new()
+	rule.color = Color(color.r, color.g, color.b, 0.45)
+	rule.custom_minimum_size = Vector2(260.0, 2.0)
+	rule.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	column.add_child(rule)
+
+
 func _spacer(column: VBoxContainer, height: float) -> void:
 	var spacer := Control.new()
 	spacer.custom_minimum_size = Vector2(0.0, height)
 	column.add_child(spacer)
 
 
-func _menu_button(column: VBoxContainer, text: String, callback: Callable, primary: bool) -> Button:
+func _menu_button(column: VBoxContainer, text: String, callback: Callable,
+		primary: bool) -> Button:
 	var button := Button.new()
 	button.text = text
 	button.custom_minimum_size = Vector2(340.0, 48.0)
@@ -247,15 +282,19 @@ func _button_style(color: Color) -> StyleBoxFlat:
 
 
 func _load_backdrop(background_path: String) -> Texture2D:
-	var candidates: Array[String] = [background_path, TITLE_BG_JPG, TITLE_BG_PNG, NIGHT_BG_JPG]
+	var candidates: Array[String] = [
+		background_path, TITLE_BG_JPG, TITLE_BG_PNG, NIGHT_BG_JPG, NIGHT_BG_PNG,
+	]
 	for path in candidates:
+		if path.is_empty():
+			continue
 		if ResourceLoader.exists(path):
 			var resource: Resource = load(path)
 			if resource is Texture2D:
 				return resource
 		if FileAccess.file_exists(path):
 			var image: Image = Image.load_from_file(ProjectSettings.globalize_path(path))
-			if image != null and image.get_width() > 0:
+			if image != null and not image.is_empty() and image.get_width() > 0:
 				return ImageTexture.create_from_image(image)
 	return _make_procedural_backdrop()
 
@@ -266,12 +305,15 @@ func _make_procedural_backdrop() -> Texture2D:
 	var image := Image.create(width, height, false, Image.FORMAT_RGBA8)
 	for y in height:
 		var ratio := float(y) / float(maxi(height - 1, 1))
-		var color := Color(0.012, 0.018, 0.032).lerp(Color(0.05, 0.06, 0.085), clampf(ratio * 1.6, 0.0, 1.0))
+		var color := Color(0.012, 0.018, 0.032).lerp(Color(0.05, 0.06, 0.085),
+			clampf(ratio * 1.6, 0.0, 1.0))
 		image.fill_rect(Rect2i(0, y, width, 1), color)
 	image.fill_rect(Rect2i(0, 104, width, height - 104), Color(0.02, 0.023, 0.03))
 	for index in 14:
 		var block_x := (index * 31) % width
 		var block_height := 22 + (index * 17) % 58
-		image.fill_rect(Rect2i(block_x, 104 - block_height, 18, block_height), Color(0.018, 0.021, 0.03))
-		image.fill_rect(Rect2i(block_x + 4, 104 - block_height + 6, 3, 4), Color(0.82, 0.66, 0.38, 0.5))
+		image.fill_rect(Rect2i(block_x, 104 - block_height, 18, block_height),
+			Color(0.018, 0.021, 0.03))
+		image.fill_rect(Rect2i(block_x + 4, 104 - block_height + 6, 3, 4),
+			Color(0.82, 0.66, 0.38, 0.5))
 	return ImageTexture.create_from_image(image)

@@ -5,6 +5,9 @@ extends Control
 ## Repair or upgrade the barricade, buy weapons and ammo, equip the two active
 ## slots, install the five attachment types with a live stat preview, recruit
 ## survivors and launch the next night.
+##
+## The armory lives in a SIZE_EXPAND_FILL scroll container so six weapon cards
+## plus their attachment rows stay reachable on short screens.
 
 signal start_next_night()
 signal return_to_title()
@@ -14,12 +17,11 @@ const BACKDROP_PNG := "res://assets/art/bg_night_street.png"
 const TITLE_BACKDROP_JPG := "res://assets/art/bg_title.jpg"
 const REPAIR_RATIO := 0.25
 const REPAIR_BASE_COST := 12
-const TIER_LABEL := 3
 
 const TEXT_MAIN := Color(0.88, 0.94, 0.98, 1.0)
 const TEXT_DIM := Color(0.56, 0.66, 0.74, 1.0)
 const ACCENT := Color(0.98, 0.78, 0.35, 1.0)
-const DANGER := Color(0.95, 0.36, 0.3, 1.0)
+const DANGER := Color(0.95, 0.36, 0.30, 1.0)
 const SAFE := Color(0.45, 0.88, 0.55, 1.0)
 
 var _night_label: Label = null
@@ -60,10 +62,10 @@ func _build_backdrop() -> void:
 func _build_layout() -> void:
 	var margin := MarginContainer.new()
 	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
-	margin.add_theme_constant_override("margin_left", 36)
-	margin.add_theme_constant_override("margin_right", 36)
-	margin.add_theme_constant_override("margin_top", 22)
-	margin.add_theme_constant_override("margin_bottom", 22)
+	margin.add_theme_constant_override("margin_left", 34)
+	margin.add_theme_constant_override("margin_right", 34)
+	margin.add_theme_constant_override("margin_top", 20)
+	margin.add_theme_constant_override("margin_bottom", 20)
 	add_child(margin)
 
 	var root := VBoxContainer.new()
@@ -140,17 +142,8 @@ func _build_left_column() -> Control:
 	column.custom_minimum_size = Vector2(380.0, 0.0)
 	column.add_theme_constant_override("separation", 12)
 
-	var barricade_panel := _make_panel("BARRICADE")
-	_barricade_body = VBoxContainer.new()
-	_barricade_body.add_theme_constant_override("separation", 6)
-	barricade_panel.add_child(_barricade_body)
-	column.add_child(barricade_panel.get_parent().get_parent())
-
-	var survivor_panel := _make_panel("SURVIVORS")
-	_survivor_body = VBoxContainer.new()
-	_survivor_body.add_theme_constant_override("separation", 6)
-	survivor_panel.add_child(_survivor_body)
-	column.add_child(survivor_panel.get_parent().get_parent())
+	_barricade_body = _make_panel(column, "BARRICADE")
+	_survivor_body = _make_panel(column, "SURVIVORS")
 
 	var filler := Control.new()
 	filler.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -163,19 +156,21 @@ func _build_armory_column() -> Control:
 	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	column.add_theme_constant_override("separation", 8)
 
-	var armory := _make_panel("ARMORY")
-	armory.get_parent().get_parent().size_flags_vertical = Control.SIZE_EXPAND_FILL
-	column.add_child(armory.get_parent().get_parent())
+	var armory := _make_panel(column, "ARMORY", true)
 
 	var hint := Label.new()
 	hint.text = "Buy weapons, equip slot 1 or 2, restock ammo and install attachments. Stats update live."
 	hint.add_theme_font_size_override("font_size", 12)
 	hint.add_theme_color_override("font_color", TEXT_DIM)
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	armory.add_child(hint)
 
 	var scroll := ScrollContainer.new()
+	scroll.name = "ArmoryScroll"
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	armory.add_child(scroll)
 
 	_weapon_list = VBoxContainer.new()
@@ -212,18 +207,24 @@ func _build_footer() -> Control:
 	return row
 
 
-func _make_panel(title_text: String) -> VBoxContainer:
+func _make_panel(parent: Node, title_text: String, expand: bool = false) -> VBoxContainer:
 	var panel := PanelContainer.new()
 	panel.add_theme_stylebox_override("panel", _panel_style())
+	if expand:
+		panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	parent.add_child(panel)
+
 	var margin := MarginContainer.new()
 	margin.add_theme_constant_override("margin_left", 14)
 	margin.add_theme_constant_override("margin_right", 14)
 	margin.add_theme_constant_override("margin_top", 10)
 	margin.add_theme_constant_override("margin_bottom", 12)
 	panel.add_child(margin)
+
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 8)
 	margin.add_child(box)
+
 	var header := Label.new()
 	header.text = title_text
 	header.add_theme_font_size_override("font_size", 13)
@@ -286,7 +287,8 @@ func _refresh_barricade() -> void:
 	name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(name_label)
 	var tier_label := Label.new()
-	tier_label.text = "TIER %d / %d" % [GameState.barricade_tier, TIER_LABEL]
+	tier_label.text = "TIER %d / %d" % [GameState.barricade_tier,
+		maxi(GameData.BARRICADE_TIERS.size() - 1, 0)]
 	tier_label.add_theme_font_size_override("font_size", 12)
 	tier_label.add_theme_color_override("font_color", TEXT_DIM)
 	row.add_child(tier_label)
@@ -303,7 +305,8 @@ func _refresh_barricade() -> void:
 	_barricade_body.add_child(progress)
 
 	var hp_label := Label.new()
-	hp_label.text = "Integrity %d / %d  (%d%%)" % [int(round(hp)), int(round(max_hp)), int(round(ratio * 100.0))]
+	hp_label.text = "Integrity %d / %d  (%d%%)" % [int(round(hp)), int(round(max_hp)),
+		int(round(ratio * 100.0))]
 	hp_label.add_theme_font_size_override("font_size", 12)
 	hp_label.add_theme_color_override("font_color", _hp_color(ratio))
 	_barricade_body.add_child(hp_label)
@@ -318,7 +321,8 @@ func _refresh_barricade() -> void:
 	var missing := max_hp - hp
 	var repair_cost := REPAIR_BASE_COST + GameState.barricade_tier * 6
 	var repair_amount := minf(ceil(max_hp * REPAIR_RATIO), missing)
-	var repair := _action_button("REPAIR +%d HP   (%d SCRAP)" % [int(repair_amount), repair_cost], _on_repair_pressed)
+	var repair := _action_button("REPAIR +%d HP   (%d SCRAP)" % [int(repair_amount), repair_cost],
+		_on_repair_pressed)
 	if missing <= 0.5:
 		repair.text = "BARRICADE AT FULL INTEGRITY"
 		repair.disabled = true
@@ -365,7 +369,8 @@ func _refresh_survivors() -> void:
 		if GameData.WEAPONS.has(weapon_id):
 			weapon_name = String(GameData.WEAPONS[weapon_id].get("name", weapon_id))
 		var weapon_label := Label.new()
-		weapon_label.text = "%s   %d%% ACC" % [weapon_name, int(round(float(entry.get("accuracy", 0.0)) * 100.0))]
+		weapon_label.text = "%s   %d%% ACC" % [weapon_name,
+			int(round(float(entry.get("accuracy", 0.0)) * 100.0))]
 		weapon_label.add_theme_font_size_override("font_size", 11)
 		weapon_label.add_theme_color_override("font_color", TEXT_DIM)
 		row.add_child(weapon_label)
@@ -395,7 +400,8 @@ func _build_weapon_card(weapon_id: String) -> Control:
 	var card := PanelContainer.new()
 	var style := _panel_style()
 	style.bg_color = Color(0.05, 0.08, 0.11, 0.9) if owned else Color(0.04, 0.05, 0.07, 0.85)
-	style.border_color = Color(0.75, 0.62, 0.32, 0.5) if _is_equipped(weapon_id) else Color(0.3, 0.55, 0.68, 0.28)
+	style.border_color = Color(0.75, 0.62, 0.32, 0.5) if _is_equipped(weapon_id) \
+		else Color(0.3, 0.55, 0.68, 0.28)
 	card.add_theme_stylebox_override("panel", style)
 
 	var margin := MarginContainer.new()
@@ -431,15 +437,21 @@ func _build_weapon_card(weapon_id: String) -> Control:
 	var stats_row := HFlowContainer.new()
 	stats_row.add_theme_constant_override("h_separation", 14)
 	stats_row.add_theme_constant_override("v_separation", 2)
-	_add_stat_chip(stats_row, "DMG", float(base.get("damage", 0.0)), float(effective.get("damage", 0.0)), "", 1)
-	_add_stat_chip(stats_row, "MAG", float(base.get("mag_size", 0)), float(effective.get("mag_size", 0)), "", 0)
-	_add_stat_chip(stats_row, "SPREAD", float(base.get("spread_deg", 0.0)), float(effective.get("spread_deg", 0.0)), " deg", 1)
-	_add_stat_chip(stats_row, "RECOIL", float(base.get("recoil", 0.0)), float(effective.get("recoil", 0.0)), "", 1)
-	_add_stat_chip(stats_row, "RELOAD", float(base.get("reload_time", 0.0)), float(effective.get("reload_time", 0.0)), "s", 2)
+	_add_stat_chip(stats_row, "DMG", float(base.get("damage", 0.0)),
+		float(effective.get("damage", 0.0)), "", 1)
+	_add_stat_chip(stats_row, "MAG", float(base.get("mag_size", 0)),
+		float(effective.get("mag_size", 0)), "", 0)
+	_add_stat_chip(stats_row, "SPREAD", float(base.get("spread_deg", 0.0)),
+		float(effective.get("spread_deg", 0.0)), " deg", 1)
+	_add_stat_chip(stats_row, "RECOIL", float(base.get("recoil", 0.0)),
+		float(effective.get("recoil", 0.0)), "", 1)
+	_add_stat_chip(stats_row, "RELOAD", float(base.get("reload_time", 0.0)),
+		float(effective.get("reload_time", 0.0)), "s", 2)
 	_add_stat_row_fixed(stats_row, "ROF", "%.1f/s" % float(base.get("fire_rate", 0.0)))
 	_add_stat_row_fixed(stats_row, "HEAD", "x%.2f" % float(effective.get("headshot_mult", 1.0)))
-	if float(effective.get("blast_radius", 0.0)) > 0.0:
-		_add_stat_row_fixed(stats_row, "BLAST", "%d px" % int(round(float(effective.get("blast_radius", 0.0)))))
+	var blast := float(effective.get("world_blast_radius", 0.0))
+	if blast > 0.0:
+		_add_stat_row_fixed(stats_row, "BLAST", String.num(blast, 1) + " m")
 	box.add_child(stats_row)
 
 	var actions := HBoxContainer.new()
@@ -459,16 +471,17 @@ func _build_weapon_card(weapon_id: String) -> Control:
 			actions.add_child(buy)
 	else:
 		var slot_one := _small_button("EQUIP SLOT 1", _on_equip.bind(weapon_id, 0))
-		slot_one.disabled = String(GameState.equipped_slots[0]) == weapon_id
+		slot_one.disabled = _slot_weapon_id(0) == weapon_id
 		actions.add_child(slot_one)
 
 		var slot_two := _small_button("EQUIP SLOT 2", _on_equip.bind(weapon_id, 1))
-		slot_two.disabled = String(GameState.equipped_slots[1]) == weapon_id
+		slot_two.disabled = _slot_weapon_id(1) == weapon_id
 		actions.add_child(slot_two)
 
 		var ammo_cost := int(base.get("ammo_cost", 0))
 		var ammo_amount := int(base.get("ammo_pack_amount", 0))
-		var ammo := _small_button("+%d AMMO  %d SCRAP" % [ammo_amount, ammo_cost], _on_buy_ammo.bind(weapon_id))
+		var ammo := _small_button("+%d AMMO  %d SCRAP" % [ammo_amount, ammo_cost],
+			_on_buy_ammo.bind(weapon_id))
 		ammo.disabled = GameState.scrap < ammo_cost
 		actions.add_child(ammo)
 
@@ -538,6 +551,12 @@ func _format_number(value: float, decimals: int) -> String:
 	if decimals <= 0:
 		return str(int(round(value)))
 	return String.num(value, decimals)
+
+
+func _slot_weapon_id(index: int) -> String:
+	if index < 0 or index >= GameState.equipped_slots.size():
+		return ""
+	return String(GameState.equipped_slots[index])
 
 
 func _is_equipped(weapon_id: String) -> bool:
@@ -657,7 +676,7 @@ func _load_backdrop() -> Texture2D:
 				return resource
 		if FileAccess.file_exists(path):
 			var image: Image = Image.load_from_file(ProjectSettings.globalize_path(path))
-			if image != null and image.get_width() > 0:
+			if image != null and not image.is_empty() and image.get_width() > 0:
 				return ImageTexture.create_from_image(image)
 	return _make_procedural_backdrop()
 
@@ -668,10 +687,12 @@ func _make_procedural_backdrop() -> Texture2D:
 	var image := Image.create(width, height, false, Image.FORMAT_RGBA8)
 	for y in height:
 		var ratio := float(y) / float(maxi(height - 1, 1))
-		var color := Color(0.02, 0.03, 0.05).lerp(Color(0.06, 0.065, 0.09), clampf(ratio * 1.5, 0.0, 1.0))
+		var color := Color(0.02, 0.03, 0.05).lerp(Color(0.06, 0.065, 0.09),
+			clampf(ratio * 1.5, 0.0, 1.0))
 		image.fill_rect(Rect2i(0, y, width, 1), color)
 	image.fill_rect(Rect2i(0, 96, width, height - 96), Color(0.025, 0.028, 0.035))
 	for index in 12:
 		var block_x := (index * 37) % width
-		image.fill_rect(Rect2i(block_x, 40 + (index * 13) % 46, 16, 96 - 40), Color(0.02, 0.024, 0.032))
+		image.fill_rect(Rect2i(block_x, 40 + (index * 13) % 46, 16, 56),
+			Color(0.02, 0.024, 0.032))
 	return ImageTexture.create_from_image(image)

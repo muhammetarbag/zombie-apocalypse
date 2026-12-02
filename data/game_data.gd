@@ -5,10 +5,15 @@ const ARENA_W := 1280.0
 const ARENA_H := 720.0
 const LANE_MIN_Y := 390.0
 const LANE_MAX_Y := 665.0
-const BARRICADE_X := 245.0
-const PLAYER_X := 165.0
-const ALLY_X := 120.0
-const SPAWN_X := 1320.0
+
+# --- 3D street coordinates (meters, Y = 0 is the asphalt) ---
+const SHELTER_WALL_X := -7.8
+const ALLY_X := -5.6
+const PLAYER_X := -4.6
+const BARRICADE_X := -3.2
+const SPAWN_X := 15.5
+const LANE_MIN_Z := -2.35
+const LANE_MAX_Z := 2.35
 
 const CAMPAIGN_DAYS := 15
 const MAX_ALLIES := 4
@@ -45,6 +50,8 @@ const WEAPONS: Dictionary = {
 		"blast_radius": 0.0,
 		"headshot_mult": 2.2,
 		"knockback": 10.0,
+		"world_knockback": 0.35,
+		"world_blast_radius": 0.0,
 		"start_reserve": 120,
 		"ammo_pack_amount": 36,
 		"ammo_cost": 10,
@@ -69,6 +76,8 @@ const WEAPONS: Dictionary = {
 		"blast_radius": 0.0,
 		"headshot_mult": 1.6,
 		"knockback": 28.0,
+		"world_knockback": 1.60,
+		"world_blast_radius": 0.0,
 		"start_reserve": 48,
 		"ammo_pack_amount": 16,
 		"ammo_cost": 18,
@@ -93,6 +102,8 @@ const WEAPONS: Dictionary = {
 		"blast_radius": 0.0,
 		"headshot_mult": 1.8,
 		"knockback": 6.0,
+		"world_knockback": 0.22,
+		"world_blast_radius": 0.0,
 		"start_reserve": 224,
 		"ammo_pack_amount": 64,
 		"ammo_cost": 20,
@@ -117,6 +128,8 @@ const WEAPONS: Dictionary = {
 		"blast_radius": 0.0,
 		"headshot_mult": 2.6,
 		"knockback": 22.0,
+		"world_knockback": 1.10,
+		"world_blast_radius": 0.0,
 		"start_reserve": 64,
 		"ammo_pack_amount": 20,
 		"ammo_cost": 24,
@@ -141,6 +154,8 @@ const WEAPONS: Dictionary = {
 		"blast_radius": 0.0,
 		"headshot_mult": 2.1,
 		"knockback": 12.0,
+		"world_knockback": 0.45,
+		"world_blast_radius": 0.0,
 		"start_reserve": 210,
 		"ammo_pack_amount": 60,
 		"ammo_cost": 28,
@@ -165,6 +180,8 @@ const WEAPONS: Dictionary = {
 		"blast_radius": 135.0,
 		"headshot_mult": 1.0,
 		"knockback": 45.0,
+		"world_knockback": 3.40,
+		"world_blast_radius": 3.2,
 		"start_reserve": 4,
 		"ammo_pack_amount": 2,
 		"ammo_cost": 45,
@@ -314,6 +331,12 @@ const ZOMBIES: Dictionary = {
 		"ranged": false,
 		"projectile_speed": 0.0,
 		"armor": 0.0,
+		"sprite_path": "res://assets/sprites/zombie_walker.png",
+		"world_height": 1.82,
+		"world_radius": 0.42,
+		"world_speed": 1.45,
+		"world_attack_range": 0.75,
+		"world_explode_radius": 0.0,
 	},
 	"runner": {
 		"id": "runner",
@@ -336,6 +359,12 @@ const ZOMBIES: Dictionary = {
 		"ranged": false,
 		"projectile_speed": 0.0,
 		"armor": 0.0,
+		"sprite_path": "res://assets/sprites/zombie_runner.png",
+		"world_height": 1.68,
+		"world_radius": 0.38,
+		"world_speed": 3.1,
+		"world_attack_range": 0.7,
+		"world_explode_radius": 0.0,
 	},
 	"brute": {
 		"id": "brute",
@@ -358,6 +387,12 @@ const ZOMBIES: Dictionary = {
 		"ranged": false,
 		"projectile_speed": 0.0,
 		"armor": 0.35,
+		"sprite_path": "res://assets/sprites/zombie_brute.png",
+		"world_height": 2.45,
+		"world_radius": 0.68,
+		"world_speed": 1.05,
+		"world_attack_range": 0.95,
+		"world_explode_radius": 0.0,
 	},
 	"spitter": {
 		"id": "spitter",
@@ -380,6 +415,12 @@ const ZOMBIES: Dictionary = {
 		"ranged": true,
 		"projectile_speed": 360.0,
 		"armor": 0.0,
+		"sprite_path": "res://assets/sprites/zombie_spitter.png",
+		"world_height": 1.78,
+		"world_radius": 0.42,
+		"world_speed": 1.35,
+		"world_attack_range": 5.8,
+		"world_explode_radius": 0.0,
 	},
 	"bloater": {
 		"id": "bloater",
@@ -402,6 +443,12 @@ const ZOMBIES: Dictionary = {
 		"ranged": false,
 		"projectile_speed": 0.0,
 		"armor": 0.1,
+		"sprite_path": "res://assets/sprites/zombie_bloater.png",
+		"world_height": 2.05,
+		"world_radius": 0.58,
+		"world_speed": 1.1,
+		"world_attack_range": 0.85,
+		"world_explode_radius": 2.8,
 	},
 }
 
@@ -424,6 +471,7 @@ static func get_effective_weapon_stats(weapon_id: String, attachments: Array) ->
 		stats["headshot_mult"] = float(stats["headshot_mult"]) + float(att["headshot_bonus"])
 		stats["reload_time"] = float(stats["reload_time"]) * float(att["reload_mult"])
 		stats["blast_radius"] = float(stats["blast_radius"]) * float(att["blast_mult"])
+		stats["world_blast_radius"] = float(stats["world_blast_radius"]) * float(att["blast_mult"])
 		mag_mult_total *= float(att["mag_mult"])
 
 	var base_mag := int(stats["mag_size"])

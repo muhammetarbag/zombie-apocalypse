@@ -1,279 +1,394 @@
 class_name Projectile
-extends Node2D
+extends Node3D
 
-signal hit_zombie(zombie: Zombie, pos: Vector2, damage: float, is_headshot: bool, knockback: float)
-signal rocket_exploded(pos: Vector2, radius: float, damage: float)
-signal acid_hit_barricade(pos: Vector2, damage: float)
+## 3D bullet / RPG rocket / acid glob with swept segment-vs-sphere collision.
+## Head spheres are tested first so a shot that grazes the skull always counts
+## as a headshot. Rockets only ever emit `rocket_exploded` - the blast damage
+## and sound are handled once by the battle scene, never here.
 
-const MAX_LIFETIME := 6.0
-const MAX_TRAIL_POINTS := 18
+signal hit_zombie(zombie: Zombie, pos: Vector3, damage: float, is_headshot: bool, knockback: float)
+signal rocket_exploded(pos: Vector3, radius: float, damage: float)
+signal acid_hit_barricade(pos: Vector3, damage: float)
 
-var velocity: Vector2 = Vector2.ZERO
-var bullet_speed: float = 0.0
-var bullet_damage: float = 0.0
-var head_mult: float = 2.0
-var knockback_force: float = 0.0
-var pierce_count: int = 0
-var rocket_mode: bool = false
-var explode_radius: float = 0.0
-var bullet_color: Color = Color(1.0, 0.92, 0.62)
+const MAX_LIFETIME := 3.2
+const MAX_RANGE := 36.0
+const TRACER_LENGTH := 0.85
+const ROCKET_LIFETIME := 2.6
+
+var active: bool = true
+var is_rocket: bool = false
 var is_acid: bool = false
-var acid_damage: float = 0.0
-var acid_speed: float = 0.0
-var acid_target: Vector2 = Vector2.ZERO
-var life: float = 0.0
+var damage: float = 20.0
+var blast_radius: float = 0.0
+var speed: float = 60.0
+var dir: Vector3 = Vector3.RIGHT
+var headshot_mult: float = 2.0
+var knockback: float = 0.0
+var pierce: int = 1
+var color: Color = Color(1.0, 0.85, 0.45)
 
+var _life: float = 0.0
+var _travel: float = 0.0
+var _prev: Vector3 = Vector3.ZERO
 var _hit_ids: Dictionary = {}
-var _trail: PackedVector2Array = PackedVector2Array()
-var _acid_start: Vector2 = Vector2.ZERO
-var _acid_distance: float = 1.0
-var _acid_progress: float = 0.0
+var _visual: Node3D = null
+var _rocket_light: OmniLight3D = null
+var _flicker: float = 0.0
+var _acid_start: Vector3 = Vector3.ZERO
+var _acid_target: Vector3 = Vector3.ZERO
+var _acid_duration: float = 1.0
 var _acid_arc: float = 0.0
+var _acid_t: float = 0.0
+var _drip_a: MeshInstance3D = null
+var _drip_b: MeshInstance3D = null
 
 
-func setup_bullet(origin: Vector2, dir: Vector2, speed: float, damage: float, headshot_mult: float, knockback: float, pierce: int, is_rocket: bool, blast_radius: float, color: Color) -> void:
+func setup_bullet(
+	origin: Vector3,
+	p_dir: Vector3,
+	p_speed: float,
+	p_damage: float,
+	p_headshot_mult: float,
+	p_knockback: float,
+	p_pierce: int,
+	p_is_rocket: bool,
+	p_blast_radius: float,
+	p_color: Color
+) -> void:
 	position = origin
-	var direction := dir.normalized()
-	if direction.length_squared() < 0.5:
-		direction = Vector2.RIGHT
-	bullet_speed = maxf(speed, 1.0)
-	bullet_damage = maxf(damage, 0.0)
-	head_mult = maxf(headshot_mult, 1.0)
-	knockback_force = maxf(knockback, 0.0)
-	pierce_count = maxi(pierce, 0)
-	rocket_mode = is_rocket
-	explode_radius = maxf(blast_radius, 0.0)
-	bullet_color = color
+	dir = p_dir.normalized() if p_dir.length_squared() > 0.0001 else Vector3.RIGHT
+	speed = maxf(2.0, p_speed)
+	damage = p_damage
+	headshot_mult = maxf(1.0, p_headshot_mult)
+	knockback = p_knockback
+	pierce = maxi(1, p_pierce)
+	is_rocket = p_is_rocket
+	blast_radius = p_blast_radius
+	color = p_color
 	is_acid = false
-	velocity = direction * bullet_speed
-	rotation = direction.angle()
-	life = 0.0
+	active = true
+	_prev = position
+	_life = 0.0
+	_travel = 0.0
 	_hit_ids.clear()
-	_trail = PackedVector2Array([origin])
-	z_index = 950
-	queue_redraw()
+	_build_bullet_visual()
 
 
-func setup_acid(origin: Vector2, target_pos: Vector2, speed: float, damage: float) -> void:
-	is_acid = true
-	rocket_mode = false
+func setup_acid(origin: Vector3, target_pos: Vector3, p_speed: float, p_damage: float) -> void:
 	position = origin
+	is_acid = true
+	is_rocket = false
+	active = true
+	damage = p_damage
+	speed = maxf(1.0, p_speed)
 	_acid_start = origin
-	acid_target = target_pos
-	acid_speed = maxf(speed, 20.0)
-	acid_damage = maxf(damage, 0.0)
-	bullet_damage = acid_damage
-	_acid_distance = maxf(origin.distance_to(target_pos), 1.0)
-	_acid_progress = 0.0
-	_acid_arc = clampf(_acid_distance * 0.16, 18.0, 84.0)
-	velocity = Vector2(-acid_speed, 0.0)
-	rotation = (target_pos - origin).angle()
-	life = 0.0
-	_trail = PackedVector2Array([origin])
-	z_index = 951
-	queue_redraw()
+	_acid_target = target_pos
+	_acid_t = 0.0
+	_life = 0.0
+	_travel = 0.0
+	var distance := origin.distance_to(target_pos)
+	_acid_duration = clampf(distance / speed, 0.35, 4.0)
+	_acid_arc = clampf(distance * 0.13, 0.35, 1.8)
+	_prev = origin
+	_build_acid_visual()
 
 
 func tick_projectile(delta: float, zombies: Array, barricade: Node) -> bool:
-	if delta <= 0.0:
+	if not active:
 		return true
-	life += delta
 	if is_acid:
 		return _tick_acid(delta, barricade)
-	return _tick_bullet(delta, zombies, barricade)
+	_life += delta
+	_flicker += delta
+	_prev = position
+	var step := dir * speed * delta
+	position += step
+	_travel += step.length()
+	if is_rocket:
+		_update_rocket_visual()
+		if _rocket_hit(zombies):
+			_explode()
+			return true
+		if position.y <= 0.05 or _life > ROCKET_LIFETIME or _travel > MAX_RANGE * 1.2:
+			_explode()
+			return true
+		return false
 
+	var hits := _collect_hits(zombies)
+	if not hits.is_empty():
+		for entry in hits:
+			var zombie: Zombie = entry["zombie"]
+			var is_head := bool(entry["head"])
+			var impact: Vector3 = entry["pos"]
+			var dealt := damage * (headshot_mult if is_head else 1.0)
+			hit_zombie.emit(zombie, impact, dealt, is_head, knockback)
+			_hit_ids[zombie.get_instance_id()] = true
+			position = impact
+			pierce -= 1
+			if pierce <= 0:
+				active = false
+				return true
 
-@warning_ignore("unused_parameter")
-func _tick_bullet(delta: float, zombies: Array, barricade: Node) -> bool:
-	var travel := velocity * delta
-	if travel.length_squared() < 0.0001:
+	if position.y <= 0.02:
+		active = false
 		return true
-	var start := position
-	var end := start + travel
-	var from := start
-	var remaining := travel
-	var guard := 0
-	while guard < 16:
-		guard += 1
-		var hit := _closest_hit(from, remaining, zombies)
-		if hit.is_empty():
-			break
-		var zombie: Zombie = hit.get("zombie")
-		var point: Vector2 = hit.get("point")
-		var is_headshot: bool = hit.get("head", false)
-		if rocket_mode:
-			position = point
-			_explode(point, zombies)
-			return false
-		var applied := bullet_damage * (head_mult if is_headshot else 1.0)
-		zombie.take_damage(applied, is_headshot, knockback_force)
-		hit_zombie.emit(zombie, point, applied, is_headshot, knockback_force)
-		AudioManager.play_sfx("zombie_hit", 0.12, -6.0)
-		_hit_ids[zombie.get_instance_id()] = true
-		if pierce_count <= 0:
-			position = point
-			_trail_add(point)
-			return false
-		pierce_count -= 1
-		var direction := velocity.normalized()
-		var travelled := from.distance_to(point)
-		var left := maxf(from.distance_to(end) - travelled - 1.0, 0.0)
-		if left <= 0.0:
-			position = point
-			return false
-		from = point + direction
-		remaining = direction * left
-	position = end
-	_trail_add(end)
-	if life > MAX_LIFETIME:
-		return false
-	if position.x < -80.0 or position.x > GameData.ARENA_W + 220.0:
-		return false
-	if position.y < -60.0 or position.y > GameData.ARENA_H + 60.0:
-		return false
-	if velocity.x < 0.0 and position.x <= GameData.BARRICADE_X + 6.0:
-		return false
-	return true
-
-
-func _closest_hit(from: Vector2, delta_vec: Vector2, zombies: Array) -> Dictionary:
-	var to := from + delta_vec
-	var best: Dictionary = {}
-	var best_t := 2.0
-	for i in range(zombies.size()):
-		var node: Variant = zombies[i]
-		if node == null or not is_instance_valid(node) or not (node is Zombie):
-			continue
-		var zombie: Zombie = node
-		if not zombie.is_alive or _hit_ids.has(zombie.get_instance_id()):
-			continue
-		var head_t := _segment_circle(from, to, zombie.get_head_world_pos(), zombie.get_head_radius())
-		var body_t := _segment_circle(from, to, zombie.get_body_world_pos(), zombie.get_body_radius())
-		var hit_t := -1.0
-		var headshot := false
-		if head_t >= 0.0:
-			hit_t = head_t
-			headshot = true
-		elif body_t >= 0.0:
-			hit_t = body_t
-		if hit_t >= 0.0 and hit_t < best_t:
-			best_t = hit_t
-			best = {"zombie": zombie, "point": from + delta_vec * hit_t, "head": headshot}
-	return best
-
-
-func _segment_circle(from: Vector2, to: Vector2, center: Vector2, radius: float) -> float:
-	if radius <= 0.0:
-		return -1.0
-	var delta_vec := to - from
-	var a := delta_vec.dot(delta_vec)
-	var offset := from - center
-	if a <= 0.000001:
-		return 0.0 if offset.dot(offset) <= radius * radius else -1.0
-	var b := 2.0 * offset.dot(delta_vec)
-	var c := offset.dot(offset) - radius * radius
-	var discriminant := b * b - 4.0 * a * c
-	if discriminant < 0.0:
-		return -1.0
-	var root := sqrt(discriminant)
-	var t1 := (-b - root) / (2.0 * a)
-	var t2 := (-b + root) / (2.0 * a)
-	if t1 >= 0.0 and t1 <= 1.0:
-		return t1
-	if t2 >= 0.0 and t2 <= 1.0:
-		return t2
-	if t1 < 0.0 and t2 > 1.0:
-		return 0.0
-	return -1.0
+	if _life > MAX_LIFETIME or _travel > MAX_RANGE:
+		active = false
+		return true
+	return false
 
 
 func _tick_acid(delta: float, barricade: Node) -> bool:
-	_acid_progress = minf(_acid_progress + (acid_speed * delta) / _acid_distance, 1.0)
-	var base := _acid_start.lerp(acid_target, _acid_progress)
-	position = base + Vector2(0.0, -sin(_acid_progress * PI) * _acid_arc)
-	rotation = (acid_target - _acid_start).angle()
-	_trail_add(position)
-	queue_redraw()
-	if _acid_progress >= 1.0 or position.x <= GameData.BARRICADE_X + 10.0:
-		_impact_acid(barricade)
+	_life += delta
+	_acid_t = clampf(_acid_t + delta / _acid_duration, 0.0, 1.0)
+	var k := _acid_t
+	position = _acid_start.lerp(_acid_target, k) + Vector3.UP * sin(PI * k) * _acid_arc
+	_update_acid_visual(delta)
+	if k < 1.0:
 		return false
-	return life <= MAX_LIFETIME
+	position = _acid_target
+	active = false
+	var impact := _acid_target
+	if barricade != null and is_instance_valid(barricade):
+		impact = Vector3(
+			float(barricade.global_position.x) + 0.42,
+			clampf(_acid_target.y, 0.4, 1.6),
+			_acid_target.z
+		)
+	acid_hit_barricade.emit(impact, damage)
+	return true
 
 
-func _impact_acid(barricade: Node) -> void:
-	if barricade != null and is_instance_valid(barricade) and barricade.has_method("apply_damage"):
-		barricade.apply_damage(acid_damage, null, position.y)
-	acid_hit_barricade.emit(position, acid_damage)
-	AudioManager.play_sfx("barricade_hit", 0.18, -6.0)
-
-
-func _explode(point: Vector2, zombies: Array) -> void:
-	position = point
-	_trail_add(point)
-	for i in range(zombies.size()):
-		var node: Variant = zombies[i]
-		if node == null or not is_instance_valid(node) or not (node is Zombie):
+func _collect_hits(zombies: Array) -> Array:
+	var hits: Array = []
+	for entry in zombies:
+		if entry == null or not is_instance_valid(entry) or not (entry is Zombie):
 			continue
-		var zombie: Zombie = node
+		var zombie := entry as Zombie
+		if not zombie.is_alive or _hit_ids.has(zombie.get_instance_id()):
+			continue
+		var head_t := _segment_sphere(_prev, position, zombie.get_head_world_pos(), zombie.get_head_radius() + 0.03)
+		var body_t := _segment_sphere(_prev, position, zombie.get_body_world_pos(), zombie.get_body_radius() + 0.02)
+		if head_t < 0.0 and body_t < 0.0:
+			continue
+		var is_head := head_t >= 0.0
+		var t := head_t if is_head else body_t
+		hits.append({
+			"t": t,
+			"zombie": zombie,
+			"head": is_head,
+			"pos": _prev.lerp(position, t),
+		})
+	hits.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["t"]) < float(b["t"]))
+	return hits
+
+
+func _rocket_hit(zombies: Array) -> bool:
+	for entry in zombies:
+		if entry == null or not is_instance_valid(entry) or not (entry is Zombie):
+			continue
+		var zombie := entry as Zombie
 		if not zombie.is_alive:
 			continue
-		if zombie.get_body_world_pos().distance_to(point) <= explode_radius + zombie.get_body_radius():
-			zombie.take_damage(bullet_damage, false, knockback_force * 0.5)
-	rocket_exploded.emit(point, explode_radius, bullet_damage)
-	AudioManager.play_sfx("rpg_boom", 0.05, 0.0)
+		if _segment_sphere(_prev, position, zombie.get_head_world_pos(), zombie.get_head_radius() + 0.22) >= 0.0:
+			return true
+		if _segment_sphere(_prev, position, zombie.get_body_world_pos(), zombie.get_body_radius() + 0.25) >= 0.0:
+			return true
+	return false
 
 
-func _trail_add(point: Vector2) -> void:
-	_trail.append(point)
-	while _trail.size() > MAX_TRAIL_POINTS:
-		_trail.remove_at(0)
+func _explode() -> void:
+	if not active:
+		return
+	active = false
+	rocket_exploded.emit(global_position, blast_radius, damage)
 
 
-func _draw() -> void:
-	if is_acid:
-		_draw_acid()
-	elif rocket_mode:
-		_draw_rocket()
-	else:
-		_draw_bullet()
+func _segment_sphere(a: Vector3, b: Vector3, center: Vector3, radius: float) -> float:
+	var ab := b - a
+	var ac := center - a
+	var ab_len_sq := ab.length_squared()
+	if ab_len_sq <= 0.000001:
+		return 0.0 if ac.length_squared() <= radius * radius else -1.0
+	var t := clampf(ac.dot(ab) / ab_len_sq, 0.0, 1.0)
+	var closest := a + ab * t
+	if closest.distance_squared_to(center) > radius * radius:
+		return -1.0
+	var length := sqrt(ab_len_sq)
+	var along := ac.dot(ab / length)
+	var perp_sq := maxf(0.0, ac.length_squared() - along * along)
+	var half := sqrt(maxf(0.0, radius * radius - perp_sq))
+	return clampf((along - half) / length, 0.0, 1.0)
 
 
-func _draw_bullet() -> void:
-	var glow := Color(bullet_color.r, bullet_color.g, bullet_color.b, 0.22)
-	draw_line(Vector2(-22.0, 0.0), Vector2(0.0, 0.0), glow, 4.0, true)
-	draw_line(Vector2(-15.0, 0.0), Vector2(1.5, 0.0), bullet_color, 2.0, true)
-	draw_line(Vector2(-10.0, 0.0), Vector2(-1.0, 0.0), Color(1.0, 1.0, 1.0, 0.95), 1.0, true)
-	draw_circle(Vector2.ZERO, 2.2, bullet_color)
+func _build_bullet_visual() -> void:
+	_clear_visual()
+	_visual = Node3D.new()
+	_visual.name = "Visual"
+	add_child(_visual)
+	_visual.basis = _basis_along_y(dir)
+	if is_rocket:
+		_build_rocket()
+		return
+	var material := _make_emissive(color, 4.5)
+	var tracer := CylinderMesh.new()
+	tracer.top_radius = 0.014
+	tracer.bottom_radius = 0.014
+	tracer.height = TRACER_LENGTH
+	tracer.radial_segments = 8
+	tracer.rings = 1
+	var streak := MeshInstance3D.new()
+	streak.mesh = tracer
+	streak.material_override = material
+	streak.position = Vector3(0.0, -TRACER_LENGTH * 0.5, 0.0)
+	streak.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_visual.add_child(streak)
+
+	var core := SphereMesh.new()
+	core.radius = 0.045
+	core.height = 0.09
+	core.radial_segments = 8
+	core.rings = 4
+	var core_node := MeshInstance3D.new()
+	core_node.mesh = core
+	core_node.material_override = material
+	core_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_visual.add_child(core_node)
 
 
-func _draw_rocket() -> void:
-	if _trail.size() > 1:
-		for i in range(1, _trail.size()):
-			var alpha := float(i) / float(_trail.size())
-			draw_line(to_local(_trail[i - 1]), to_local(_trail[i]), Color(0.55, 0.56, 0.6, 0.06 + 0.22 * alpha), 5.0, true)
-	draw_rect(Rect2(-12.0, -4.0, 24.0, 8.0), Color(0.18, 0.2, 0.22), true)
-	draw_rect(Rect2(-12.0, -4.0, 24.0, 2.0), Color(0.4, 0.42, 0.46), true)
-	draw_colored_polygon(PackedVector2Array([
-		Vector2(12.0, -4.0), Vector2(22.0, 0.0), Vector2(12.0, 4.0)
-	]), bullet_color.darkened(0.1))
-	draw_colored_polygon(PackedVector2Array([
-		Vector2(-12.0, -4.0), Vector2(-18.0, -9.0), Vector2(-8.0, -4.0)
-	]), Color(0.28, 0.3, 0.34))
-	draw_colored_polygon(PackedVector2Array([
-		Vector2(-12.0, 4.0), Vector2(-18.0, 9.0), Vector2(-8.0, 4.0)
-	]), Color(0.28, 0.3, 0.34))
-	var flicker := 0.7 + 0.3 * sin(life * 45.0)
-	draw_circle(Vector2(-17.0, 0.0), 3.5 * flicker, Color(1.0, 0.72, 0.3, 0.9))
-	draw_line(Vector2(-17.0, 0.0), Vector2(-27.0 - 6.0 * flicker, 0.0), Color(1.0, 0.55, 0.2, 0.55), 3.0)
+func _build_rocket() -> void:
+	var hull_material := StandardMaterial3D.new()
+	hull_material.albedo_color = Color(0.30, 0.34, 0.24)
+	hull_material.metallic = 0.6
+	hull_material.roughness = 0.45
+
+	var hull := CylinderMesh.new()
+	hull.top_radius = 0.062
+	hull.bottom_radius = 0.062
+	hull.height = 0.55
+	hull.radial_segments = 10
+	var hull_node := MeshInstance3D.new()
+	hull_node.mesh = hull
+	hull_node.material_override = hull_material
+	_visual.add_child(hull_node)
+
+	var nose := CylinderMesh.new()
+	nose.top_radius = 0.0
+	nose.bottom_radius = 0.062
+	nose.height = 0.20
+	nose.radial_segments = 10
+	var nose_node := MeshInstance3D.new()
+	nose_node.mesh = nose
+	nose_node.material_override = hull_material
+	nose_node.position = Vector3(0.0, 0.375, 0.0)
+	_visual.add_child(nose_node)
+
+	var flame := CylinderMesh.new()
+	flame.top_radius = 0.055
+	flame.bottom_radius = 0.0
+	flame.height = 0.34
+	flame.radial_segments = 8
+	var flame_node := MeshInstance3D.new()
+	flame_node.mesh = flame
+	flame_node.material_override = _make_emissive(Color(1.0, 0.62, 0.20), 6.0)
+	flame_node.position = Vector3(0.0, -0.44, 0.0)
+	flame_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_visual.add_child(flame_node)
+
+	_rocket_light = OmniLight3D.new()
+	_rocket_light.name = "RocketGlow"
+	_rocket_light.position = Vector3(0.0, -0.35, 0.0)
+	_rocket_light.light_color = Color(1.0, 0.64, 0.28)
+	_rocket_light.light_energy = 2.4
+	_rocket_light.omni_range = 3.4
+	_rocket_light.omni_attenuation = 1.7
+	_rocket_light.shadow_enabled = false
+	_visual.add_child(_rocket_light)
 
 
-func _draw_acid() -> void:
-	if _trail.size() > 1:
-		for i in range(1, _trail.size()):
-			var alpha := float(i) / float(_trail.size())
-			draw_line(to_local(_trail[i - 1]), to_local(_trail[i]), Color(0.35, 0.95, 0.3, 0.1 + 0.25 * alpha), 3.0, true)
-	var wobble := 1.0 + 0.12 * sin(life * 22.0)
-	draw_circle(Vector2.ZERO, 9.0 * wobble, Color(0.25, 0.85, 0.22, 0.3))
-	draw_circle(Vector2.ZERO, 6.5 * wobble, Color(0.45, 1.0, 0.4, 0.9))
-	draw_circle(Vector2(-1.5, -1.5), 2.6, Color(0.85, 1.0, 0.75, 0.95))
-	draw_circle(Vector2(3.0, 3.0), 1.4, Color(0.3, 0.7, 0.2, 0.8))
+func _build_acid_visual() -> void:
+	_clear_visual()
+	_visual = Node3D.new()
+	_visual.name = "AcidGlob"
+	add_child(_visual)
+	var material := _make_emissive(Color(0.35, 0.95, 0.25), 3.2)
+	var blob := SphereMesh.new()
+	blob.radius = 0.17
+	blob.height = 0.34
+	blob.radial_segments = 10
+	blob.rings = 6
+	var core := MeshInstance3D.new()
+	core.mesh = blob
+	core.material_override = material
+	core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_visual.add_child(core)
+
+	var drip := SphereMesh.new()
+	drip.radius = 0.06
+	drip.height = 0.12
+	drip.radial_segments = 8
+	drip.rings = 4
+	_drip_a = MeshInstance3D.new()
+	_drip_a.mesh = drip
+	_drip_a.material_override = material
+	_drip_a.position = Vector3(0.05, -0.20, 0.0)
+	_drip_a.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_visual.add_child(_drip_a)
+	_drip_b = MeshInstance3D.new()
+	_drip_b.mesh = drip
+	_drip_b.material_override = material
+	_drip_b.position = Vector3(-0.06, -0.28, 0.03)
+	_drip_b.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_visual.add_child(_drip_b)
+
+
+func _update_rocket_visual() -> void:
+	if _rocket_light == null:
+		return
+	var flicker := 0.5 + 0.5 * sin(_flicker * 42.0)
+	_rocket_light.light_energy = 1.8 + flicker * 1.5
+
+
+func _update_acid_visual(delta: float) -> void:
+	if _visual == null:
+		return
+	var pulse := 1.0 + sin(_life * 18.0) * 0.08
+	_visual.scale = Vector3(pulse, pulse, pulse)
+	if _drip_a != null:
+		_drip_a.position.y -= delta * 1.4
+		if _drip_a.position.y < -0.55:
+			_drip_a.position.y = -0.18
+	if _drip_b != null:
+		_drip_b.position.y -= delta * 1.1
+		if _drip_b.position.y < -0.60:
+			_drip_b.position.y = -0.24
+
+
+func _clear_visual() -> void:
+	if _visual != null and is_instance_valid(_visual):
+		remove_child(_visual)
+		_visual.queue_free()
+	_visual = null
+	_rocket_light = null
+	_drip_a = null
+	_drip_b = null
+
+
+func _basis_along_y(direction: Vector3) -> Basis:
+	var y := direction.normalized()
+	var up := Vector3.UP
+	if absf(y.dot(up)) > 0.995:
+		up = Vector3.BACK
+	var x := up.cross(y).normalized()
+	var z := x.cross(y).normalized()
+	return Basis(x, y, z)
+
+
+func _make_emissive(tint: Color, energy: float) -> StandardMaterial3D:
+	var material := StandardMaterial3D.new()
+	material.albedo_color = tint
+	material.emission_enabled = true
+	material.emission = tint
+	material.emission_energy_multiplier = energy
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	return material

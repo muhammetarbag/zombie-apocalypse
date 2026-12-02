@@ -1,343 +1,345 @@
 class_name VfxManager
-extends Node2D
+extends Node3D
 
-## Procedural battlefield VFX hub: muzzle flashes, blood bursts, explosions,
-## floating combat text, barricade sparks, screen shake and the ambient
-## rain / fog layer that gives the night street its atmosphere.
-##
-## Every effect is drawn with CanvasItem primitives, so the scene stays free of
-## imported particle textures and runs identically in headless builds.
+## 3D combat effects for the night street: ambient rain streaks, muzzle flashes,
+## blood bursts, RPG blasts, barricade sparks, bullet tracers and screen shake.
+## Every effect is a real 3D node so the street lights and fog tint it correctly.
 
-const MAX_PARTICLES := 520
-const RAIN_DROPS := 260
-const FOG_BANDS := 9
-const SHAKE_LIMIT := 30.0
-const SHAKE_DECAY := 42.0
-const MUZZLE_FLASH_LIFE := 0.08
+const RAIN_STREAK_COUNT := 190
+const RAIN_HEIGHT := 13.0
+const RAIN_SPEED := 16.0
+const RAIN_SPREAD_X := Vector2(-13.0, 19.0)
+const RAIN_SPREAD_Z := Vector2(-9.0, 7.0)
+const MAX_PARTICLES := 240
 
+var _rain_root: Node3D = null
+var _rain_phase: float = 0.0
+var _rain_enabled: bool = true
 var _particles: Array[Dictionary] = []
-var _rain: Array[Dictionary] = []
-var _fog: Array[Dictionary] = []
 var _shake: float = 0.0
-var _shake_phase: float = 0.0
-var _time: float = 0.0
-var _rng := RandomNumberGenerator.new()
+var _materials: Dictionary = {}
 
 
 func _ready() -> void:
-	z_index = 1500
-	_rng.seed = 7717
 	_build_rain()
-	_build_fog()
-	queue_redraw()
 
 
 func _process(delta: float) -> void:
-	if delta <= 0.0:
-		return
-	_time += delta
-	_shake_phase += delta * 46.0
-	_shake = maxf(0.0, _shake - delta * (SHAKE_DECAY + _shake * 5.0))
-	_tick_particles(delta)
-	_tick_rain(delta)
-	_tick_fog(delta)
-	queue_redraw()
+	_update_rain(delta)
+	_update_particles(delta)
+	_shake = maxf(0.0, _shake - delta * 2.4)
 
 
-func spawn_muzzle_flash(pos: Vector2, angle: float, reduced: bool = false) -> void:
-	var power := 0.5 if reduced else 1.0
-	var count := 3 if reduced else 8
-	var direction := Vector2.RIGHT.rotated(angle)
-	var flash := _add_particle("flash", pos, Vector2.ZERO, MUZZLE_FLASH_LIFE * power + 0.035,
-		Color(1.0, 0.88, 0.56, 0.95), 9.0 * power + 3.0)
-	flash["grow"] = 26.0 * power
-	for index in count:
-		var spread := _rng.randf_range(-0.32, 0.32)
-		var speed := _rng.randf_range(200.0, 520.0) * power
-		_add_particle("spark", pos, direction.rotated(spread) * speed,
-			_rng.randf_range(0.08, 0.19), Color(1.0, 0.78, 0.36, 0.9),
-			1.6 * power + 0.8, 240.0, 3.2)
+func set_rain_enabled(enabled: bool) -> void:
+	_rain_enabled = enabled
+	if _rain_root != null:
+		_rain_root.visible = enabled
+
+
+## Brief muzzle flash: a bright omni light plus a spark burst, dimmed when a
+## flash hider is installed.
+func spawn_muzzle_flash(pos: Vector3, dir: Vector3, reduced: bool = false) -> void:
+	var direction := _safe_dir(dir)
+	var light := OmniLight3D.new()
+	light.light_color = Color(1.0, 0.76, 0.42)
+	light.light_energy = 2.0 if reduced else 5.4
+	light.omni_range = 3.4
+	light.omni_attenuation = 1.7
+	light.shadow_enabled = false
+	light.position = pos + direction * 0.22 + Vector3.UP * 0.05
+	add_child(light)
+	var fade := create_tween()
+	fade.tween_property(light, "light_energy", 0.0, 0.10).set_ease(Tween.EASE_OUT)
+	fade.tween_callback(light.queue_free)
+
 	if reduced:
 		return
-	for index in 3:
-		_add_particle("smoke", pos + direction * _rng.randf_range(6.0, 22.0),
-			direction * _rng.randf_range(20.0, 70.0) + Vector2(0.0, -14.0),
-			_rng.randf_range(0.35, 0.7), Color(0.55, 0.56, 0.6, 0.4),
-			_rng.randf_range(3.0, 5.5), -22.0, 1.2)
-	if _rng.randf() < 0.75:
-		var eject := Vector2(-direction.y, direction.x) * _rng.randf_range(90.0, 170.0)
-		_add_particle("casing", pos, eject + Vector2(0.0, -110.0), _rng.randf_range(0.5, 0.9),
-			Color(0.82, 0.66, 0.3, 0.9), 1.8, 780.0, 0.4)
+
+	var core := MeshInstance3D.new()
+	var sphere := SphereMesh.new()
+	sphere.radius = 0.085
+	sphere.height = 0.17
+	sphere.radial_segments = 8
+	sphere.rings = 4
+	core.mesh = sphere
+	var core_material := _unique_material(Color(1.0, 0.86, 0.6, 0.95))
+	core.material_override = core_material
+	core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	core.position = pos + direction * 0.16
+	add_child(core)
+	var pop := create_tween()
+	pop.set_parallel(true)
+	pop.tween_property(core, "scale", Vector3.ONE * 2.4, 0.09)
+	pop.tween_property(core_material, "albedo_color:a", 0.0, 0.09)
+	pop.chain().tween_callback(core.queue_free)
+
+	for index in 5:
+		var spark_velocity: Vector3 = direction * randf_range(2.4, 5.0) \
+			+ _random_cone(0.9) * randf_range(1.2, 3.0)
+		_spawn_particle(core.position, spark_velocity, Color(1.0, 0.72, 0.3, 0.95),
+			randf_range(0.012, 0.024), randf_range(0.10, 0.22), -6.0)
 
 
-func spawn_blood(pos: Vector2, dir: Vector2, is_headshot: bool = false) -> void:
-	var base := dir.normalized()
-	if base.length_squared() < 0.001:
-		base = Vector2.RIGHT
-	var count := 22 if is_headshot else 12
-	var power := 1.35 if is_headshot else 1.0
+## 3D crimson droplets thrown along the impact direction.
+func spawn_blood(pos: Vector3, dir: Vector3, is_headshot: bool = false) -> void:
+	var direction := _safe_dir(dir)
+	var count := 13 if is_headshot else 7
+	var color := Color(0.72, 0.06, 0.08, 0.92) if is_headshot else Color(0.52, 0.05, 0.07, 0.85)
+	var max_size := 0.065 if is_headshot else 0.045
 	for index in count:
-		var spread := _rng.randf_range(-1.25, 1.25) if is_headshot else _rng.randf_range(-0.8, 0.8)
-		var speed := _rng.randf_range(80.0, 320.0) * power
-		var droplet := _add_particle("blood",
-			pos + Vector2(_rng.randf_range(-3.0, 3.0), _rng.randf_range(-3.0, 3.0)),
-			base.rotated(spread) * speed,
-			_rng.randf_range(0.24, 0.62),
-			Color(0.62, 0.06, 0.08, 0.92),
-			_rng.randf_range(1.6, 4.4), 640.0, 1.3)
-		droplet["grow"] = -2.4
-	if is_headshot:
-		var ring := _add_particle("ring", pos, Vector2.ZERO, 0.3,
-			Color(1.0, 0.82, 0.36, 0.75), 5.0)
-		ring["grow"] = 150.0
-		_add_particle("flash", pos, Vector2.ZERO, 0.1, Color(1.0, 0.94, 0.72, 0.9), 10.0)
+		var velocity: Vector3 = direction * randf_range(1.4, 4.6) \
+			+ _random_cone(1.5) * randf_range(0.6, 2.6) \
+			+ Vector3.UP * randf_range(0.2, 1.6)
+		_spawn_particle(pos, velocity, color, randf_range(0.022, max_size),
+			randf_range(0.45, 0.95), -10.5)
 
 
-func spawn_explosion(pos: Vector2, radius: float) -> void:
-	var safe_radius := maxf(radius, 16.0)
-	var ring := _add_particle("ring", pos, Vector2.ZERO, 0.5,
-		Color(1.0, 0.72, 0.34, 0.85), 12.0)
-	ring["grow"] = safe_radius * 2.1
-	var inner := _add_particle("ring", pos, Vector2.ZERO, 0.3,
-		Color(1.0, 0.94, 0.78, 0.7), 4.0)
-	inner["grow"] = safe_radius * 1.1
-	var core := _add_particle("flash", pos, Vector2.ZERO, 0.17,
-		Color(1.0, 0.9, 0.66, 0.95), safe_radius * 0.36)
-	core["grow"] = safe_radius * 0.5
-	for index in int(clampf(safe_radius * 0.22, 14.0, 34.0)):
-		var angle := _rng.randf_range(0.0, TAU)
-		var speed := _rng.randf_range(0.35, 1.25) * safe_radius * 4.2
-		_add_particle("spark", pos, Vector2.RIGHT.rotated(angle) * speed,
-			_rng.randf_range(0.18, 0.52), Color(1.0, 0.68, 0.28, 0.95),
-			_rng.randf_range(1.4, 3.4), 540.0, 1.1)
-	for index in int(clampf(safe_radius * 0.11, 6.0, 14.0)):
-		var drift := Vector2(_rng.randf_range(-0.5, 0.5), -1.0).normalized() * _rng.randf_range(30.0, 150.0)
-		_add_particle("smoke", pos + Vector2(_rng.randf_range(-14.0, 14.0), _rng.randf_range(-14.0, 14.0)),
-			drift, _rng.randf_range(0.7, 1.5), Color(0.32, 0.3, 0.28, 0.55),
-			_rng.randf_range(6.0, 15.0), -26.0, 0.9)
-	for index in 7:
-		var shard_dir := Vector2.RIGHT.rotated(_rng.randf_range(-PI, PI))
-		_add_particle("shard", pos, shard_dir * _rng.randf_range(120.0, 420.0),
-			_rng.randf_range(0.4, 0.9), Color(0.22, 0.2, 0.18, 0.9),
-			_rng.randf_range(1.4, 3.2), 760.0, 0.5)
+## Expanding fiery sphere + ground shockwave ring + bright flash light.
+func spawn_explosion(pos: Vector3, radius: float) -> void:
+	var blast := maxf(radius, 0.5)
+
+	var sphere_instance := MeshInstance3D.new()
+	var sphere := SphereMesh.new()
+	sphere.radius = 0.5
+	sphere.height = 1.0
+	sphere.radial_segments = 16
+	sphere.rings = 8
+	sphere_instance.mesh = sphere
+	var fire_material := _unique_material(Color(1.0, 0.52, 0.16, 0.92))
+	sphere_instance.material_override = fire_material
+	sphere_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	sphere_instance.position = pos
+	sphere_instance.scale = Vector3.ONE * 0.4
+	add_child(sphere_instance)
+	var expand := create_tween()
+	expand.set_parallel(true)
+	expand.tween_property(sphere_instance, "scale", Vector3.ONE * blast * 1.35, 0.30) \
+		.set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
+	expand.tween_property(fire_material, "albedo_color:a", 0.0, 0.45)
+	expand.chain().tween_callback(sphere_instance.queue_free)
+
+	var ring_instance := MeshInstance3D.new()
+	var ring := TorusMesh.new()
+	ring.inner_radius = 0.55
+	ring.outer_radius = 0.72
+	ring.rings = 28
+	ring.ring_segments = 8
+	ring_instance.mesh = ring
+	var ring_material := _unique_material(Color(1.0, 0.78, 0.4, 0.8))
+	ring_instance.material_override = ring_material
+	ring_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ring_instance.position = Vector3(pos.x, 0.08, pos.z)
+	add_child(ring_instance)
+	var shock := create_tween()
+	shock.set_parallel(true)
+	shock.tween_property(ring_instance, "scale", Vector3.ONE * blast * 1.9, 0.42) \
+		.set_ease(Tween.EASE_OUT)
+	shock.tween_property(ring_material, "albedo_color:a", 0.0, 0.46)
+	shock.chain().tween_callback(ring_instance.queue_free)
+
+	var light := OmniLight3D.new()
+	light.light_color = Color(1.0, 0.62, 0.26)
+	light.light_energy = 10.0
+	light.omni_range = maxf(blast * 4.5, 6.0)
+	light.omni_attenuation = 1.4
+	light.shadow_enabled = false
+	light.position = pos + Vector3.UP * 0.6
+	add_child(light)
+	var die := create_tween()
+	die.tween_property(light, "light_energy", 0.0, 0.38).set_ease(Tween.EASE_IN)
+	die.tween_callback(light.queue_free)
+
+	for index in 14:
+		var ember_velocity := Vector3(randf_range(-1.0, 1.0), randf_range(0.3, 1.0),
+			randf_range(-1.0, 1.0)) * blast * randf_range(0.8, 2.4)
+		ember_velocity.y = absf(ember_velocity.y) + randf_range(1.0, 4.0)
+		_spawn_particle(pos, ember_velocity, Color(1.0, 0.6, 0.22, 0.9),
+			randf_range(0.03, 0.08), randf_range(0.35, 0.8), -8.0)
 
 
-func spawn_floating_text(pos: Vector2, text: String, color: Color) -> void:
-	if text.is_empty():
+## Impact sparks on the barricade, cyan when the shock tier discharges.
+func spawn_barricade_sparks(pos: Vector3, is_shock: bool = false) -> void:
+	var color := Color(0.42, 0.95, 1.0, 0.95) if is_shock else Color(1.0, 0.66, 0.3, 0.9)
+	var light := OmniLight3D.new()
+	light.light_color = color
+	light.light_energy = 2.6 if is_shock else 1.5
+	light.omni_range = 4.0 if is_shock else 2.6
+	light.shadow_enabled = false
+	light.position = pos + Vector3(0.15, 0.1, 0.0)
+	add_child(light)
+	var flash := create_tween()
+	flash.tween_property(light, "light_energy", 0.0, 0.16).set_ease(Tween.EASE_OUT)
+	flash.tween_callback(light.queue_free)
+
+	for index in 9:
+		var velocity := Vector3(randf_range(0.6, 3.4), randf_range(0.6, 3.2),
+			randf_range(-2.2, 2.2))
+		_spawn_particle(pos, velocity, color, randf_range(0.012, 0.030),
+			randf_range(0.16, 0.40), -11.0)
+
+
+## Glowing 3D bullet trail between two points.
+func spawn_tracer(from_pos: Vector3, to_pos: Vector3, color: Color) -> void:
+	var offset := to_pos - from_pos
+	var length := offset.length()
+	if length < 0.05:
 		return
-	var particle := _add_particle("text", pos, Vector2(0.0, -42.0), 0.95, color, 15.0, -12.0, 2.1)
-	particle["text"] = text
-
-
-func spawn_barricade_sparks(pos: Vector2, is_shock: bool = false) -> void:
-	var color := Color(0.5, 0.92, 1.0, 0.95) if is_shock else Color(1.0, 0.72, 0.34, 0.95)
-	var count := 15 if is_shock else 9
-	for index in count:
-		var velocity := Vector2(_rng.randf_range(-250.0, 80.0), _rng.randf_range(-240.0, 110.0))
-		_add_particle("spark", pos, velocity, _rng.randf_range(0.16, 0.42),
-			color, _rng.randf_range(1.0, 2.4), 720.0, 0.7)
-	var flash := _add_particle("flash", pos, Vector2.ZERO, 0.12, color, 8.0 if is_shock else 6.0)
-	flash["grow"] = 22.0
-	if is_shock:
-		for index in 3:
-			var arc := _add_particle("tracer", pos, Vector2(_rng.randf_range(-260.0, 60.0), _rng.randf_range(-160.0, 160.0)),
-				0.16, Color(0.66, 0.96, 1.0, 0.9), 1.4)
-			arc["length"] = _rng.randf_range(14.0, 34.0)
-
-
-func spawn_tracer(from: Vector2, to: Vector2, color: Color = Color(1.0, 0.86, 0.5, 0.85)) -> void:
-	var delta := to - from
-	var distance := delta.length()
-	if distance < 2.0:
-		return
-	var direction := delta / distance
-	var tracer := _add_particle("tracer", from, direction * 1500.0, 0.1, color, 1.5, 0.0, 0.0)
-	tracer["length"] = minf(distance, 260.0)
+	var tracer := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size = Vector3(0.03, 0.03, length)
+	tracer.mesh = box
+	var material := _unique_material(Color(color.r, color.g, color.b, 0.85))
+	tracer.material_override = material
+	tracer.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(tracer)
+	tracer.position = from_pos + offset * 0.5
+	var direction := offset / length
+	var up := Vector3.UP if absf(direction.y) < 0.98 else Vector3.RIGHT
+	tracer.look_at(to_pos, up)
+	var fade := create_tween()
+	fade.set_parallel(true)
+	fade.tween_property(material, "albedo_color:a", 0.0, 0.07)
+	fade.tween_property(tracer, "scale", Vector3(1.2, 1.2, 1.0), 0.07)
+	fade.chain().tween_callback(tracer.queue_free)
 
 
 func add_screen_shake(strength: float) -> void:
-	if strength <= 0.0:
-		return
-	_shake = clampf(_shake + strength, 0.0, SHAKE_LIMIT)
+	_shake = clampf(maxf(_shake, strength), 0.0, 1.6)
 
 
-func get_shake_offset() -> Vector2:
-	if _shake <= 0.05:
-		return Vector2.ZERO
-	var amount := clampf(_shake, 0.0, SHAKE_LIMIT)
-	var offset := Vector2(
-		sin(_shake_phase * 1.7) + sin(_shake_phase * 3.1) * 0.45,
-		cos(_shake_phase * 2.3) + cos(_shake_phase * 4.4) * 0.4
-	)
-	return offset * amount * 0.42
-
-
-func clear_effects() -> void:
-	_particles.clear()
-	_shake = 0.0
-	queue_redraw()
-
-
-func _add_particle(kind: String, pos: Vector2, velocity: Vector2, life: float, color: Color,
-		size: float, gravity: float = 0.0, drag: float = 0.0) -> Dictionary:
-	var particle := {
-		"kind": kind,
-		"pos": pos,
-		"vel": velocity,
-		"life": maxf(life, 0.01),
-		"max_life": maxf(life, 0.01),
-		"color": color,
-		"size": size,
-		"gravity": gravity,
-		"drag": drag,
-		"text": "",
-		"length": 0.0,
-		"grow": 0.0,
-	}
-	_particles.append(particle)
-	while _particles.size() > MAX_PARTICLES:
-		_particles.remove_at(0)
-	return particle
-
-
-func _tick_particles(delta: float) -> void:
-	for index in range(_particles.size() - 1, -1, -1):
-		var particle: Dictionary = _particles[index]
-		var life := float(particle["life"]) - delta
-		if life <= 0.0:
-			_particles.remove_at(index)
-			continue
-		particle["life"] = life
-		var velocity: Vector2 = particle["vel"]
-		var drag := float(particle["drag"])
-		if drag > 0.0:
-			velocity *= maxf(0.0, 1.0 - drag * delta)
-		velocity.y += float(particle["gravity"]) * delta
-		particle["vel"] = velocity
-		var pos: Vector2 = particle["pos"]
-		particle["pos"] = pos + velocity * delta
-		var grow := float(particle["grow"])
-		if not is_zero_approx(grow):
-			particle["size"] = float(particle["size"]) + grow * delta
+func get_shake_offset() -> Vector3:
+	if _shake <= 0.001:
+		return Vector3.ZERO
+	var amplitude := _shake * 0.22
+	return Vector3(randf_range(-amplitude, amplitude), randf_range(-amplitude, amplitude), 0.0)
 
 
 func _build_rain() -> void:
-	_rain.clear()
-	for index in RAIN_DROPS:
-		_rain.append({
-			"x": _rng.randf_range(-160.0, GameData.ARENA_W + 160.0),
-			"y": _rng.randf_range(-60.0, GameData.ARENA_H),
-			"speed": _rng.randf_range(660.0, 1240.0),
-			"length": _rng.randf_range(9.0, 26.0),
-			"alpha": _rng.randf_range(0.05, 0.19),
-		})
+	if _rain_root != null:
+		return
+	_rain_root = Node3D.new()
+	_rain_root.name = "RainStreaks"
+	_rain_root.rotation_degrees = Vector3(0.0, 0.0, -6.5)
+	add_child(_rain_root)
+	var material := _unshaded_material(Color(0.66, 0.79, 0.96, 0.34), true, true)
+	for layer in 2:
+		var streak_layer := MeshInstance3D.new()
+		streak_layer.name = "RainLayer%d" % layer
+		streak_layer.mesh = _build_rain_mesh(float(layer) * RAIN_HEIGHT)
+		streak_layer.material_override = material
+		streak_layer.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_rain_root.add_child(streak_layer)
 
 
-func _tick_rain(delta: float) -> void:
-	for drop in _rain:
-		drop["y"] = float(drop["y"]) + float(drop["speed"]) * delta
-		drop["x"] = float(drop["x"]) - 190.0 * delta
-		if float(drop["y"]) > GameData.ARENA_H + 40.0:
-			drop["y"] = -32.0
-			drop["x"] = _rng.randf_range(-160.0, GameData.ARENA_W + 200.0)
-		elif float(drop["x"]) < -200.0:
-			drop["x"] = GameData.ARENA_W + 120.0
+func _build_rain_mesh(y_offset: float) -> ArrayMesh:
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	surface.set_normal(Vector3(0.0, 0.0, 1.0))
+	for index in RAIN_STREAK_COUNT:
+		var x := randf_range(RAIN_SPREAD_X.x, RAIN_SPREAD_X.y)
+		var y := randf_range(0.0, RAIN_HEIGHT) + y_offset
+		var z := randf_range(RAIN_SPREAD_Z.x, RAIN_SPREAD_Z.y)
+		var height := randf_range(0.30, 0.85)
+		var width := randf_range(0.010, 0.022)
+		var shear := height * 0.12
+		surface.set_color(Color(1.0, 1.0, 1.0, randf_range(0.35, 1.0)))
+		var bottom_left := Vector3(x - width, y, z)
+		var bottom_right := Vector3(x + width, y, z)
+		var top_right := Vector3(x + width + shear, y + height, z)
+		var top_left := Vector3(x - width + shear, y + height, z)
+		surface.add_vertex(bottom_left)
+		surface.add_vertex(bottom_right)
+		surface.add_vertex(top_right)
+		surface.add_vertex(bottom_left)
+		surface.add_vertex(top_right)
+		surface.add_vertex(top_left)
+	return surface.commit()
 
 
-func _build_fog() -> void:
-	_fog.clear()
-	for index in FOG_BANDS:
-		var band_y := _rng.randf_range(300.0, 700.0)
-		_fog.append({
-			"y": band_y,
-			"h": _rng.randf_range(26.0, 68.0),
-			"alpha": _rng.randf_range(0.03, 0.085),
-			"drift": _rng.randf_range(-220.0, 220.0),
-			"speed": _rng.randf_range(6.0, 22.0) * (1.0 if index % 2 == 0 else -1.0),
-			"phase": _rng.randf_range(0.0, TAU),
-		})
+func _update_rain(delta: float) -> void:
+	if not _rain_enabled or _rain_root == null:
+		return
+	_rain_phase = fmod(_rain_phase + delta * RAIN_SPEED, RAIN_HEIGHT)
+	_rain_root.position.y = -_rain_phase
 
 
-func _tick_fog(delta: float) -> void:
-	for band in _fog:
-		band["drift"] = float(band["drift"]) + float(band["speed"]) * delta
-		if float(band["drift"]) > 300.0:
-			band["drift"] = -300.0
-		elif float(band["drift"]) < -300.0:
-			band["drift"] = 300.0
+func _spawn_particle(pos: Vector3, velocity: Vector3, color: Color, size: float,
+		life: float, gravity: float = -9.0) -> void:
+	if _particles.size() >= MAX_PARTICLES:
+		return
+	var droplet := MeshInstance3D.new()
+	var sphere := SphereMesh.new()
+	sphere.radius = maxf(size, 0.008)
+	sphere.height = maxf(size, 0.008) * 2.0
+	sphere.radial_segments = 6
+	sphere.rings = 3
+	droplet.mesh = sphere
+	droplet.material_override = _unshaded_material(color, true)
+	droplet.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	droplet.position = pos
+	add_child(droplet)
+	_particles.append({
+		"node": droplet,
+		"velocity": velocity,
+		"gravity": gravity,
+		"life": life,
+		"max_life": maxf(life, 0.01),
+	})
 
 
-func _draw() -> void:
-	_draw_fog()
-	_draw_rain()
-	for particle in _particles:
-		_draw_particle(particle)
+func _update_particles(delta: float) -> void:
+	var index := _particles.size() - 1
+	while index >= 0:
+		var entry: Dictionary = _particles[index]
+		var droplet: MeshInstance3D = entry["node"] as MeshInstance3D
+		if droplet == null or not is_instance_valid(droplet):
+			_particles.remove_at(index)
+			index -= 1
+			continue
+		var velocity: Vector3 = entry["velocity"]
+		velocity.y += float(entry["gravity"]) * delta
+		entry["velocity"] = velocity
+		droplet.position += velocity * delta
+		var life := float(entry["life"]) - delta
+		entry["life"] = life
+		if life <= 0.0:
+			droplet.queue_free()
+			_particles.remove_at(index)
+			index -= 1
+			continue
+		var ratio := clampf(life / float(entry["max_life"]), 0.0, 1.0)
+		droplet.scale = Vector3.ONE * maxf(0.08, ratio)
+		index -= 1
 
 
-func _draw_fog() -> void:
-	var width := GameData.ARENA_W + 440.0
-	for band in _fog:
-		var base_y := float(band["y"])
-		var height := float(band["h"])
-		var alpha := float(band["alpha"])
-		var x := -220.0 + float(band["drift"])
-		for step in 3:
-			var inset := float(step) * 30.0
-			var layer_y := base_y + float(step) * 5.0
-			var layer_h := maxf(height - float(step) * 10.0, 6.0)
-			draw_rect(Rect2(x + inset, layer_y, width - inset * 2.0, layer_h),
-				Color(0.56, 0.65, 0.78, alpha * (0.55 + 0.22 * float(step))), true)
+func _unshaded_material(color: Color, additive: bool = true,
+		vertex_color: bool = false) -> StandardMaterial3D:
+	var key := "%s|%s|%s" % [color.to_html(true), additive, vertex_color]
+	if _materials.has(key):
+		return _materials[key]
+	var material := StandardMaterial3D.new()
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.blend_mode = BaseMaterial3D.BLEND_MODE_ADD if additive else BaseMaterial3D.BLEND_MODE_MIX
+	material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	material.albedo_color = color
+	material.vertex_color_use_as_albedo = vertex_color
+	material.disable_receive_shadows = true
+	_materials[key] = material
+	return material
 
 
-func _draw_rain() -> void:
-	for drop in _rain:
-		var start := Vector2(float(drop["x"]), float(drop["y"]))
-		var speed := float(drop["speed"])
-		var direction := Vector2(-190.0, speed).normalized()
-		draw_line(start, start + direction * float(drop["length"]),
-			Color(0.68, 0.79, 0.94, float(drop["alpha"])), 1.0, true)
+func _unique_material(color: Color) -> StandardMaterial3D:
+	var source := _unshaded_material(color, true)
+	return source.duplicate() as StandardMaterial3D
 
 
-func _draw_particle(particle: Dictionary) -> void:
-	var ratio := clampf(float(particle["life"]) / float(particle["max_life"]), 0.0, 1.0)
-	var pos: Vector2 = particle["pos"]
-	var color: Color = particle["color"]
-	var size := float(particle["size"])
-	var tint := Color(color.r, color.g, color.b, color.a * ratio)
-	match String(particle["kind"]):
-		"spark":
-			var velocity: Vector2 = particle["vel"]
-			var heading := velocity.normalized() if velocity.length_squared() > 0.01 else Vector2.RIGHT
-			draw_line(pos, pos - heading * (size * 3.2 + 2.0), tint, maxf(1.0, size * 0.55), true)
-		"blood":
-			draw_circle(pos, maxf(size * (0.35 + 0.65 * ratio), 0.4), tint)
-		"smoke":
-			draw_circle(pos, maxf(size * (1.9 - ratio * 0.8), 0.6),
-				Color(color.r, color.g, color.b, color.a * ratio * 0.5))
-		"shard":
-			draw_rect(Rect2(pos - Vector2(size, size * 0.4), Vector2(size * 2.0, size * 0.9)), tint, true)
-		"casing":
-			draw_rect(Rect2(pos - Vector2(2.0, 1.0), Vector2(4.0, 2.0)),
-				Color(color.r, color.g, color.b, color.a * ratio), true)
-		"tracer":
-			var flight: Vector2 = particle["vel"]
-			var travel := flight.normalized() if flight.length_squared() > 0.01 else Vector2.RIGHT
-			draw_line(pos, pos - travel * float(particle["length"]), tint, 1.7, true)
-			draw_line(pos, pos - travel * float(particle["length"]) * 0.4,
-				Color(1.0, 1.0, 0.92, tint.a * 0.7), 1.0, true)
-		"ring":
-			draw_arc(pos, maxf(size, 1.0), 0.0, TAU, 40,
-				Color(color.r, color.g, color.b, color.a * ratio), 3.0, true)
-			draw_arc(pos, maxf(size, 1.0) * 0.82, 0.0, TAU, 32,
-				Color(1.0, 0.94, 0.8, color.a * ratio * 0.45), 1.2, true)
-		"text":
-			var font := ThemeDB.fallback_font
-			if font != null:
-				draw_string(font, pos + Vector2(-48.0, 0.0), String(particle["text"]),
-					HORIZONTAL_ALIGNMENT_CENTER, 96.0, int(size),
-					Color(0.02, 0.02, 0.03, tint.a * 0.65))
-				draw_string(font, pos + Vector2(-48.0, -1.5), String(particle["text"]),
-					HORIZONTAL_ALIGNMENT_CENTER, 96.0, int(size), tint)
-		_:
-			draw_circle(pos, maxf(size * (0.5 + 0.5 * ratio), 0.6), tint)
-			draw_circle(pos, maxf(size * ratio * 0.45, 0.4), Color(1.0, 1.0, 0.94, tint.a * 0.8))
+func _safe_dir(dir: Vector3) -> Vector3:
+	if dir.length_squared() < 0.000001:
+		return Vector3.FORWARD
+	return dir.normalized()
+
+
+func _random_cone(spread: float) -> Vector3:
+	return Vector3(randf_range(-spread, spread), randf_range(-spread, spread),
+		randf_range(-spread, spread))

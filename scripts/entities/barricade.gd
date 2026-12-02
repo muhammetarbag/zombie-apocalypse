@@ -1,82 +1,57 @@
 class_name Barricade
-extends Node2D
+extends Node3D
 
-## The shelter barricade. Four upgrade tiers, each drawn procedurally so the
-## game never depends on imported art. Tier 2 (barbed wire) and tier 3
-## (shock bunker) retaliate against melee attackers through thorns + stun.
+## Real 3D four-tier street barricade built from meshes textured with the
+## Gemini Neon surface maps: timber planks and sandbags, bolted steel slabs,
+## razor-wire coils and an electrified bunker bulkhead. No flat 2D boxes.
 
-signal damaged(current_hp: float, max_hp: float, hit_pos: Vector2)
+signal damaged(current_hp: float, max_hp: float, hit_pos: Vector3)
 signal destroyed()
 signal thorns_triggered(attacker: Node, damage: float, stun_duration: float)
 
-const HALF_W := 24.0
-const HALF_H := 138.0
-const MAX_TIER_FALLBACK := 0
+const SPAN_Z := 2.8
+const WALL_HEIGHT := 1.78
+const WOOD_TEXTURE := "res://assets/textures/tex_wood_steel.jpg"
+const BUNKER_TEXTURE := "res://assets/textures/tex_bunker_wall.jpg"
 
 var tier: int = 0
 var hp: float = 300.0
 var max_hp: float = 300.0
 
-var _hit_flash: float = 0.0
-var _shake: float = 0.0
+var _body: Node3D = null
+var _shock_light: OmniLight3D = null
+var _shock_material: StandardMaterial3D = null
 var _pulse: float = 0.0
-var _destroyed_emitted: bool = false
+var _flash: float = 0.0
 
-
-func _ready() -> void:
-	queue_redraw()
-
-
-func _process(delta: float) -> void:
-	var needs_redraw: bool = false
-	if _hit_flash > 0.0:
-		_hit_flash = maxf(0.0, _hit_flash - delta * 3.6)
-		needs_redraw = true
-	if _shake > 0.0:
-		_shake = maxf(0.0, _shake - delta * 30.0)
-		needs_redraw = true
-	if tier >= 3 and hp > 0.0:
-		_pulse += delta
-		needs_redraw = true
-	if needs_redraw:
-		queue_redraw()
+var _wood_material: StandardMaterial3D = null
+var _steel_material: StandardMaterial3D = null
+var _concrete_material: StandardMaterial3D = null
+var _sandbag_material: StandardMaterial3D = null
+var _wire_material: StandardMaterial3D = null
+var _rivet_material: StandardMaterial3D = null
 
 
 func setup(p_tier: int, p_hp: float) -> void:
-	tier = clampi(p_tier, 0, _max_tier())
-	var cfg: Dictionary = _get_tier_config()
-	max_hp = float(cfg.get("max_hp", 300.0))
-	if p_hp <= 0.0:
-		hp = max_hp
-	else:
-		hp = clampf(p_hp, 0.0, max_hp)
-	_hit_flash = 0.0
-	_shake = 0.0
-	_destroyed_emitted = false
-	queue_redraw()
+	tier = clampi(p_tier, 0, maxi(0, GameData.BARRICADE_TIERS.size() - 1))
+	var data: Dictionary = _tier_data()
+	max_hp = maxf(1.0, float(data.get("max_hp", 300.0)))
+	hp = max_hp if p_hp < 0.0 else clampf(p_hp, 0.0, max_hp)
+	position = Vector3(GameData.BARRICADE_X, 0.0, 0.0)
+	_rebuild()
 
 
-func apply_damage(amount: float, attacker: Node = null, hit_y: float = 520.0) -> void:
+func apply_damage(amount: float, attacker: Node = null, hit_z: float = 0.0) -> void:
 	if amount <= 0.0 or hp <= 0.0:
 		return
 	hp = maxf(0.0, hp - amount)
-	_hit_flash = 1.0
-	_shake = 5.5
-	damaged.emit(hp, max_hp, Vector2(global_position.x, hit_y))
-	queue_redraw()
-
-	var cfg: Dictionary = _get_tier_config()
-	var thorns: float = float(cfg.get("thorns_damage", 0.0))
-	var stun: float = float(cfg.get("stun_duration", 0.0))
-	if attacker != null and is_instance_valid(attacker) and (thorns > 0.0 or stun > 0.0):
-		if thorns > 0.0 and attacker.has_method("take_damage"):
-			attacker.take_damage(thorns, false, 0.0)
-		if stun > 0.0 and attacker.has_method("apply_stun"):
-			attacker.apply_stun(stun)
-		thorns_triggered.emit(attacker, thorns, stun)
-
-	if hp <= 0.0 and not _destroyed_emitted:
-		_destroyed_emitted = true
+	_flash = 1.0
+	var data: Dictionary = _tier_data()
+	damaged.emit(hp, max_hp, Vector3(global_position.x + 0.45, 1.0, clampf(hit_z, -SPAN_Z, SPAN_Z)))
+	var thorns: float = float(data.get("thorns_damage", 0.0))
+	if thorns > 0.0 and attacker != null and is_instance_valid(attacker):
+		thorns_triggered.emit(attacker, thorns, float(data.get("stun_duration", 0.0)))
+	if hp <= 0.0:
 		destroyed.emit()
 
 
@@ -90,172 +65,232 @@ func is_destroyed() -> bool:
 	return hp <= 0.0
 
 
-func _draw() -> void:
-	if hp <= 0.0:
-		_draw_rubble()
+func _process(delta: float) -> void:
+	if _body == null or not is_instance_valid(_body):
 		return
-	var cfg: Dictionary = _get_tier_config()
-	var base: Color = cfg.get("color", Color(0.42, 0.3, 0.18))
-	var accent: Color = cfg.get("accent_color", Color(0.78, 0.79, 0.84))
-	var offset := Vector2.ZERO
-	if _shake > 0.0:
-		offset.x = sin(_shake * 2.4) * _shake * 0.22
-	draw_set_transform(offset, 0.0, Vector2.ONE)
-
-	draw_rect(Rect2(-HALF_W - 11.0, HALF_H - 5.0, HALF_W * 2.0 + 22.0, 14.0), Color(0.0, 0.0, 0.0, 0.4))
-	draw_rect(Rect2(-HALF_W - 3.0, HALF_H - 12.0, HALF_W * 2.0 + 6.0, 12.0), base.darkened(0.45))
-
-	match tier:
-		1:
-			_draw_steel(base, accent)
-		2:
-			_draw_barbed(base, accent)
-		3:
-			_draw_shock(base, accent)
-		_:
-			_draw_wood(base, accent)
-
-	_draw_cracks(1.0 - get_hp_ratio())
-	_draw_hit_flash()
-	_draw_hp_bar()
-	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	_pulse += delta
+	_body.position.x = sin(_pulse * 70.0) * 0.035 * _flash
+	_flash = maxf(0.0, _flash - delta * 3.2)
+	if _shock_light != null and is_instance_valid(_shock_light):
+		var wave := 0.5 + 0.5 * sin(_pulse * 3.6)
+		_shock_light.light_energy = 1.6 + wave * 1.3 + _flash * 7.0
+	if _shock_material != null:
+		var glow := 0.5 + 0.5 * sin(_pulse * 3.6)
+		_shock_material.emission_energy_multiplier = 1.1 + glow * 0.9 + _flash * 4.0
 
 
-func _draw_wood(base: Color, accent: Color) -> void:
-	var plank_h: float = (HALF_H * 2.0) / 6.0
-	for index in 6:
-		var plank_y: float = -HALF_H + plank_h * float(index)
-		var shade: Color = base.lightened(0.05 * float(index % 3)) if index % 2 == 0 else base.darkened(0.1)
-		draw_rect(Rect2(-HALF_W, plank_y + 1.0, HALF_W * 2.0, plank_h - 2.0), shade)
-		draw_line(Vector2(-HALF_W, plank_y + plank_h - 0.5), Vector2(HALF_W, plank_y + plank_h - 0.5), base.darkened(0.5), 1.5)
-		draw_line(Vector2(-HALF_W + 4.0, plank_y + plank_h * 0.42), Vector2(HALF_W - 7.0, plank_y + plank_h * 0.36), base.darkened(0.32), 1.0)
-		draw_circle(Vector2(-HALF_W + 6.0, plank_y + plank_h * 0.5), 1.4, accent.darkened(0.15))
-		draw_circle(Vector2(HALF_W - 6.0, plank_y + plank_h * 0.5), 1.4, accent.darkened(0.15))
-	draw_rect(Rect2(-HALF_W - 3.0, -HALF_H, 6.0, HALF_H * 2.0), base.darkened(0.38))
-	draw_rect(Rect2(HALF_W - 3.0, -HALF_H, 6.0, HALF_H * 2.0), base.darkened(0.38))
-	draw_line(Vector2(-HALF_W + 3.0, HALF_H - 16.0), Vector2(HALF_W - 3.0, -HALF_H + 34.0), base.lightened(0.14), 4.0)
-	draw_rect(Rect2(-HALF_W - 4.0, -HALF_H - 5.0, HALF_W * 2.0 + 8.0, 6.0), base.darkened(0.3))
-
-
-func _draw_steel(base: Color, accent: Color) -> void:
-	draw_rect(Rect2(-HALF_W, -HALF_H, HALF_W * 2.0, HALF_H * 2.0), base.darkened(0.28))
-	var plate_h: float = (HALF_H * 2.0) / 3.0
-	for index in 3:
-		var plate_y: float = -HALF_H + plate_h * float(index) + 2.0
-		var plate := Rect2(-HALF_W + 1.0, plate_y, HALF_W * 2.0 - 2.0, plate_h - 4.0)
-		draw_rect(plate, base.lightened(0.05 * float(index)))
-		draw_rect(plate, base.darkened(0.55), false, 1.5)
-		draw_rect(Rect2(plate.position.x + 2.0, plate.position.y + 2.0, plate.size.x - 4.0, 2.0), base.lightened(0.22))
-		draw_circle(Vector2(plate.position.x + 5.5, plate.position.y + 6.0), 2.2, accent)
-		draw_circle(Vector2(plate.position.x + plate.size.x - 5.5, plate.position.y + 6.0), 2.2, accent)
-		draw_circle(Vector2(plate.position.x + 5.5, plate.position.y + plate.size.y - 6.0), 2.2, accent)
-		draw_circle(Vector2(plate.position.x + plate.size.x - 5.5, plate.position.y + plate.size.y - 6.0), 2.2, accent)
-	draw_line(Vector2(-HALF_W, -HALF_H * 0.12), Vector2(HALF_W, HALF_H * 0.12), base.darkened(0.38), 3.0)
-	draw_rect(Rect2(-HALF_W - 4.0, -HALF_H - 7.0, HALF_W * 2.0 + 8.0, 7.0), base.darkened(0.2))
-	draw_rect(Rect2(-HALF_W - 4.0, -HALF_H - 7.0, HALF_W * 2.0 + 8.0, 2.0), accent.darkened(0.25))
-
-
-func _draw_barbed(base: Color, accent: Color) -> void:
-	_draw_steel(base.darkened(0.18), accent)
-	var wire: Color = accent.lightened(0.08)
-	for row in 3:
-		var coil_y: float = -HALF_H + 20.0 + float(row) * 46.0
-		var points := PackedVector2Array()
-		for step in 15:
-			var t: float = float(step) / 14.0
-			var pos_x: float = -HALF_W - 8.0 + t * (HALF_W * 2.0 + 16.0)
-			points.append(Vector2(pos_x, coil_y + sin(t * TAU * 2.2) * 7.5))
-		draw_polyline(points, wire, 1.7)
-		for step in 8:
-			var t: float = float(step) / 7.0
-			var pos_x: float = -HALF_W - 5.0 + t * (HALF_W * 2.0 + 10.0)
-			var pos_y: float = coil_y + sin(t * TAU * 2.2) * 7.5
-			draw_line(Vector2(pos_x - 3.5, pos_y - 3.5), Vector2(pos_x + 3.5, pos_y + 3.5), wire, 1.3)
-			draw_line(Vector2(pos_x - 3.5, pos_y + 3.5), Vector2(pos_x + 3.5, pos_y - 3.5), wire, 1.3)
-	draw_rect(Rect2(-HALF_W - 4.0, -HALF_H - 9.0, HALF_W * 2.0 + 8.0, 4.0), wire.darkened(0.1))
-
-
-func _draw_shock(base: Color, accent: Color) -> void:
-	var glow: float = 0.5 + 0.5 * sin(_pulse * 3.6)
-	draw_rect(Rect2(-HALF_W - 5.0, -HALF_H - 8.0, HALF_W * 2.0 + 10.0, HALF_H * 2.0 + 12.0), base.darkened(0.55))
-	draw_rect(Rect2(-HALF_W, -HALF_H, HALF_W * 2.0, HALF_H * 2.0), base)
-	draw_rect(Rect2(-HALF_W, -HALF_H, HALF_W * 2.0, HALF_H * 2.0), base.darkened(0.6), false, 1.5)
-	for index in 4:
-		var bar_y: float = -HALF_H + 16.0 + float(index) * 40.0
-		var bar := Rect2(-HALF_W + 5.0, bar_y, HALF_W * 2.0 - 10.0, 6.0)
-		draw_rect(Rect2(bar.position - Vector2(3.0, 3.0), bar.size + Vector2(6.0, 6.0)), Color(accent.r, accent.g, accent.b, 0.14 + 0.14 * glow))
-		draw_rect(bar, Color(accent.r, accent.g, accent.b, 0.6 + 0.4 * glow))
-		draw_line(Vector2(bar.position.x, bar.position.y + 3.0), Vector2(bar.position.x + bar.size.x, bar.position.y + 3.0), Color(0.92, 1.0, 1.0, 0.5 + 0.5 * glow), 1.0)
-	for index in 3:
-		var start_y: float = -HALF_H + 24.0 + float(index) * 40.0
-		var arc_center := Vector2(-HALF_W + 4.0, start_y)
-		draw_arc(arc_center, 9.0 + 3.0 * glow, -0.9, 0.9, 8, Color(accent.r, accent.g, accent.b, 0.35 + 0.3 * glow), 1.6)
-	draw_rect(Rect2(-HALF_W - 6.0, -HALF_H - 12.0, HALF_W * 2.0 + 12.0, 6.0), accent.darkened(0.35))
-	draw_circle(Vector2(0.0, -HALF_H - 14.0), 11.0, Color(accent.r, accent.g, accent.b, 0.06 + 0.16 * glow))
-	draw_circle(Vector2(0.0, -HALF_H - 14.0), 5.0, Color(accent.r, accent.g, accent.b, 0.65 + 0.35 * glow))
-
-
-func _draw_cracks(damage: float) -> void:
-	if damage < 0.04:
-		return
-	var count: int = int(clampf(ceil(damage * 7.0), 1.0, 7.0))
-	var crack_color := Color(0.03, 0.03, 0.045, 0.72)
-	for index in count:
-		var seed_value: float = float(index) * 1.73 + float(tier) * 3.37
-		var start := Vector2(
-			-HALF_W + fposmod(seed_value * 37.0, HALF_W * 2.0),
-			-HALF_H + fposmod(seed_value * 61.0, HALF_H * 2.0)
-		)
-		var points := PackedVector2Array([start])
-		var cursor: Vector2 = start
-		for segment in 4:
-			var angle: float = sin(seed_value + float(segment) * 2.2) * 1.2 + PI * 0.5
-			cursor += Vector2(cos(angle), sin(angle)) * 8.0
-			cursor.x = clampf(cursor.x, -HALF_W, HALF_W)
-			cursor.y = clampf(cursor.y, -HALF_H, HALF_H)
-			points.append(cursor)
-		draw_polyline(points, crack_color, 1.4)
-
-
-func _draw_hit_flash() -> void:
-	if _hit_flash <= 0.0:
-		return
-	var alpha: float = clampf(_hit_flash, 0.0, 1.0) * 0.45
-	draw_rect(Rect2(-HALF_W, -HALF_H, HALF_W * 2.0, HALF_H * 2.0), Color(1.0, 0.96, 0.86, alpha))
-
-
-func _draw_hp_bar() -> void:
-	var ratio: float = get_hp_ratio()
-	var bar := Rect2(-HALF_W, -HALF_H - 18.0, HALF_W * 2.0, 5.0)
-	draw_rect(bar, Color(0.0, 0.0, 0.0, 0.55))
-	var fill_color := Color(0.36, 0.83, 0.42)
-	if ratio < 0.35:
-		fill_color = Color(0.94, 0.26, 0.22)
-	elif ratio < 0.65:
-		fill_color = Color(0.94, 0.72, 0.26)
-	draw_rect(Rect2(bar.position, Vector2(bar.size.x * ratio, bar.size.y)), fill_color)
-	draw_rect(bar, Color(0.0, 0.0, 0.0, 0.5), false, 1.0)
-
-
-func _draw_rubble() -> void:
-	var debris := Color(0.16, 0.13, 0.11)
-	draw_rect(Rect2(-HALF_W - 14.0, HALF_H - 8.0, HALF_W * 2.0 + 28.0, 12.0), Color(0.0, 0.0, 0.0, 0.42))
-	draw_line(Vector2(-HALF_W - 6.0, HALF_H - 2.0), Vector2(HALF_W + 2.0, HALF_H - 20.0), debris, 7.0)
-	draw_line(Vector2(-HALF_W + 4.0, HALF_H - 4.0), Vector2(HALF_W - 12.0, HALF_H - 26.0), debris.darkened(0.2), 6.0)
-	draw_line(Vector2(HALF_W - 4.0, HALF_H - 2.0), Vector2(HALF_W - 20.0, HALF_H - 14.0), debris.lightened(0.12), 5.0)
-	for index in 5:
-		var pos_x: float = -HALF_W + float(index) * 11.0
-		draw_rect(Rect2(pos_x, HALF_H - 6.0 - fposmod(float(index) * 3.0, 5.0), 6.0, 4.0), debris.lightened(0.08 * float(index)))
-	draw_line(Vector2(-HALF_W - 2.0, HALF_H - 16.0), Vector2(HALF_W + 6.0, HALF_H - 4.0), Color(0.4, 0.36, 0.3), 1.5)
-
-
-func _max_tier() -> int:
-	if GameData.BARRICADE_TIERS.is_empty():
-		return MAX_TIER_FALLBACK
-	return GameData.BARRICADE_TIERS.size() - 1
-
-
-func _get_tier_config() -> Dictionary:
+func _tier_data() -> Dictionary:
 	if GameData.BARRICADE_TIERS.is_empty():
 		return {}
-	return GameData.BARRICADE_TIERS[clampi(tier, 0, _max_tier())]
+	return GameData.BARRICADE_TIERS[clampi(tier, 0, GameData.BARRICADE_TIERS.size() - 1)]
+
+
+func _rebuild() -> void:
+	if _body != null and is_instance_valid(_body):
+		_body.queue_free()
+	_body = Node3D.new()
+	_body.name = "BarricadeBody"
+	add_child(_body)
+	_shock_light = null
+	_shock_material = null
+
+	_wood_material = _make_material(WOOD_TEXTURE, Vector2(2.4, 1.2), Color(0.62, 0.50, 0.38), 0.0, 0.85)
+	_steel_material = _make_material(BUNKER_TEXTURE, Vector2(1.6, 1.0), Color(0.56, 0.60, 0.66), 0.72, 0.44)
+	_concrete_material = _make_material(BUNKER_TEXTURE, Vector2(2.4, 1.4), Color(0.56, 0.57, 0.56), 0.08, 0.92)
+	_sandbag_material = _make_material(WOOD_TEXTURE, Vector2(1.0, 1.0), Color(0.50, 0.43, 0.31), 0.0, 1.0)
+	_wire_material = _make_material("", Vector2.ONE, Color(0.44, 0.46, 0.49), 0.92, 0.34)
+	_rivet_material = _make_material("", Vector2.ONE, Color(0.74, 0.77, 0.80), 0.95, 0.28)
+
+	match tier:
+		0:
+			_build_timber()
+		1:
+			_build_steel()
+		2:
+			_build_razor()
+		_:
+			_build_bunker()
+
+
+func _build_timber() -> void:
+	_add_box(Vector3(0.74, 0.26, SPAN_Z * 2.0 + 0.12), Vector3(-0.05, 0.13, 0.0), _sandbag_material)
+	for i in 6:
+		var z := -2.4 + float(i) * 0.96
+		var plank := _add_box(Vector3(0.34, 1.58, 0.90), Vector3(0.0, 0.86, z), _wood_material)
+		plank.rotation = Vector3(
+			deg_to_rad(randf_range(-2.5, 2.5)),
+			deg_to_rad(randf_range(-3.0, 3.0)),
+			deg_to_rad(randf_range(-1.5, 1.5))
+		)
+	for y in [0.42, 1.24]:
+		var rail := _add_box(Vector3(0.18, 0.22, SPAN_Z * 2.0 + 0.16), Vector3(0.30, float(y), 0.0), _wood_material)
+		rail.rotation.x = deg_to_rad(randf_range(-1.2, 1.2))
+	for z in [-2.35, 0.0, 2.35]:
+		var post := _add_box(Vector3(0.24, 1.50, 0.24), Vector3(-0.40, 0.75, float(z)), _wood_material)
+		post.rotation.z = deg_to_rad(-9.0)
+	for z in [-1.90, 1.90]:
+		var brace := _add_box(Vector3(0.16, 0.16, 2.40), Vector3(-0.30, 0.95, float(z)), _wood_material)
+		brace.rotation.x = deg_to_rad(36.0 * signf(float(z)))
+	for row in 2:
+		for i in 7:
+			var z := -2.30 + float(i) * 0.76 + (0.36 if row == 1 else 0.0)
+			var bag := _add_sphere(0.30, Vector3(0.42 + float(row) * 0.06, 0.16 + float(row) * 0.26, z), _sandbag_material)
+			bag.scale = Vector3(1.25, 0.72, 1.0)
+			bag.rotation.y = deg_to_rad(randf_range(-22.0, 22.0))
+	_add_box(Vector3(0.46, 0.18, SPAN_Z * 2.0 + 0.10), Vector3(0.0, 1.72, 0.0), _wood_material)
+
+
+func _build_steel() -> void:
+	_add_box(Vector3(0.82, 0.24, SPAN_Z * 2.0 + 0.15), Vector3(0.0, 0.12, 0.0), _concrete_material)
+	for i in 5:
+		var z := -2.28 + float(i) * 1.14
+		var slab := _add_box(Vector3(0.50, 1.74, 1.12), Vector3(0.0, 0.92, z), _steel_material)
+		slab.rotation.z = deg_to_rad(randf_range(-1.0, 1.0))
+		for ry in [0.35, 1.50]:
+			for rz in [-0.38, 0.0, 0.38]:
+				_add_sphere(0.045, Vector3(0.27, float(ry), z + float(rz)), _rivet_material)
+	_add_box(Vector3(0.20, 0.24, SPAN_Z * 2.0 + 0.18), Vector3(0.30, 0.52, 0.0), _steel_material)
+	_add_box(Vector3(0.20, 0.24, SPAN_Z * 2.0 + 0.18), Vector3(0.30, 1.52, 0.0), _steel_material)
+	for z in [-2.50, 2.50]:
+		_add_box(Vector3(0.34, 1.90, 0.30), Vector3(-0.05, 0.95, float(z)), _steel_material)
+	for i in 7:
+		var z := -2.30 + float(i) * 0.78
+		var bag := _add_sphere(0.30, Vector3(0.40, 0.16, z), _sandbag_material)
+		bag.scale = Vector3(1.20, 0.70, 1.0)
+
+
+func _build_razor() -> void:
+	_add_box(Vector3(0.88, 0.26, SPAN_Z * 2.0 + 0.15), Vector3(0.0, 0.13, 0.0), _concrete_material)
+	for i in 5:
+		var z := -2.28 + float(i) * 1.14
+		_add_box(Vector3(0.46, 1.80, 1.12), Vector3(0.0, 0.90, z), _steel_material)
+	for row in 2:
+		var y := 1.62 if row == 0 else 0.95
+		var x := 0.50 if row == 0 else 0.55
+		for i in 14:
+			var z := -2.60 + float(i) * 0.40
+			var coil := _add_torus(0.10, 0.28, Vector3(x, y, z), _wire_material)
+			coil.rotation = Vector3(PI * 0.5, 0.0, randf_range(-0.4, 0.4))
+			coil.scale = Vector3(1.0, 1.0, 0.55)
+	for z in [-2.55, -0.85, 0.85, 2.55]:
+		_add_box(Vector3(0.30, 1.95, 0.28), Vector3(0.02, 0.97, float(z)), _steel_material)
+	_add_box(Vector3(0.52, 0.18, SPAN_Z * 2.0 + 0.10), Vector3(0.0, 1.94, 0.0), _steel_material)
+
+
+func _build_bunker() -> void:
+	_add_box(Vector3(0.96, 0.28, SPAN_Z * 2.0 + 0.20), Vector3(0.0, 0.14, 0.0), _concrete_material)
+	_add_box(Vector3(0.62, 1.90, SPAN_Z * 2.0), Vector3(-0.05, 1.06, 0.0), _concrete_material)
+	for z in [-1.35, 1.35]:
+		_add_box(Vector3(0.20, 1.50, 2.35), Vector3(0.32, 1.00, float(z)), _steel_material)
+		for ry in [0.45, 1.55]:
+			for rz in [-0.85, -0.28, 0.28, 0.85]:
+				_add_sphere(0.05, Vector3(0.44, float(ry), float(z) + float(rz)), _rivet_material)
+	_shock_material = _make_emissive_material(Color(0.25, 0.95, 1.0), 2.4)
+	for y in [0.55, 1.05, 1.55]:
+		var rail := _add_box(Vector3(0.09, 0.08, SPAN_Z * 2.0 - 0.10), Vector3(0.50, float(y), 0.0), _shock_material)
+		rail.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for z in [-2.35, -1.18, 0.0, 1.18, 2.35]:
+		var bracket := _add_box(Vector3(0.08, 1.70, 0.08), Vector3(0.50, 1.05, float(z)), _shock_material)
+		bracket.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_add_box(Vector3(0.74, 0.16, SPAN_Z * 2.0 + 0.10), Vector3(-0.02, 2.06, 0.0), _steel_material)
+	for i in 9:
+		var z := -2.40 + float(i) * 0.60
+		var crown := _add_torus(0.08, 0.22, Vector3(0.18, 2.22, z), _wire_material)
+		crown.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+	_shock_light = OmniLight3D.new()
+	_shock_light.name = "ShockGlow"
+	_shock_light.position = Vector3(0.95, 1.10, 0.0)
+	_shock_light.light_color = Color(0.35, 0.95, 1.0)
+	_shock_light.light_energy = 2.4
+	_shock_light.omni_range = 6.5
+	_shock_light.omni_attenuation = 1.4
+	_shock_light.shadow_enabled = false
+	_body.add_child(_shock_light)
+	var rim := OmniLight3D.new()
+	rim.name = "ShockRim"
+	rim.position = Vector3(0.55, 1.55, -2.20)
+	rim.light_color = Color(0.30, 0.90, 1.0)
+	rim.light_energy = 1.2
+	rim.omni_range = 4.0
+	rim.shadow_enabled = false
+	_body.add_child(rim)
+
+
+func _add_box(size: Vector3, pos: Vector3, material: Material) -> MeshInstance3D:
+	var mesh := BoxMesh.new()
+	mesh.size = size
+	var node := MeshInstance3D.new()
+	node.mesh = mesh
+	node.position = pos
+	node.material_override = material
+	_body.add_child(node)
+	return node
+
+
+func _add_sphere(radius: float, pos: Vector3, material: Material) -> MeshInstance3D:
+	var mesh := SphereMesh.new()
+	mesh.radius = radius
+	mesh.height = radius * 2.0
+	mesh.radial_segments = 10
+	mesh.rings = 6
+	var node := MeshInstance3D.new()
+	node.mesh = mesh
+	node.position = pos
+	node.material_override = material
+	_body.add_child(node)
+	return node
+
+
+func _add_torus(inner: float, outer: float, pos: Vector3, material: Material) -> MeshInstance3D:
+	var mesh := TorusMesh.new()
+	mesh.inner_radius = inner
+	mesh.outer_radius = outer
+	mesh.rings = 20
+	mesh.ring_segments = 8
+	var node := MeshInstance3D.new()
+	node.mesh = mesh
+	node.position = pos
+	node.material_override = material
+	_body.add_child(node)
+	return node
+
+
+func _make_material(texture_path: String, uv_scale: Vector2, tint: Color, metallic: float, roughness: float) -> StandardMaterial3D:
+	var material := StandardMaterial3D.new()
+	material.albedo_color = tint
+	material.metallic = metallic
+	material.roughness = roughness
+	if not texture_path.is_empty():
+		var texture := _load_texture(texture_path)
+		if texture != null:
+			material.albedo_texture = texture
+			material.uv1_scale = Vector3(uv_scale.x, uv_scale.y, 1.0)
+	return material
+
+
+func _make_emissive_material(color: Color, energy: float) -> StandardMaterial3D:
+	var material := StandardMaterial3D.new()
+	material.albedo_color = color
+	material.emission_enabled = true
+	material.emission = color
+	material.emission_energy_multiplier = energy
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.roughness = 0.35
+	return material
+
+
+func _load_texture(path: String) -> Texture2D:
+	if path.is_empty():
+		return null
+	if ResourceLoader.exists(path):
+		var resource: Resource = ResourceLoader.load(path)
+		if resource is Texture2D:
+			return resource
+	if not FileAccess.file_exists(path):
+		return null
+	var image: Image = Image.load_from_file(ProjectSettings.globalize_path(path))
+	if image == null or image.is_empty():
+		return null
+	if image.get_width() > 0 and image.get_height() > 0:
+		image.generate_mipmaps()
+	return ImageTexture.create_from_image(image)

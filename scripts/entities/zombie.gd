@@ -1,133 +1,196 @@
 class_name Zombie
-extends Node2D
+extends Node3D
+
+## 3D zombie built around the Gemini Neon transparent sprite cutouts. The body
+## sways and lurches while walking, flashes red when hit, pulses cyan while
+## stunned by the electrified barricade and carries a thin 3D health bar.
+## Head and body hit spheres are separate, with the head kept above the torso.
 
 signal died(zombie: Zombie, was_headshot: bool, scrap_reward: int)
-signal spit_projectile(origin: Vector2, target_pos: Vector2, damage: float, speed: float)
-signal exploded(pos: Vector2, radius: float, damage: float, source_zombie: Zombie)
+signal spit_projectile(origin: Vector3, target_pos: Vector3, damage: float, speed: float)
+signal exploded(pos: Vector3, radius: float, damage: float, source_zombie: Zombie)
 
-const HIT_FLASH_TIME := 0.12
-const DEATH_TIME := 0.7
+const HEALTH_BAR_WIDTH := 0.92
+const BAR_OFFSET_Y := 0.24
+const DEATH_TIME := 0.9
 
 var zombie_type: String = "walker"
 var stats: Dictionary = {}
-var hp: float = 100.0
-var max_hp: float = 100.0
+var hp: float = 70.0
+var max_hp: float = 70.0
 var is_alive: bool = true
 var stun_timer: float = 0.0
 
-var _attack_timer: float = 0.0
+var world_height: float = 1.82
+var world_radius: float = 0.42
+var sprite_path: String = ""
+
+var _sprite: Sprite3D = null
+var _shadow: Node3D = null
+var _bar_root: Node3D = null
+var _bar_fill: MeshInstance3D = null
+var _bar_fill_material: StandardMaterial3D = null
+var _stun_light: OmniLight3D = null
+var _speed: float = 1.45
+var _attack_cd: float = 0.0
+var _attack_interval: float = 1.1
+var _attack_damage: float = 12.0
+var _attack_range: float = 0.75
 var _walk_phase: float = 0.0
-var _spark_phase: float = 0.0
-var _flash_timer: float = 0.0
+var _anim_t: float = 0.0
+var _flash: float = 0.0
+var _stun_flash: float = 0.0
+var _lunge: float = 0.0
+var _death_rot: float = 0.0
+var _dead_timer: float = -1.0
+var _head_radius: float = 0.21
+var _body_radius: float = 0.42
+var _head_y: float = 1.61
+var _body_y: float = 0.76
 
 
-func _ready() -> void:
-	z_index = int(position.y)
-	queue_redraw()
-
-
-func setup(p_type: String, spawn_pos: Vector2, hp_scale: float = 1.0) -> void:
+func setup(p_type: String, spawn_pos: Vector3, hp_scale: float = 1.0) -> void:
+	_clear_rig()
 	zombie_type = p_type if GameData.ZOMBIES.has(p_type) else "walker"
-	stats = GameData.ZOMBIES[zombie_type].duplicate(true)
-	max_hp = maxf(float(stats.get("max_hp", 100.0)) * maxf(hp_scale, 0.05), 1.0)
+	stats = GameData.ZOMBIES[zombie_type]
+	max_hp = maxf(1.0, float(stats.get("max_hp", 70.0)) * maxf(0.05, hp_scale))
 	hp = max_hp
-	position = spawn_pos
 	is_alive = true
 	stun_timer = 0.0
-	_attack_timer = randf_range(0.05, 0.35)
+	world_height = float(stats.get("world_height", 1.82))
+	world_radius = float(stats.get("world_radius", 0.42))
+	sprite_path = String(stats.get("sprite_path", ""))
+	_speed = float(stats.get("world_speed", 1.45))
+	_attack_interval = maxf(0.2, float(stats.get("attack_interval", 1.1)))
+	_attack_damage = float(stats.get("attack_damage", 12.0))
+	_attack_range = float(stats.get("world_attack_range", 0.75))
+	_head_radius = clampf(world_radius * 0.5, 0.13, 0.30)
+	_body_radius = world_radius
+	_body_y = world_height * 0.52
+	_head_y = world_height - _head_radius
+	position = Vector3(spawn_pos.x, 0.0, spawn_pos.z)
+	_dead_timer = -1.0
+	_flash = 0.0
+	_stun_flash = 0.0
+	_lunge = 0.0
 	_walk_phase = randf_range(0.0, TAU)
-	_spark_phase = 0.0
-	_flash_timer = 0.0
-	modulate = Color.WHITE
-	z_index = int(position.y)
-	queue_redraw()
+	_build_sprite()
+	_build_shadow()
+	_build_health_bar()
+	_build_stun_light()
+	_apply_bar()
+	set_process(true)
 
 
 func take_damage(amount: float, is_headshot: bool = false, knockback: float = 0.0) -> void:
-	if not is_alive:
+	if not is_alive or amount <= 0.0:
 		return
-	var armor := clampf(float(stats.get("armor", 0.0)), 0.0, 0.95)
-	var reduction := armor * (0.5 if is_headshot else 1.0)
-	hp = maxf(hp - maxf(amount, 0.0) * (1.0 - reduction), 0.0)
+	var applied := amount
+	if not is_headshot:
+		applied *= 1.0 - clampf(float(stats.get("armor", 0.0)), 0.0, 0.85)
+	hp = maxf(0.0, hp - applied)
+	_flash = 1.0
+	_lunge = maxf(_lunge, 0.35 if is_headshot else 0.20)
+	_apply_bar()
 	if knockback > 0.0:
-		position.x += knockback
-	_flash_timer = HIT_FLASH_TIME
-	modulate = Color(1.9, 1.45, 1.45)
+		position.x = minf(GameData.SPAWN_X, position.x + knockback * 0.06)
+		position.z = clampf(position.z + randf_range(-0.06, 0.06), GameData.LANE_MIN_Z, GameData.LANE_MAX_Z)
 	if hp <= 0.0:
 		_die(is_headshot)
-	queue_redraw()
 
 
 func apply_stun(duration: float) -> void:
 	if not is_alive or duration <= 0.0:
 		return
 	stun_timer = maxf(stun_timer, duration)
-	_spark_phase = 0.0
-	queue_redraw()
+	_stun_flash = 1.0
 
 
-func get_head_world_pos() -> Vector2:
-	return global_position + Vector2(0.0, float(stats.get("head_offset_y", -_height() * 0.85)))
+func get_head_world_pos() -> Vector3:
+	return global_position + Vector3(0.0, _head_y, 0.0)
 
 
-func get_body_world_pos() -> Vector2:
-	return global_position + Vector2(0.0, -_height() * 0.40)
+func get_body_world_pos() -> Vector3:
+	return global_position + Vector3(0.0, _body_y, 0.0)
 
 
 func get_head_radius() -> float:
-	return maxf(float(stats.get("head_radius", 12.0)), 4.0)
+	return _head_radius
 
 
 func get_body_radius() -> float:
-	return maxf(float(stats.get("radius", 18.0)), 8.0)
+	return _body_radius
 
 
-func check_hit(point: Vector2, extra_radius: float = 0.0) -> String:
+func check_hit(point: Vector3, extra_radius: float = 0.0) -> String:
 	if not is_alive:
 		return ""
-	if point.distance_to(get_head_world_pos()) <= get_head_radius() + extra_radius:
+	var head_reach := _head_radius + extra_radius
+	if point.distance_squared_to(get_head_world_pos()) <= head_reach * head_reach:
 		return "head"
-	if point.distance_to(get_body_world_pos()) <= get_body_radius() + extra_radius:
+	var body_reach := _body_radius + extra_radius
+	if point.distance_squared_to(get_body_world_pos()) <= body_reach * body_reach:
 		return "body"
 	return ""
 
 
 func tick_zombie(delta: float, barricade: Node) -> void:
-	if delta <= 0.0 or not is_alive:
+	if not is_alive:
 		return
-	_flash_timer = maxf(_flash_timer - delta, 0.0)
-	modulate = Color.WHITE.lerp(Color(1.9, 1.45, 1.45), clampf(_flash_timer / HIT_FLASH_TIME, 0.0, 1.0))
-	_attack_timer = maxf(_attack_timer - delta, 0.0)
+	_attack_cd = maxf(0.0, _attack_cd - delta)
 	if stun_timer > 0.0:
-		stun_timer = maxf(stun_timer - delta, 0.0)
-		_spark_phase += delta * 30.0
-		queue_redraw()
+		stun_timer = maxf(0.0, stun_timer - delta)
+		_walk_phase += delta * 9.0
 		return
-	_walk_phase += delta * (5.5 + float(stats.get("speed", 40.0)) * 0.05)
-	var speed := float(stats.get("speed", 40.0))
-	var stop_x := GameData.BARRICADE_X + float(stats.get("attack_range", 34.0))
-	if position.x > stop_x:
-		position.x = maxf(position.x - speed * delta, stop_x)
+
+	var barricade_x := GameData.BARRICADE_X
+	if barricade != null and is_instance_valid(barricade):
+		barricade_x = float(barricade.global_position.x)
+	var ranged := bool(stats.get("ranged", false))
+	var stop_x := barricade_x + world_radius + 0.18
+	if ranged:
+		stop_x = barricade_x + _attack_range + world_radius
+	var moving := position.x > stop_x + 0.01
+	if moving:
+		position.x = maxf(stop_x, position.x - _speed * delta)
+		position.z = lerpf(position.z, 0.0, clampf(delta * 1.2, 0.0, 1.0))
+		_walk_phase += delta * (5.0 + _speed * 2.0)
+	elif ranged:
+		if _attack_cd <= 0.0:
+			_attack_cd = _attack_interval
+			_lunge = 1.0
+			var spit_speed := clampf(float(stats.get("projectile_speed", 8.0)) * 0.035, 6.0, 26.0)
+			spit_projectile.emit(
+				get_head_world_pos(),
+				Vector3(barricade_x + 0.35, 1.05, global_position.z * 0.35),
+				_attack_damage,
+				spit_speed
+			)
 	else:
-		_try_attack(barricade)
-	z_index = int(position.y)
-	queue_redraw()
+		if _attack_cd <= 0.0:
+			_attack_cd = _attack_interval
+			_lunge = 1.0
+			if barricade != null and is_instance_valid(barricade) and barricade.has_method("apply_damage"):
+				barricade.apply_damage(_attack_damage, self, global_position.z)
 
 
-func _try_attack(barricade: Node) -> void:
-	if _attack_timer > 0.0:
+func _process(delta: float) -> void:
+	if stats.is_empty():
 		return
-	_attack_timer = maxf(float(stats.get("attack_interval", 1.0)), 0.15)
-	if bool(stats.get("ranged", false)):
-		var origin := get_head_world_pos() + Vector2(-6.0, 2.0)
-		var target := Vector2(GameData.BARRICADE_X + 8.0, clampf(position.y + randf_range(-16.0, 16.0), GameData.LANE_MIN_Y, GameData.LANE_MAX_Y))
-		spit_projectile.emit(origin, target, float(stats.get("attack_damage", 8.0)), float(stats.get("projectile_speed", 340.0)))
-		return
-	if barricade == null or not is_instance_valid(barricade):
-		return
-	if barricade.has_method("apply_damage"):
-		barricade.apply_damage(float(stats.get("attack_damage", 8.0)), self, position.y)
-		AudioManager.play_sfx("barricade_hit", 0.1, -5.0)
+	_anim_t += delta
+	_flash = maxf(0.0, _flash - delta * 5.0)
+	_stun_flash = maxf(0.0, _stun_flash - delta * 3.0)
+	_lunge = maxf(0.0, _lunge - delta * 2.5)
+	if not is_alive and _dead_timer >= 0.0:
+		_dead_timer -= delta
+		_tick_death()
+		if _dead_timer <= 0.0:
+			queue_free()
+			return
+	_apply_pose()
+	_apply_tint()
+	_apply_bar()
+	_apply_stun_light()
 
 
 func _die(was_headshot: bool) -> void:
@@ -135,204 +198,208 @@ func _die(was_headshot: bool) -> void:
 		return
 	is_alive = false
 	hp = 0.0
-	stun_timer = 0.0
-	_flash_timer = 0.0
+	_dead_timer = DEATH_TIME
+	if _sprite != null:
+		_death_rot = _sprite.rotation.z
+	if _bar_root != null:
+		_bar_root.visible = false
+	if _stun_light != null:
+		_stun_light.light_energy = 0.0
+	var reward := int(stats.get("scrap_reward", 0))
+	died.emit(self, was_headshot, reward)
 	if bool(stats.get("explodes", false)):
-		exploded.emit(global_position, float(stats.get("explode_radius", 0.0)), float(stats.get("explode_damage", 0.0)), self)
-	died.emit(self, was_headshot, int(stats.get("scrap_reward", 0)))
-	if is_inside_tree():
-		var tween := create_tween()
-		tween.tween_interval(DEATH_TIME)
-		tween.tween_callback(queue_free)
-	queue_redraw()
+		exploded.emit(
+			global_position + Vector3(0.0, _body_y, 0.0),
+			float(stats.get("world_explode_radius", 0.0)),
+			float(stats.get("explode_damage", 0.0)),
+			self
+		)
 
 
-func _height() -> float:
-	return maxf(float(stats.get("height", 90.0)), 24.0)
-
-
-func _base_color() -> Color:
-	var base: Color = stats.get("color", Color(0.34, 0.44, 0.30))
-	return base.darkened(0.62)
-
-
-func _accent_color() -> Color:
-	var accent: Color = stats.get("accent_color", Color(0.6, 0.9, 0.45))
-	return accent
-
-
-func _draw() -> void:
-	if stats.is_empty():
+func _tick_death() -> void:
+	if _sprite == null:
 		return
-	_draw_shadow()
+	var t := clampf((DEATH_TIME - _dead_timer) / DEATH_TIME, 0.0, 1.0)
+	_sprite.rotation.z = lerpf(_death_rot, -1.35, t)
+	_sprite.position.y = -0.32 * t
+	_sprite.position.x = 0.10 * t
+	_sprite.modulate = Color(1.0, 1.0, 1.0).lerp(Color(0.32, 0.28, 0.28), t)
+
+
+func _apply_pose() -> void:
+	if _sprite == null or not is_alive:
+		return
+	var walking := absf(sin(_walk_phase))
+	var sway := sin(_walk_phase) * (0.045 + _speed * 0.012)
+	_sprite.rotation.z = sway - _lunge * 0.10
+	_sprite.position.y = walking * (0.02 + _speed * 0.010) - _lunge * 0.04
+	_sprite.position.x = -_lunge * 0.08
+
+
+func _apply_tint() -> void:
+	if _sprite == null:
+		return
 	if not is_alive:
-		draw_set_transform(Vector2.ZERO, -1.35, Vector2.ONE)
-		_draw_silhouette()
-		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 		return
-	_draw_silhouette()
-	_draw_health_bar()
+	var tint := Color(1.0, 1.0, 1.0)
+	if _flash > 0.0:
+		tint = tint.lerp(Color(1.0, 0.22, 0.20), clampf(_flash, 0.0, 1.0) * 0.85)
+	var stun_amount := 0.0
 	if stun_timer > 0.0:
-		_draw_stun_sparks()
+		stun_amount = 0.55
+	stun_amount = maxf(stun_amount, _stun_flash)
+	if stun_amount > 0.0:
+		var pulse := 0.5 + 0.5 * sin(_anim_t * 16.0)
+		tint = tint.lerp(Color(0.35, 0.95, 1.0), stun_amount * (0.55 + pulse * 0.45))
+	_sprite.modulate = tint
 
 
-func _draw_silhouette() -> void:
-	match zombie_type:
-		"runner":
-			_draw_runner()
-		"brute":
-			_draw_brute()
-		"spitter":
-			_draw_spitter()
-		"bloater":
-			_draw_bloater()
-		_:
-			_draw_walker()
-
-
-func _draw_shadow() -> void:
-	draw_set_transform(Vector2(0.0, 1.0), 0.0, Vector2(1.0, 0.24))
-	draw_circle(Vector2.ZERO, _height() * 0.22, Color(0.0, 0.0, 0.0, 0.4))
-	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-
-
-func _draw_head(h: float, lean: Vector2, accent: Color) -> void:
-	var center := Vector2(lean.x, float(stats.get("head_offset_y", -h * 0.85)))
-	var radius := get_head_radius()
-	var body := _base_color().lightened(0.05)
-	draw_circle(center, radius, body)
-	draw_line(center + Vector2(-radius * 1.0, radius * 0.4), center + Vector2(radius * 0.7, radius * 0.25), body.darkened(0.35), 2.0)
-	draw_circle(center + Vector2(-radius * 0.42, -radius * 0.15), radius * 0.19, accent.darkened(0.15))
-	draw_circle(center + Vector2(-radius * 0.52, -radius * 0.15), radius * 0.07, Color(1.0, 0.96, 0.82, 0.85))
-
-
-func _draw_walker() -> void:
-	var h := _height()
-	var body := _base_color()
-	var accent := _accent_color()
-	var stride := sin(_walk_phase) * h * 0.05
-	draw_line(Vector2(-h * 0.05, -h * 0.34), Vector2(-h * 0.16 - stride, -2.0), body, h * 0.075)
-	draw_line(Vector2(h * 0.05, -h * 0.34), Vector2(h * 0.10 + stride, -2.0), body, h * 0.075)
-	var torso := PackedVector2Array([
-		Vector2(-h * 0.17, -h * 0.33), Vector2(h * 0.14, -h * 0.34),
-		Vector2(h * 0.10, -h * 0.66), Vector2(-h * 0.20, -h * 0.70)
-	])
-	draw_colored_polygon(torso, body)
-	draw_line(Vector2(-h * 0.14, -h * 0.60), Vector2(h * 0.09, -h * 0.63), accent.darkened(0.35), 2.0)
-	draw_line(Vector2(-h * 0.08, -h * 0.62), Vector2(-h * 0.30, -h * 0.40 + stride * 0.6), body, h * 0.055)
-	draw_line(Vector2(-h * 0.30, -h * 0.40 + stride * 0.6), Vector2(-h * 0.36, -h * 0.24), body, h * 0.045)
-	draw_circle(Vector2(-h * 0.37, -h * 0.22), h * 0.035, body)
-	_draw_head(h, Vector2(-h * 0.045, 0.0), accent)
-
-
-func _draw_runner() -> void:
-	var h := _height()
-	var body := _base_color()
-	var accent := _accent_color()
-	var stride := sin(_walk_phase) * h * 0.12
-	draw_line(Vector2(-h * 0.04, -h * 0.40), Vector2(-h * 0.22 - stride, -2.0), body, h * 0.06)
-	draw_line(Vector2(h * 0.04, -h * 0.40), Vector2(h * 0.16 + stride, -2.0), body, h * 0.06)
-	var torso := PackedVector2Array([
-		Vector2(-h * 0.13, -h * 0.38), Vector2(h * 0.13, -h * 0.40),
-		Vector2(h * 0.16, -h * 0.70), Vector2(-h * 0.12, -h * 0.74)
-	])
-	draw_colored_polygon(torso, body)
-	draw_line(Vector2(-h * 0.02, -h * 0.44), Vector2(h * 0.13, -h * 0.70), accent.darkened(0.4), 2.0)
-	draw_line(Vector2(h * 0.10, -h * 0.66), Vector2(h * 0.34, -h * 0.44), body, h * 0.045)
-	draw_line(Vector2(h * 0.10, -h * 0.62), Vector2(h * 0.30, -h * 0.34), body, h * 0.04)
-	_draw_head(h, Vector2(-h * 0.02, 0.0), accent)
-
-
-func _draw_brute() -> void:
-	var h := _height()
-	var body := _base_color()
-	var accent := _accent_color()
-	var stride := sin(_walk_phase) * h * 0.03
-	draw_line(Vector2(-h * 0.11, -h * 0.30), Vector2(-h * 0.14 - stride, -2.0), body, h * 0.11)
-	draw_line(Vector2(h * 0.11, -h * 0.30), Vector2(h * 0.14 + stride, -2.0), body, h * 0.11)
-	var torso := PackedVector2Array([
-		Vector2(-h * 0.20, -h * 0.30), Vector2(h * 0.20, -h * 0.30),
-		Vector2(h * 0.30, -h * 0.62), Vector2(h * 0.16, -h * 0.76),
-		Vector2(-h * 0.18, -h * 0.76), Vector2(-h * 0.30, -h * 0.60)
-	])
-	draw_colored_polygon(torso, body)
-	draw_line(Vector2(-h * 0.20, -h * 0.56), Vector2(h * 0.20, -h * 0.58), accent, 3.0)
-	draw_line(Vector2(-h * 0.16, -h * 0.45), Vector2(h * 0.16, -h * 0.46), accent.darkened(0.25), 2.0)
-	draw_circle(Vector2(-h * 0.21, -h * 0.66), h * 0.035, accent.lightened(0.1))
-	draw_circle(Vector2(h * 0.21, -h * 0.66), h * 0.035, accent.lightened(0.1))
-	draw_line(Vector2(-h * 0.27, -h * 0.64), Vector2(-h * 0.33, -h * 0.32 + stride), body, h * 0.10)
-	draw_line(Vector2(h * 0.27, -h * 0.64), Vector2(h * 0.33, -h * 0.32 - stride), body, h * 0.10)
-	draw_circle(Vector2(-h * 0.34, -h * 0.29 + stride), h * 0.065, body.lightened(0.05))
-	draw_circle(Vector2(h * 0.34, -h * 0.29 - stride), h * 0.065, body.lightened(0.05))
-	_draw_head(h, Vector2(-h * 0.02, 0.0), accent)
-
-
-func _draw_spitter() -> void:
-	var h := _height()
-	var body := _base_color()
-	var accent := _accent_color()
-	var stride := sin(_walk_phase) * h * 0.05
-	draw_line(Vector2(-h * 0.05, -h * 0.32), Vector2(-h * 0.14 - stride, -2.0), body, h * 0.06)
-	draw_line(Vector2(h * 0.05, -h * 0.32), Vector2(h * 0.10 + stride, -2.0), body, h * 0.06)
-	var torso := PackedVector2Array([
-		Vector2(-h * 0.14, -h * 0.32), Vector2(h * 0.12, -h * 0.33),
-		Vector2(h * 0.10, -h * 0.68), Vector2(-h * 0.13, -h * 0.70)
-	])
-	draw_colored_polygon(torso, body)
-	var head_y := float(stats.get("head_offset_y", -h * 0.85))
-	var sac := Vector2(-h * 0.02, head_y + get_head_radius() + h * 0.055)
-	draw_circle(sac, h * 0.115, Color(accent.r, accent.g, accent.b, 0.16))
-	draw_circle(sac, h * 0.078, Color(accent.r, accent.g, accent.b, 0.5))
-	draw_circle(sac + Vector2(-h * 0.012, h * 0.008), h * 0.042, accent.lightened(0.3))
-	for i in range(3):
-		var dy := fmod(_walk_phase * 7.0 + float(i) * 9.0, h * 0.16)
-		draw_circle(sac + Vector2(-h * 0.045 + float(i) * h * 0.045, h * 0.07 + dy), 1.8, Color(0.55, 1.0, 0.4, 0.55))
-	draw_line(Vector2(-h * 0.10, -h * 0.62), Vector2(-h * 0.26, -h * 0.46), body, h * 0.05)
-	draw_line(Vector2(h * 0.09, -h * 0.62), Vector2(h * 0.22, -h * 0.48), body, h * 0.05)
-	_draw_head(h, Vector2(-h * 0.02, 0.0), accent)
-
-
-func _draw_bloater() -> void:
-	var h := _height()
-	var body := _base_color()
-	var accent := _accent_color()
-	var breathe := 1.0 + sin(_walk_phase * 0.8) * 0.035
-	draw_line(Vector2(-h * 0.08, -h * 0.22), Vector2(-h * 0.12, -2.0), body, h * 0.09)
-	draw_line(Vector2(h * 0.08, -h * 0.22), Vector2(h * 0.12, -2.0), body, h * 0.09)
-	var belly := Vector2(0.0, -h * 0.34)
-	draw_circle(belly, h * 0.30 * breathe, body)
-	draw_circle(belly + Vector2(-h * 0.06, -h * 0.04), h * 0.18 * breathe, body.lightened(0.05))
-	var spots := [
-		Vector2(-0.14, -0.42), Vector2(0.10, -0.40), Vector2(-0.02, -0.24),
-		Vector2(0.18, -0.28), Vector2(-0.20, -0.30)
-	]
-	for spot in spots:
-		var point: Vector2 = Vector2(spot.x * h, spot.y * h)
-		draw_circle(point, h * 0.035, Color(accent.r, accent.g, accent.b, 0.35))
-		draw_circle(point, h * 0.016, accent.lightened(0.25))
-	draw_line(Vector2(-h * 0.26, -h * 0.48), Vector2(-h * 0.34, -h * 0.32), body, h * 0.06)
-	draw_line(Vector2(h * 0.26, -h * 0.48), Vector2(h * 0.34, -h * 0.32), body, h * 0.06)
-	_draw_head(h, Vector2.ZERO, accent)
-
-
-func _draw_health_bar() -> void:
-	if max_hp <= 0.0 or hp >= max_hp - 0.01:
+func _apply_bar() -> void:
+	if _bar_root == null or _bar_fill == null:
 		return
-	var width := maxf(30.0, _height() * 0.34)
-	var top := float(stats.get("head_offset_y", -_height() * 0.85)) - get_head_radius() - 11.0
-	draw_rect(Rect2(-width * 0.5, top, width, 4.0), Color(0.03, 0.05, 0.05, 0.7), true)
+	_bar_root.position = Vector3(0.0, world_height + BAR_OFFSET_Y, 0.0)
+	var show := is_alive and hp < max_hp - 0.001
+	_bar_root.visible = show
+	if not show:
+		return
 	var ratio := clampf(hp / max_hp, 0.0, 1.0)
-	var color := Color(0.9, 0.25, 0.2).lerp(Color(0.45, 0.9, 0.35), ratio)
-	draw_rect(Rect2(-width * 0.5 + 0.5, top + 0.5, (width - 1.0) * ratio, 3.0), color, true)
+	_bar_fill.scale = Vector3(maxf(0.02, ratio), 1.0, 1.0)
+	_bar_fill.position.x = -HEALTH_BAR_WIDTH * 0.5 * (1.0 - ratio)
+	var color := Color(0.36, 0.86, 0.35)
+	if ratio < 0.35:
+		color = Color(0.92, 0.20, 0.18)
+	elif ratio < 0.70:
+		color = Color(0.95, 0.74, 0.22)
+	if _bar_fill_material != null:
+		_bar_fill_material.albedo_color = color
+		_bar_fill_material.emission = color
 
 
-func _draw_stun_sparks() -> void:
-	var h := _height()
-	for i in range(3):
-		var anchor := Vector2(0.0, -h * (0.35 + 0.18 * float(i)))
-		var points := PackedVector2Array()
-		for k in range(4):
-			var angle := _spark_phase + float(i) * 2.1 + float(k) * 1.5
-			points.append(anchor + Vector2(cos(angle) * (8.0 + float(k) * 5.0), sin(angle) * (5.0 + float(k) * 3.0)))
-		draw_polyline(points, Color(0.7, 0.95, 1.0, 0.55 + 0.25 * sin(_spark_phase + float(i))), 1.6)
-	draw_circle(Vector2(0.0, float(stats.get("head_offset_y", -h * 0.85))), get_head_radius() + 5.0, Color(0.7, 0.95, 1.0, 0.12))
+func _apply_stun_light() -> void:
+	if _stun_light == null:
+		return
+	var active := stun_timer > 0.0 or _stun_flash > 0.01
+	if not active:
+		_stun_light.light_energy = 0.0
+		return
+	var pulse := 0.5 + 0.5 * sin(_anim_t * 18.0)
+	_stun_light.light_energy = 1.2 + pulse * 1.8
+
+
+func _build_sprite() -> void:
+	var texture := _load_texture(sprite_path)
+	if texture == null:
+		push_warning("Zombie: sprite not found at %s" % sprite_path)
+		return
+	var sprite := Sprite3D.new()
+	sprite.name = "Body"
+	sprite.texture = texture
+	sprite.pixel_size = world_height / float(maxi(1, texture.get_height()))
+	sprite.offset = Vector2(0.0, float(texture.get_height()) * 0.5)
+	sprite.centered = true
+	sprite.shaded = true
+	sprite.alpha_cut = SpriteBase3D.ALPHA_CUT_OPAQUE_PREPASS
+	sprite.billboard = BaseMaterial3D.BILLBOARD_DISABLED
+	sprite.double_sided = true
+	sprite.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	add_child(sprite)
+	_sprite = sprite
+
+
+func _build_shadow() -> void:
+	var root := Node3D.new()
+	root.name = "ContactShadow"
+	root.position = Vector3(0.0, 0.02, 0.0)
+	add_child(root)
+	var disc := CylinderMesh.new()
+	disc.top_radius = world_radius * 1.15
+	disc.bottom_radius = world_radius * 1.15
+	disc.height = 0.008
+	disc.radial_segments = 20
+	disc.rings = 1
+	var material := StandardMaterial3D.new()
+	material.albedo_color = Color(0.0, 0.0, 0.0, 0.36)
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var node := MeshInstance3D.new()
+	node.mesh = disc
+	node.material_override = material
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(node)
+	_shadow = root
+
+
+func _build_health_bar() -> void:
+	_bar_root = Node3D.new()
+	_bar_root.name = "HealthBar"
+	_bar_root.position = Vector3(0.0, world_height + BAR_OFFSET_Y, 0.0)
+	add_child(_bar_root)
+
+	var back_mesh := BoxMesh.new()
+	back_mesh.size = Vector3(HEALTH_BAR_WIDTH + 0.05, 0.11, 0.02)
+	var back_material := StandardMaterial3D.new()
+	back_material.albedo_color = Color(0.04, 0.04, 0.05, 0.85)
+	back_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	back_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var back := MeshInstance3D.new()
+	back.mesh = back_mesh
+	back.material_override = back_material
+	back.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_bar_root.add_child(back)
+
+	var fill_mesh := BoxMesh.new()
+	fill_mesh.size = Vector3(HEALTH_BAR_WIDTH, 0.055, 0.035)
+	_bar_fill_material = StandardMaterial3D.new()
+	_bar_fill_material.albedo_color = Color(0.36, 0.86, 0.35)
+	_bar_fill_material.emission_enabled = true
+	_bar_fill_material.emission = Color(0.36, 0.86, 0.35)
+	_bar_fill_material.emission_energy_multiplier = 1.4
+	_bar_fill_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_bar_fill = MeshInstance3D.new()
+	_bar_fill.mesh = fill_mesh
+	_bar_fill.material_override = _bar_fill_material
+	_bar_fill.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_bar_root.add_child(_bar_fill)
+	_bar_root.visible = false
+
+
+func _build_stun_light() -> void:
+	_stun_light = OmniLight3D.new()
+	_stun_light.name = "StunGlow"
+	_stun_light.position = Vector3(0.0, world_height * 0.68, 0.35)
+	_stun_light.light_color = Color(0.35, 0.95, 1.0)
+	_stun_light.light_energy = 0.0
+	_stun_light.omni_range = 2.8
+	_stun_light.omni_attenuation = 1.6
+	_stun_light.shadow_enabled = false
+	add_child(_stun_light)
+
+
+func _clear_rig() -> void:
+	for child in get_children():
+		remove_child(child)
+		child.queue_free()
+	_sprite = null
+	_shadow = null
+	_bar_root = null
+	_bar_fill = null
+	_bar_fill_material = null
+	_stun_light = null
+
+
+func _load_texture(path: String) -> Texture2D:
+	if path.is_empty():
+		return null
+	if ResourceLoader.exists(path):
+		var resource: Resource = ResourceLoader.load(path)
+		if resource is Texture2D:
+			return resource
+	if not FileAccess.file_exists(path):
+		return null
+	var image: Image = Image.load_from_file(ProjectSettings.globalize_path(path))
+	if image == null or image.is_empty():
+		return null
+	if image.get_width() > 0 and image.get_height() > 0:
+		image.generate_mipmaps()
+	return ImageTexture.create_from_image(image)
