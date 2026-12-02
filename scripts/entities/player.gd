@@ -627,8 +627,8 @@ func _enable_character_shadows(node: Node) -> void:
 				var mat := mi.get_active_material(surf)
 				if mat is StandardMaterial3D:
 					var dup := (mat as StandardMaterial3D).duplicate() as StandardMaterial3D
-					dup.albedo_color = dup.albedo_color * Color(0.56, 0.60, 0.68)
-					dup.roughness = maxf(dup.roughness, 0.62)
+					dup.albedo_color = dup.albedo_color * Color(0.88, 0.90, 0.94)
+					dup.roughness = maxf(dup.roughness, 0.52)
 					mi.set_surface_override_material(surf, dup)
 	for child in node.get_children():
 		_enable_character_shadows(child)
@@ -652,6 +652,13 @@ func _find_skeleton(node: Node) -> Skeleton3D:
 		if found != null:
 			return found
 	return null
+
+
+func _strip_arm_tracks(anim: Animation) -> void:
+	for idx in range(anim.get_track_count() - 1, -1, -1):
+		var path_str := String(anim.track_get_path(idx))
+		if path_str.contains("Arm") or path_str.contains("Hand") or path_str.contains("Shoulder"):
+			anim.remove_track(idx)
 
 
 func _pose_character_arm_bones() -> void:
@@ -712,6 +719,8 @@ func _char_anim_key(anim_name: String, loop: bool) -> String:
 			return ""
 		var copy: Animation = source.duplicate()
 		copy.loop_mode = Animation.LOOP_LINEAR if loop else Animation.LOOP_NONE
+		if loop:
+			_strip_arm_tracks(copy)
 		library.add_animation(anim_name, copy)
 	var key := CHAR_ANIM_LIB + "/" + anim_name
 	if not _char_anim.has_animation(key):

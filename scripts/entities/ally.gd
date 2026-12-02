@@ -182,8 +182,8 @@ func _setup_ally_rig(root: Node3D) -> void:
 					var mat := mi.get_active_material(surf)
 					if mat is StandardMaterial3D:
 						var dup := (mat as StandardMaterial3D).duplicate() as StandardMaterial3D
-						dup.albedo_color = dup.albedo_color * Color(0.44, 0.52, 0.38)
-						dup.roughness = maxf(dup.roughness, 0.66)
+						dup.albedo_color = dup.albedo_color * Color(0.76, 0.86, 0.72)
+						dup.roughness = maxf(dup.roughness, 0.56)
 						mi.set_surface_override_material(surf, dup)
 		for c in n.get_children():
 			stack.append(c)
@@ -207,6 +207,10 @@ func _ally_anim_key(anim_name: String, loop: bool) -> String:
 		if src != null:
 			var copy: Animation = src.duplicate()
 			copy.loop_mode = Animation.LOOP_LINEAR if loop else Animation.LOOP_NONE
+			for idx in range(copy.get_track_count() - 1, -1, -1):
+				var path_str := String(copy.track_get_path(idx))
+				if path_str.contains("Arm") or path_str.contains("Hand") or path_str.contains("Shoulder"):
+					copy.remove_track(idx)
 			lib.add_animation(anim_name, copy)
 	var key := CHAR_ANIM_LIB + "/" + anim_name
 	return key if _char_anim.has_animation(key) else ""
