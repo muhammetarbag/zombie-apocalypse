@@ -19,13 +19,13 @@ signal night_survived(kills: int, headshots: int, scrap_earned: int)
 signal shelter_fallen()
 signal return_to_title()
 
-const STAGE_PATH := "res://assets/wto/diorama_stage.jpg"
+const STAGE_PATH := "res://assets/wto/diorama_battle_hd.jpg"
 const FOG_SHADER_PATH := "res://assets/shaders/iso_fog.gdshader"
 
-const PLAYER_T := 0.45
+const PLAYER_T := 0.48
 const PLAYER_T_MIN := 0.14
-const PLAYER_T_MAX := 0.84
-const PLAYER_MOVE_SPEED := 0.42
+const PLAYER_T_MAX := 0.86
+const PLAYER_MOVE_SPEED := 0.46
 const ALLY_SLOTS: Array[float] = [0.72, 0.25, 0.86, 0.12]
 const ALLY_ROSTER: Array[String] = ["Dax", "Mia", "Cole", "Vega"]
 const ALLY_WEAPONS: Dictionary = {
@@ -37,7 +37,7 @@ const ALLY_WEAPONS: Dictionary = {
 
 const HUD_REFRESH := 0.05
 const TRAUMA_DECAY := 1.7
-const MAX_SHOT_DISTANCE := 1500.0
+const MAX_SHOT_DISTANCE := 2250.0
 const SPLASH_FALLOFF := 0.55
 
 const TEXT_DIM := Color(0.58, 0.62, 0.66, 1.0)
@@ -939,12 +939,14 @@ func _on_dry_fired() -> void:
 
 # -------------------------------------------------------------------- zombies
 
-func _on_zombie_attacked(zombie: WtoZombie, damage: float, _hit_pos: Vector2) -> void:
+func _on_zombie_attacked(zombie: WtoZombie, damage: float, hit_pos: Vector2) -> void:
 	if not _running or zombie == null or not is_instance_valid(zombie):
 		return
 	_damage_barricade(damage)
-	_shake(0.10)
+	_shake(0.24 if zombie.is_boss else 0.12)
 	_play_sfx("barricade_hit")
+	if _vfx != null and is_instance_valid(_vfx):
+		_vfx.spawn_barricade_splinters(hit_pos)
 
 	var tier: int = clampi(int(GameState.barricade_tier), 0,
 		maxi(0, GameData.BARRICADE_TIERS.size() - 1))

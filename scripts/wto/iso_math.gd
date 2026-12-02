@@ -1,35 +1,33 @@
 class_name IsoMath
 extends RefCounted
 
-## Calibrated 1280x720 diorama geometry for "Wipe Them Out!" Phase 1.
-## Every point is expressed in canvas pixels (stretch mode `canvas_items`,
-## aspect `keep`), so the numbers below match `diorama_stage.jpg` 1:1.
+## Calibrated 1920x1080 Full-HD big battlefield diorama geometry for
+## "Wipe Them Out!". Every point matches `diorama_battle_hd.jpg` 1:1.
 
-const BARRICADE_A: Vector2 = Vector2(440.0, 480.0)
-const BARRICADE_B: Vector2 = Vector2(865.0, 232.0)
-const SURVIVOR_A: Vector2 = Vector2(405.0, 405.0)
-const SURVIVOR_B: Vector2 = Vector2(760.0, 200.0)
-const SPAWN_A: Vector2 = Vector2(720.0, 645.0)
-const SPAWN_B: Vector2 = Vector2(1175.0, 385.0)
-const TURRET_POS: Vector2 = Vector2(412.0, 422.0)
+const BARRICADE_A: Vector2 = Vector2(265.0, 675.0)
+const BARRICADE_B: Vector2 = Vector2(1140.0, 190.0)
+const SURVIVOR_A: Vector2 = Vector2(265.0, 520.0)
+const SURVIVOR_B: Vector2 = Vector2(960.0, 165.0)
+const SPAWN_A: Vector2 = Vector2(820.0, 1005.0)
+const SPAWN_B: Vector2 = Vector2(1760.0, 340.0)
+const TURRET_POS: Vector2 = Vector2(315.0, 495.0)
 
 ## Rex walks the survivor line, allies take the four calibrated slots.
-const PLAYER_LANE_T: float = 0.45
+const PLAYER_LANE_T: float = 0.48
 const PLAYER_LANE_MIN: float = 0.14
-const PLAYER_LANE_MAX: float = 0.84
+const PLAYER_LANE_MAX: float = 0.86
 const ALLY_LANE_TS: Array[float] = [0.72, 0.25, 0.86, 0.12]
 const ALLY_NAMES: Array[String] = ["Dax", "Mia", "Cole", "Vega"]
 
-## Walkable slab, clockwise, generous enough to hold every calibrated point
-## (survivor line, turret pad, barricade, both spawn corners).
+## Walkable slab, clockwise, covering the entire 1920x1080 camp + kill zone.
 const SLAB_QUAD: Array[Vector2] = [
-	Vector2(170.0, 70.0),
-	Vector2(1130.0, 150.0),
-	Vector2(1250.0, 585.0),
-	Vector2(180.0, 720.0),
+	Vector2(140.0, 90.0),
+	Vector2(1840.0, 120.0),
+	Vector2(1890.0, 680.0),
+	Vector2(210.0, 1060.0),
 ]
-const VIEW_MIN: Vector2 = Vector2(8.0, 8.0)
-const VIEW_MAX: Vector2 = Vector2(1272.0, 712.0)
+const VIEW_MIN: Vector2 = Vector2(12.0, 12.0)
+const VIEW_MAX: Vector2 = Vector2(1908.0, 1068.0)
 
 
 static func barricade_point(t: float) -> Vector2:

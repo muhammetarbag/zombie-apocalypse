@@ -781,12 +781,19 @@ func _verify_wto_2d() -> void:
 	# 1. Verify all 19 hand-drawn Wipe Them Out 2D isometric assets & fog shader
 	var wto_files: Array[String] = [
 		"diorama_stage.jpg",
+		"diorama_battle_hd.jpg",
 		"rex_pistol.png", "rex_rifle.png", "rex_rpg.png",
 		"dax_smg.png", "mia_rifle.png", "turret.png",
 		"zombie_walker.png", "zombie_runner.png", "zombie_brute.png",
 		"zombie_spitter.png", "zombie_bloater.png", "zombie_boss.png",
 		"portrait_rex.png", "portrait_dax.png", "portrait_mia.png",
 		"icon_scrap.png", "icon_skull.png", "icon_crosshair.png",
+		"anim/walker_0.png", "anim/walker_1.png", "anim/walker_2.png", "anim/walker_3.png",
+		"anim/runner_0.png", "anim/runner_1.png", "anim/runner_2.png", "anim/runner_3.png",
+		"anim/brute_0.png", "anim/brute_1.png", "anim/brute_2.png", "anim/brute_3.png",
+		"anim/spitter_0.png", "anim/spitter_1.png", "anim/bloater_0.png", "anim/bloater_1.png",
+		"anim/rex_rifle_0.png", "anim/rex_rifle_1.png", "anim/rex_rifle_2.png", "anim/rex_rifle_3.png",
+		"anim/boss_0.png", "anim/boss_1.png", "anim/boss_2.png", "anim/boss_3.png",
 	]
 	for fname in wto_files:
 		var path: String = "res://assets/wto/" + fname

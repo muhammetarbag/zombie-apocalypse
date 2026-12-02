@@ -27,6 +27,7 @@ var _pickups: Array[Dictionary] = []
 var _globs: Array[Dictionary] = []
 var _melee_arcs: Array[Dictionary] = []
 var _dmg_numbers: Array[Dictionary] = []
+var _particles: Array[Dictionary] = []
 var _font: Font = null
 
 
@@ -51,20 +52,48 @@ func spawn_tracer(from_pos: Vector2, to_pos: Vector2,
 
 
 func spawn_muzzle_flash(pos: Vector2, dir: Vector2, scale_mult: float = 1.0) -> void:
+	var udir: Vector2 = dir.normalized() if dir.length_squared() > 0.001 else Vector2.RIGHT
 	_flashes.append({
 		"pos": pos,
-		"dir": dir.normalized() if dir.length_squared() > 0.001 else Vector2.RIGHT,
-		"scale": scale_mult,
+		"dir": udir,
+		"scale": scale_mult * 1.25,
 		"t": 0.0,
-		"dur": 0.075,
+		"dur": 0.085,
 	})
+	# Subtle gunpowder smoke puffs drifting up from barrel
+	for i in 3:
+		_particles.append({
+			"pos": pos + udir * randf_range(4.0, 14.0),
+			"vel": udir * randf_range(22.0, 58.0) + Vector2(randf_range(-16.0, 16.0), randf_range(-42.0, -18.0)),
+			"gravity": -18.0,
+			"r": randf_range(5.0, 10.0) * scale_mult,
+			"grow": 14.0,
+			"col": Color(0.78, 0.76, 0.72, 0.34),
+			"t": 0.0,
+			"dur": randf_range(0.28, 0.46),
+		})
 
 
 func spawn_blood(pos: Vector2, dir: Vector2, heavy: bool = false) -> void:
+	# Flying blood spray droplets for visceral impact animation
+	var udir: Vector2 = dir.normalized() if dir.length_squared() > 0.001 else Vector2.RIGHT
+	var spray_count: int = 10 if heavy else 5
+	for i in spray_count:
+		var spread: Vector2 = udir.rotated(randf_range(-0.65, 0.65))
+		_particles.append({
+			"pos": pos,
+			"vel": spread * randf_range(75.0, 210.0 if heavy else 145.0) + Vector2(0.0, randf_range(-75.0, -15.0)),
+			"gravity": 460.0,
+			"r": randf_range(2.8, 6.2 if heavy else 4.4),
+			"grow": -2.0,
+			"col": Color(randf_range(0.58, 0.78), 0.05, 0.05, 0.92),
+			"t": 0.0,
+			"dur": randf_range(0.24, 0.44),
+		})
 	if _blood_parent == null or not is_instance_valid(_blood_parent):
 		return
 	var decal := _BloodDecal.new()
-	decal.position = pos + Vector2(randf_range(-10.0, 10.0), randf_range(6.0, 18.0))
+	decal.position = pos + Vector2(randf_range(-14.0, 14.0), randf_range(8.0, 24.0))
 	decal.setup(dir, heavy)
 	_blood_parent.add_child(decal)
 	_blood_decals.append(decal)
@@ -77,22 +106,22 @@ func spawn_blood(pos: Vector2, dir: Vector2, heavy: bool = false) -> void:
 
 
 func spawn_damage_number(pos: Vector2, amount: int, is_crit: bool = false, is_electric: bool = false) -> void:
-	var col: Color = Color(0.98, 0.86, 0.24)
-	var size: int = 17
+	var col: Color = Color(0.99, 0.88, 0.28)
+	var size: int = 23
 	if is_electric and not is_crit:
-		col = Color(0.42, 0.88, 1.0)
-		size = 18
+		col = Color(0.45, 0.90, 1.0)
+		size = 24
 	elif is_crit:
 		col = Color(1.0, 0.30, 0.16)
-		size = 24
+		size = 33
 	_dmg_numbers.append({
-		"pos": pos + Vector2(randf_range(-14.0, 14.0), -18.0),
-		"vel": Vector2(randf_range(-22.0, 22.0), -78.0 if is_crit else -56.0),
+		"pos": pos + Vector2(randf_range(-18.0, 18.0), -26.0),
+		"vel": Vector2(randf_range(-28.0, 28.0), -105.0 if is_crit else -76.0),
 		"text": str(maxi(1, amount)),
 		"color": col,
 		"size": size,
 		"t": 0.0,
-		"dur": 0.72 if is_crit else 0.56,
+		"dur": 0.78 if is_crit else 0.60,
 	})
 
 
@@ -167,6 +196,20 @@ func spawn_melee_arc(origin: Vector2, radius: float) -> void:
 	})
 
 
+func spawn_barricade_splinters(pos: Vector2) -> void:
+	for i in 7:
+		_particles.append({
+			"pos": pos + Vector2(randf_range(-10.0, 10.0), randf_range(-20.0, 4.0)),
+			"vel": Vector2(randf_range(-110.0, 110.0), randf_range(-160.0, -40.0)),
+			"gravity": 520.0,
+			"r": randf_range(2.6, 5.2),
+			"grow": -1.5,
+			"col": Color(randf_range(0.48, 0.68), randf_range(0.32, 0.46), 0.18, 0.92),
+			"t": 0.0,
+			"dur": randf_range(0.26, 0.45),
+		})
+
+
 func _process(delta: float) -> void:
 	var dirty: bool = false
 
@@ -239,6 +282,18 @@ func _process(delta: float) -> void:
 				cb.call()
 			_globs.remove_at(i)
 
+	for i in range(_particles.size() - 1, -1, -1):
+		dirty = true
+		var pt: Dictionary = _particles[i]
+		pt["t"] = float(pt["t"]) + delta
+		var vel: Vector2 = pt["vel"]
+		vel.y += float(pt["gravity"]) * delta
+		pt["pos"] = Vector2(pt["pos"]) + vel * delta
+		pt["vel"] = vel
+		pt["r"] = maxf(0.8, float(pt["r"]) + float(pt["grow"]) * delta)
+		if float(pt["t"]) >= float(pt["dur"]):
+			_particles.remove_at(i)
+
 	if dirty:
 		queue_redraw()
 
@@ -305,11 +360,17 @@ func _draw() -> void:
 	for pk in _pickups:
 		var p: Vector2 = pk["pos"]
 		if _scrap_tex != null:
-			var side: float = 20.0
+			var side: float = 26.0
 			draw_texture_rect(_scrap_tex, Rect2(p - Vector2(side, side) * 0.5, Vector2(side, side)),
 				false, Color(1.0, 0.90, 0.45, 0.96))
 		else:
-			draw_circle(p, 6.0, Color(1.0, 0.82, 0.25, 0.95))
+			draw_circle(p, 7.0, Color(1.0, 0.82, 0.25, 0.95))
+
+	for pt in _particles:
+		var u: float = clampf(float(pt["t"]) / float(pt["dur"]), 0.0, 1.0)
+		var col: Color = pt["col"]
+		col.a *= (1.0 - u)
+		draw_circle(Vector2(pt["pos"]), float(pt["r"]), col)
 
 	if _font != null:
 		for dn in _dmg_numbers:

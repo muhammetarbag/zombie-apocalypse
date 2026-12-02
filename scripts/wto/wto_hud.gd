@@ -189,9 +189,11 @@ func popup_scrap(amount: int) -> void:
 	_root.add_child(popup)
 
 	_popup_serial += 1
-	var jitter: float = float((_popup_serial * 37) % 23) - 11.0
-	var origin: Vector2 = _scrap_box.get_global_rect().position \
-		+ Vector2(_scrap_box.size.x + 6.0, _scrap_box.size.y * 0.5 + jitter)
+	var jitter: float = float((_popup_serial * 37) % 19) - 9.0
+	var anchor_ctrl: Control = _scrap_label if (_scrap_label != null and is_instance_valid(_scrap_label)) else _scrap_box
+	var anchor_rect: Rect2 = anchor_ctrl.get_global_rect()
+	var origin: Vector2 = Vector2(anchor_rect.position.x + minf(anchor_rect.size.x, 120.0) + 14.0,
+		anchor_rect.position.y + anchor_rect.size.y * 0.35 + jitter)
 	popup.position = origin
 	popup.scale = Vector2(0.72, 0.72)
 
@@ -629,10 +631,10 @@ func _build_controls_hint() -> void:
 	hint.anchor_right = 1.0
 	hint.anchor_top = 1.0
 	hint.anchor_bottom = 1.0
-	hint.offset_left = -308.0
-	hint.offset_right = -18.0
-	hint.offset_top = -34.0
-	hint.offset_bottom = -16.0
+	hint.offset_left = -780.0
+	hint.offset_right = -24.0
+	hint.offset_top = -36.0
+	hint.offset_bottom = -14.0
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	hint.autowrap_mode = TextServer.AUTOWRAP_OFF
 	_root.add_child(hint)

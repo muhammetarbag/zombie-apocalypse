@@ -1,8 +1,8 @@
 class_name GameData
 extends RefCounted
 
-const ARENA_W := 1280.0
-const ARENA_H := 720.0
+const ARENA_W := 1920.0
+const ARENA_H := 1080.0
 const LANE_MIN_Y := 390.0
 const LANE_MAX_Y := 665.0
 
@@ -709,15 +709,15 @@ static func get_wave_config(day: int) -> Dictionary:
 	var is_endless := (d > CAMPAIGN_DAYS)
 	var boss_day := is_boss_day(d)
 
-	# Horde density: 16 zombies on night 1 growing to 55+ by night 15, then a
-	# steady escalation through the endless waves.
+	# Horde density: 22 zombies on night 1 growing to 66+ by night 15, then a
+	# steady escalation through the endless waves to fill the 1920x1080 diorama.
 	var total_count: int
 	if is_endless:
-		total_count = 63 + (d - CAMPAIGN_DAYS) * 6
+		total_count = 72 + (d - CAMPAIGN_DAYS) * 7
 	else:
-		total_count = 16 + (d - 1) * 3 + (4 if is_final else 0)
+		total_count = 22 + (d - 1) * 3 + (4 if is_final else 0)
 
-	var spawn_interval := maxf(0.22, 1.45 - float(d - 1) * 0.072)
+	var spawn_interval := maxf(0.20, 1.12 - float(d - 1) * 0.062)
 
 	var hp_scale: float
 	if d <= 5:

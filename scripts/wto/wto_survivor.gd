@@ -13,12 +13,19 @@ signal reload_finished()
 signal weapon_swapped(slot_index: int, weapon_id: String)
 signal dry_fired()
 
-const PLAYER_HEIGHT := 104.0
-const TURRET_HEIGHT := 78.0
-const MAX_LEAN_DEG := 10.0
-const MELEE_RADIUS := 46.0
+const PLAYER_HEIGHT := 152.0
+const TURRET_HEIGHT := 114.0
+const MAX_LEAN_DEG := 11.0
+const MELEE_RADIUS := 78.0
 const MELEE_COOLDOWN := 0.85
 const MELEE_DAMAGE := 26.0
+
+const REX_RIFLE_FRAMES: Array[String] = [
+	"res://assets/wto/anim/rex_rifle_0.png",
+	"res://assets/wto/anim/rex_rifle_1.png",
+	"res://assets/wto/anim/rex_rifle_2.png",
+	"res://assets/wto/anim/rex_rifle_3.png",
+]
 
 ## Weapon id -> hand-drawn sprite. Allies alternate Dax / Mia by slot parity.
 const SPRITE_PATHS: Dictionary = {
@@ -510,14 +517,34 @@ func _update_animation(dt: float) -> void:
 	var moving: float = clampf(_walk_impulse, 0.0, 1.0)
 	if role == "turret":
 		moving = 0.0
-	_walk_phase += dt * (6.0 + 5.0 * moving)
-	var bob: float = -absf(sin(_walk_phase)) * 3.4 * moving
+	_walk_phase += dt * (6.0 + 5.5 * moving)
+	# Drive Rex's true multi-frame animation for rifle/shotgun/smg/ar stances:
+	# frame 3 = reload, frame 1 = recoil shot, frame 2/0 = walking stride, frame 0 = aim.
+	if role == "player" and weapon_id != "pistol" and weapon_id != "rpg":
+		var frame_idx: int = 0
+		if is_reloading:
+			frame_idx = 3
+		elif _flash_timer > 0.0 or _recoil_kick > 0.35:
+			frame_idx = 1
+		elif moving > 0.15:
+			frame_idx = 2 if sin(_walk_phase) >= 0.0 else 0
+		var target_path: String = REX_RIFLE_FRAMES[frame_idx]
+		if target_path != _sprite_path and ResourceLoader.exists(target_path):
+			_sprite_path = target_path
+			_texture = _load_texture(target_path)
+			if _sprite != null and _texture != null:
+				_sprite.texture = _texture
+				var tsz: Vector2 = _texture.get_size()
+				var usc: float = sprite_height / maxf(1.0, tsz.y)
+				_sprite.offset = Vector2(-tsz.x * 0.5, -tsz.y)
+				_sprite.scale = Vector2(usc, usc)
+	var bob: float = -absf(sin(_walk_phase)) * 4.8 * moving
 	var step_tilt: float = sin(_walk_phase) * 0.045 * moving
-	var breath: float = sin(_breath_phase) * 0.011
+	var breath: float = sin(_breath_phase) * 0.012
 	var squash: float = 1.0 + sin(_walk_phase * 2.0) * 0.018 * moving
-	var recoil_offset: Vector2 = -_aim_dir * _recoil_kick * 2.6
-	var recoil_tilt: float = _recoil_kick * 0.035
-	_rig.position = Vector2(sin(_walk_phase * 0.5) * 1.2 * moving, bob) + recoil_offset
+	var recoil_offset: Vector2 = -_aim_dir * _recoil_kick * 3.8
+	var recoil_tilt: float = _recoil_kick * 0.042
+	_rig.position = Vector2(sin(_walk_phase * 0.5) * 1.6 * moving, bob) + recoil_offset
 	_rig.scale = Vector2(1.0 / maxf(0.2, squash + breath * 0.4), squash + breath)
 	_rig.rotation = deg_to_rad(aim_lean) + step_tilt + recoil_tilt
 

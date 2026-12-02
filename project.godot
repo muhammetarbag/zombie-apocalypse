@@ -22,8 +22,8 @@ Loc="*res://scripts/autoload/loc.gd"
 
 [display]
 
-window/size/viewport_width=1280
-window/size/viewport_height=720
+window/size/viewport_width=1920
+window/size/viewport_height=1080
 window/stretch/mode="canvas_items"
 window/stretch/aspect="keep"
 
@@ -69,11 +69,11 @@ renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
 environment/defaults/default_clear_color=Color(0.031, 0.039, 0.055, 1)
 anti_aliasing/quality/msaa_3d=2
+textures/canvas_textures/default_texture_filter=2
 textures/default_filters/anisotropic_filtering_level=4
 
 [importer_defaults]
 
 texture={
-"compress/lossy_quality": 0.82,
-"compress/mode": 1
+"compress/mode": 0
 }
