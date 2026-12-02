@@ -299,7 +299,7 @@ func _build_sprite() -> void:
 	sprite.centered = true
 	sprite.shaded = true
 	sprite.alpha_cut = SpriteBase3D.ALPHA_CUT_OPAQUE_PREPASS
-	sprite.billboard = BaseMaterial3D.BILLBOARD_DISABLED
+	sprite.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
 	sprite.double_sided = true
 	sprite.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	add_child(sprite)

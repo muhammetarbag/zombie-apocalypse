@@ -17,10 +17,10 @@ const AIM_PLANE_Y := 1.15
 const BULLET_SPEED := 92.0
 const ROCKET_SPEED := 26.0
 
-## 3/4 oblique side angle: left ~42% Hideout camp, middle-left lit KAPI gate,
-## right ~55% rainy street.
-const CAMERA_POSITION := Vector3(-1.0, 5.8, 13.8)
-const CAMERA_TARGET := Vector3(0.2, 0.75, 0.0)
+## High-angle diagonal isometric camera: Hideout upper-left, angled KAPI gate
+## in center, wide rainy street extending lower-right.
+const CAMERA_POSITION := Vector3(5.8, 11.4, 12.6)
+const CAMERA_TARGET := Vector3(-0.6, 0.35, 0.0)
 const CAMERA_FOV := 38.0
 
 const HIDEOUT_BACK_X := -10.5
@@ -275,17 +275,18 @@ func _build_ground() -> void:
 	_world_root.add_child(street)
 
 	var concrete := StandardMaterial3D.new()
-	concrete.albedo_color = Color(0.20, 0.22, 0.24)
-	concrete.roughness = 0.72
-	concrete.uv1_scale = Vector3(6.0, 1.0, 1.0)
+	concrete.albedo_texture = asphalt_texture
+	concrete.albedo_color = Color(0.32, 0.35, 0.40) if asphalt_texture != null else Color(0.14, 0.16, 0.18)
+	concrete.roughness = 0.88
+	concrete.uv1_scale = Vector3(8.0, 1.5, 1.0)
 	var curb_material := StandardMaterial3D.new()
-	curb_material.albedo_color = Color(0.30, 0.32, 0.34)
-	curb_material.roughness = 0.55
+	curb_material.albedo_color = Color(0.17, 0.19, 0.22)
+	curb_material.roughness = 0.75
 
-	_world_root.add_child(_make_box(Vector3(30.0, 0.18, 2.6), Vector3(14.0, 0.09, -4.05), concrete, "FarSidewalk"))
-	_world_root.add_child(_make_box(Vector3(30.0, 0.18, 2.6), Vector3(14.0, 0.09, 4.05), concrete, "NearSidewalk"))
-	_world_root.add_child(_make_box(Vector3(30.0, 0.24, 0.22), Vector3(14.0, 0.12, -2.72), curb_material, "FarCurb"))
-	_world_root.add_child(_make_box(Vector3(30.0, 0.24, 0.22), Vector3(14.0, 0.12, 2.72), curb_material, "NearCurb"))
+	_world_root.add_child(_make_box(Vector3(34.0, 0.18, 3.4), Vector3(15.5, 0.09, -4.45), concrete, "FarSidewalk"))
+	_world_root.add_child(_make_box(Vector3(34.0, 0.18, 3.4), Vector3(15.5, 0.09, 4.45), concrete, "NearSidewalk"))
+	_world_root.add_child(_make_box(Vector3(34.0, 0.24, 0.22), Vector3(15.5, 0.12, -2.72), curb_material, "FarCurb"))
+	_world_root.add_child(_make_box(Vector3(34.0, 0.24, 0.22), Vector3(15.5, 0.12, 2.72), curb_material, "NearCurb"))
 
 	var paint := StandardMaterial3D.new()
 	paint.albedo_color = Color(0.46, 0.40, 0.24)
@@ -346,10 +347,10 @@ func _build_hideout_yard() -> void:
 
 	var yard := MeshInstance3D.new()
 	var plane := PlaneMesh.new()
-	plane.size = Vector2(9.6, 11.8)
+	plane.size = Vector2(14.0, 14.0)
 	yard.mesh = plane
 	yard.material_override = yard_material
-	yard.position = Vector3(HIDEOUT_BACK_X + 4.8, 0.025, 0.0)
+	yard.position = Vector3(-8.2, 0.025, 0.0)
 	yard.name = "HideoutYardFloor"
 	_world_root.add_child(yard)
 
@@ -1327,6 +1328,8 @@ func _on_dry_fired() -> void:
 
 
 func _on_weapon_swapped(_slot_index: int, _weapon_id: String) -> void:
+	_reload_time_left = 0.0
+	_reload_duration = 0.0
 	AudioManager.play_sfx("weapon_swap", 0.08, -4.0)
 
 
