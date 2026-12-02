@@ -620,7 +620,16 @@ func _build_character() -> bool:
 
 func _enable_character_shadows(node: Node) -> void:
 	if node is MeshInstance3D:
-		(node as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		var mi := node as MeshInstance3D
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		if mi.mesh != null:
+			for surf in mi.mesh.get_surface_count():
+				var mat := mi.get_active_material(surf)
+				if mat is StandardMaterial3D:
+					var dup := (mat as StandardMaterial3D).duplicate() as StandardMaterial3D
+					dup.albedo_color = dup.albedo_color * Color(0.56, 0.60, 0.68)
+					dup.roughness = maxf(dup.roughness, 0.62)
+					mi.set_surface_override_material(surf, dup)
 	for child in node.get_children():
 		_enable_character_shadows(child)
 

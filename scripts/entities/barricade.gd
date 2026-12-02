@@ -165,7 +165,7 @@ func _build_gate_frame() -> void:
 	lamp.name = "GateLamp"
 	lamp.position = Vector3(0.44, 1.54, CORNER_Z - 0.04)
 	lamp.light_color = Color(1.0, 0.88, 0.68)
-	lamp.light_energy = 2.8
+	lamp.light_energy = 0.95
 	lamp.omni_range = 9.0
 	lamp.omni_attenuation = 1.25
 	lamp.shadow_enabled = false

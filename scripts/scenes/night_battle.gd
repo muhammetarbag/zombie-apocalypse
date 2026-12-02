@@ -102,15 +102,15 @@ const ZOMBIE_INTEL_PATH := "res://scripts/ui/zombie_intel_panel.gd"
 const INTEL_TRIGGER_X := 14.6
 
 const FIRE_POSITION := Vector3(-4.8, 0.0, -0.3)
-const FIRE_LIGHT_ENERGY := 3.5
-const FIRE_LIGHT_RANGE := 9.0
+const FIRE_LIGHT_ENERGY := 1.65
+const FIRE_LIGHT_RANGE := 8.5
 const EMBER_COUNT := 22
 
 ## The lookout stands behind the gate line and throws a warm cone down the KAPI
 ## throat, so the tower is not just a silhouette but an active guard post.
 const WATCHTOWER_POS := Vector3(-3.6, 0.0, -3.5)
 const WATCHTOWER_HEAD := Vector3(-3.6, 5.05, -3.5)
-const WATCHTOWER_LIGHT_ENERGY := 3.6
+const WATCHTOWER_LIGHT_ENERGY := 1.55
 
 ## Dim amber four-way hazards on the abandoned wreck at the far kerb.
 const HAZARD_POS := Vector3(5.2, 1.12, -4.1)
@@ -335,10 +335,10 @@ func _build_world_environment() -> void:
 	environment.sky = sky
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	environment.ambient_light_sky_contribution = 0.35
-	environment.ambient_light_energy = 0.6
+	environment.ambient_light_energy = 0.42
 	environment.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	environment.tonemap_mode = Environment.TONE_MAPPER_ACES
-	environment.tonemap_exposure = 1.0
+	environment.tonemap_exposure = 0.88
 	environment.tonemap_white = 6.0
 	environment.glow_enabled = true
 	environment.glow_intensity = 0.55
@@ -365,7 +365,7 @@ func _build_world_environment() -> void:
 	var moon := DirectionalLight3D.new()
 	moon.name = "Moonlight"
 	moon.light_color = Color(0.52, 0.66, 0.90)
-	moon.light_energy = 0.65
+	moon.light_energy = 0.45
 	moon.rotation_degrees = Vector3(-52.0, 38.0, 0.0)
 	moon.shadow_enabled = true
 	moon.directional_shadow_max_distance = 45.0
@@ -373,9 +373,9 @@ func _build_world_environment() -> void:
 
 
 func _build_ground() -> void:
-	# Real Poly Haven asphalt: albedo + normal (scale 1.0) + roughness map, wet-tuned.
+	# Real Poly Haven asphalt: dark night-wet albedo tint + normal + roughness.
 	var asphalt := _make_pbr_material(PBR_ASPHALT_ALBEDO, PBR_ASPHALT_NORMAL, PBR_ASPHALT_ROUGH,
-		Color(1.0, 1.0, 1.0), Vector3(8.0, 3.0, 1.0), 0.75, 1.0, 0.28)
+		Color(0.24, 0.27, 0.34), Vector3(8.0, 3.0, 1.0), 0.42, 1.0, 0.25)
 
 	var street := MeshInstance3D.new()
 	var street_mesh := PlaneMesh.new()
@@ -387,9 +387,9 @@ func _build_ground() -> void:
 	_world_root.add_child(street)
 
 	var concrete := _make_pbr_material(PBR_CONCRETE_ALBEDO, PBR_CONCRETE_NORMAL,
-		PBR_CONCRETE_ROUGH, Color(0.78, 0.79, 0.80), Vector3(10.0, 1.6, 1.0), 0.92, 1.0)
+		PBR_CONCRETE_ROUGH, Color(0.32, 0.35, 0.40), Vector3(10.0, 1.6, 1.0), 0.85, 1.0)
 	var curb_material := _make_pbr_material(PBR_CONCRETE_ALBEDO, PBR_CONCRETE_NORMAL,
-		PBR_CONCRETE_ROUGH, Color(0.44, 0.46, 0.50), Vector3(12.0, 1.0, 1.0), 0.95, 0.9)
+		PBR_CONCRETE_ROUGH, Color(0.26, 0.29, 0.34), Vector3(12.0, 1.0, 1.0), 0.90, 0.9)
 
 	_world_root.add_child(_make_box(Vector3(34.0, 0.18, 3.4), Vector3(15.5, 0.09, -4.45), concrete, "FarSidewalk"))
 	_world_root.add_child(_make_box(Vector3(34.0, 0.18, 3.4), Vector3(15.5, 0.09, 4.45), concrete, "NearSidewalk"))
@@ -428,7 +428,7 @@ func _build_hideout_yard() -> void:
 	# the back reads as a lived-in camp while the camera keeps a clear view in.
 	# Warm planks and poured concrete instead of the flat bunker wall texture.
 	var yard_material := _make_pbr_material(PBR_WOOD_ALBEDO, PBR_WOOD_NORMAL, PBR_WOOD_ROUGH,
-		Color(1.0, 0.86, 0.68), Vector3(4.0, 5.0, 1.0), 0.88, 0.9)
+		Color(0.50, 0.43, 0.36), Vector3(4.0, 5.0, 1.0), 0.86, 0.9)
 
 	var yard := MeshInstance3D.new()
 	var plane := PlaneMesh.new()
@@ -633,7 +633,7 @@ func _build_hideout_lights() -> void:
 	_caravan_light = OmniLight3D.new()
 	_caravan_light.name = "CaravanWindowLight"
 	_caravan_light.light_color = Color(1.0, 0.66, 0.32)
-	_caravan_light.light_energy = 2.2
+	_caravan_light.light_energy = 1.1
 	_caravan_light.omni_range = 7.5
 	_caravan_light.omni_attenuation = 1.45
 	_caravan_light.shadow_enabled = false
@@ -653,14 +653,14 @@ func _build_hideout_lights() -> void:
 	lens.albedo_color = Color(0.30, 0.25, 0.14)
 	lens.emission_enabled = true
 	lens.emission = Color(1.0, 0.86, 0.62)
-	lens.emission_energy_multiplier = 3.0
+	lens.emission_energy_multiplier = 2.0
 	_world_root.add_child(_make_box(Vector3(0.10, 0.17, 0.34),
 		Vector3(BARRICADE_X + 0.34, 4.19, 0.20), lens, "GateLightLens"))
 
 	_gate_light = SpotLight3D.new()
 	_gate_light.name = "GateFloodlight"
 	_gate_light.light_color = Color(1.0, 0.88, 0.66)
-	_gate_light.light_energy = 4.2
+	_gate_light.light_energy = 1.45
 	_gate_light.spot_range = 15.0
 	_gate_light.spot_angle = 58.0
 	_gate_light.spot_angle_attenuation = 1.15
@@ -672,12 +672,12 @@ func _build_hideout_lights() -> void:
 
 	# Warm amber volumetric cone hanging under the gate floodlight.
 	_make_light_shaft(Vector3(BARRICADE_X, 4.2, 0.2), Vector3(BARRICADE_X + 1.7, 0.04, 0.2),
-		BEAM_WARM, 0.26, "GateLightShaft")
+		BEAM_WARM, 0.24, "GateLightShaft")
 
 	var fill := OmniLight3D.new()
 	fill.name = "HideoutFill"
 	fill.light_color = Color(1.0, 0.78, 0.56)
-	fill.light_energy = 1.95
+	fill.light_energy = 0.65
 	fill.omni_range = 12.5
 	fill.omni_attenuation = 1.15
 	fill.shadow_enabled = false
@@ -1083,8 +1083,8 @@ func _build_puddles() -> void:
 func _make_puddle_material(shader: Shader, entry: Dictionary) -> ShaderMaterial:
 	var material := ShaderMaterial.new()
 	material.shader = shader
-	material.set_shader_parameter("puddle_tint", Color(0.026, 0.033, 0.045))
-	material.set_shader_parameter("puddle_opacity", 0.94)
+	material.set_shader_parameter("puddle_tint", Color(0.05, 0.08, 0.13))
+	material.set_shader_parameter("puddle_opacity", 0.48)
 	material.set_shader_parameter("puddle_radius", float(entry["radius"]))
 	material.set_shader_parameter("edge_softness", float(entry["softness"]))
 	material.set_shader_parameter("edge_warp", 0.22)
@@ -1440,9 +1440,9 @@ func _update_lamp_flicker() -> void:
 		var flicker := 0.84 + 0.11 * sin(_clock * 11.3) + 0.05 * sin(_clock * 27.7 + 1.1)
 		_fire_light.light_energy = FIRE_LIGHT_ENERGY * clampf(flicker, 0.55, 1.12)
 	if _caravan_light != null and is_instance_valid(_caravan_light):
-		_caravan_light.light_energy = 2.2 * (0.96 + 0.04 * sin(_clock * 1.7))
+		_caravan_light.light_energy = 1.1 * (0.96 + 0.04 * sin(_clock * 1.7))
 	if _gate_light != null and is_instance_valid(_gate_light):
-		_gate_light.light_energy = 4.2 * (0.99 + 0.01 * sin(_clock * 5.1))
+		_gate_light.light_energy = 1.45 * (0.99 + 0.01 * sin(_clock * 5.1))
 	if _hazard_light != null and is_instance_valid(_hazard_light):
 		var blink_on := fmod(_clock, 1.4) < 0.65
 		_hazard_light.light_energy = HAZARD_LIGHT_ENERGY if blink_on else 0.08
@@ -1622,7 +1622,6 @@ func _on_zombie_died(zombie: Zombie, was_headshot: bool, scrap_reward: int) -> v
 				_vfx.spawn_blood(zombie.get_body_world_pos(), Vector3(0.0, 0.35, 0.0),
 					was_headshot)
 				_vfx.spawn_blood_decal(zombie.get_body_world_pos(), 1.35)
-			_free_later(zombie, 0.95)
 	_kills += 1
 	if was_headshot:
 		_headshots += 1

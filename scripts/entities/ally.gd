@@ -175,7 +175,16 @@ func _setup_ally_rig(root: Node3D) -> void:
 		elif n is Skeleton3D and _char_skeleton == null:
 			_char_skeleton = n as Skeleton3D
 		elif n is MeshInstance3D:
-			(n as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+			var mi := n as MeshInstance3D
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+			if mi.mesh != null:
+				for surf in mi.mesh.get_surface_count():
+					var mat := mi.get_active_material(surf)
+					if mat is StandardMaterial3D:
+						var dup := (mat as StandardMaterial3D).duplicate() as StandardMaterial3D
+						dup.albedo_color = dup.albedo_color * Color(0.44, 0.52, 0.38)
+						dup.roughness = maxf(dup.roughness, 0.66)
+						mi.set_surface_override_material(surf, dup)
 		for c in n.get_children():
 			stack.append(c)
 	if _char_skeleton != null:
