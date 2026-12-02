@@ -21,6 +21,35 @@ const RATING_RECOIL_REF := 10.0
 const RATING_RELOAD_MIN := 0.55
 const RATING_RELOAD_REF := 2.75
 
+# --- Phase 2 tuning: branching upgrade tree ---
+const TREE_CRIT_BASE_CHANCE := 0.10
+const TREE_CRIT_PER_LEVEL := 0.08
+const CRIT_BASE_MULT := 1.6
+const CRIT_MULT_PER_LEVEL := 0.20
+const TREE_DMG_PER_LEVEL := 0.12
+const TREE_FIRE_RATE_PER_LEVEL := 0.10
+const TREE_RELOAD_PER_LEVEL := 0.12
+const TREE_SCRAP_PER_LEVEL := 0.20
+const TREE_WALL_HP_PER_LEVEL := 80.0
+const TREE_WALL_REGEN_PER_LEVEL := 5.0
+const TREE_THORNS_PER_LEVEL := 14.0
+const TREE_TURRET_FIRE_PER_LEVEL := 0.25
+const EXPLOSIVE_BASE_CHANCE := 0.18
+const EXPLOSIVE_CHANCE_PER_LEVEL := 0.06
+const EXPLOSIVE_BASE_RADIUS := 72.0
+const EXPLOSIVE_RADIUS_PER_LEVEL := 0.25
+const EXPLOSIVE_DMG_PER_LEVEL := 0.25
+const ELECTRIC_BASE_CHANCE := 0.20
+const ELECTRIC_CHANCE_PER_LEVEL := 0.08
+const ELECTRIC_BASE_CHAINS := 1
+
+# --- Phase 2 tuning: per-weapon levelling (1 .. 10) ---
+const WEAPON_LEVEL_MIN := 1
+const WEAPON_LEVEL_MAX := 10
+const WEAPON_LEVEL_BASE_COST := 30
+const WEAPON_LEVEL_COST_STEP := 18
+const WEAPON_DAMAGE_PER_LEVEL := 0.06
+
 var day: int = 1
 var endless_mode: bool = false
 var campaign_won: bool = false
@@ -45,6 +74,15 @@ var player_skills: Dictionary = {
 }
 var seen_zombies: Array[String] = []
 var save_path: String = "user://save_zombie_apocalypse.json"
+
+# --- Phase 2 progression state ---
+var upgrade_tree: Dictionary = {}
+var weapon_levels: Dictionary = {}
+var total_damage_dealt: float = 0.0
+var total_electric_procs: int = 0
+var total_explosive_procs: int = 0
+var total_scrap_earned: int = 0
+var tree_spent_scrap: int = 0
 
 var _night_snapshot: Dictionary = {}
 
@@ -73,8 +111,17 @@ func reset_new_game() -> void:
 	total_kills = 0
 	total_headshots = 0
 	_night_snapshot.clear()
+	upgrade_tree.clear()
+	weapon_levels.clear()
+	total_damage_dealt = 0.0
+	total_electric_procs = 0
+	total_explosive_procs = 0
+	total_scrap_earned = 0
+	tree_spent_scrap = 0
 	for weapon_id in GameData.WEAPON_ORDER:
-		_init_weapon_entry(String(weapon_id), true)
+		var key: String = String(weapon_id)
+		weapon_levels[key] = WEAPON_LEVEL_MIN
+		_init_weapon_entry(key, true)
 	state_changed.emit()
 
 
@@ -137,6 +184,13 @@ func get_weapon_stats(weapon_id: String, preview_attachment_id: String = "") -> 
 	if fast_hands > 0:
 		var reload_step: float = float(_skill_stat("fast_hands", "reload_mult_per_level", 0.91))
 		stats["reload_time"] = float(stats["reload_time"]) * pow(reload_step, float(fast_hands))
+
+	# Bench levelling: +6% damage per level above 1 (max level 10 -> +54%).
+	var weapon_level: int = get_weapon_level(weapon_id)
+	if weapon_level > WEAPON_LEVEL_MIN:
+		stats["damage"] = float(stats["damage"]) * (1.0 + WEAPON_DAMAGE_PER_LEVEL
+			* float(weapon_level - WEAPON_LEVEL_MIN))
+	stats["weapon_level"] = weapon_level
 
 	stats["mag_size"] = maxi(1, int(stats.get("mag_size", 1)))
 	stats["attachments"] = active
@@ -227,6 +281,180 @@ func apply_scrap_bonus(amount: int) -> int:
 	var per_level: float = float(_skill_stat("scavenger", "scrap_bonus_per_level", 0.12))
 	var mult: float = 1.0 + per_level * float(get_skill_level("scavenger"))
 	return int(round(float(amount) * mult))
+
+
+# ------------------------------------------------- Branching upgrade tree (P2)
+
+func get_tree_level(node_id: String) -> int:
+	if not GameData.UPGRADE_TREE.has(node_id):
+		return 0
+	var node: Dictionary = GameData.UPGRADE_TREE[node_id]
+	var max_level: int = maxi(1, int(node.get("max_level", 1)))
+	if not upgrade_tree.has(node_id):
+		return 0
+	return clampi(int(upgrade_tree[node_id]), 0, max_level)
+
+
+func is_tree_node_unlocked(node_id: String) -> bool:
+	if not GameData.UPGRADE_TREE.has(node_id):
+		return false
+	var node: Dictionary = GameData.UPGRADE_TREE[node_id]
+	var requires: Variant = node.get("requires", [])
+	if not (requires is Array):
+		return true
+	for raw_id in (requires as Array):
+		if get_tree_level(String(raw_id)) <= 0:
+			return false
+	return true
+
+
+func get_tree_node_cost(node_id: String) -> int:
+	if not GameData.UPGRADE_TREE.has(node_id):
+		return -1
+	var node: Dictionary = GameData.UPGRADE_TREE[node_id]
+	var level: int = get_tree_level(node_id)
+	if level >= maxi(1, int(node.get("max_level", 1))):
+		return -1
+	var base_cost: int = int(node.get("base_cost", 0))
+	var step: int = int(node.get("cost_step", 0))
+	return maxi(0, base_cost + step * level)
+
+
+func buy_tree_node(node_id: String) -> bool:
+	if not GameData.UPGRADE_TREE.has(node_id):
+		return false
+	if not is_tree_node_unlocked(node_id):
+		return false
+	var cost: int = get_tree_node_cost(node_id)
+	if cost < 0 or scrap < cost:
+		return false
+	scrap -= cost
+	tree_spent_scrap += cost
+	upgrade_tree[node_id] = get_tree_level(node_id) + 1
+	if node_id == "wall_hp":
+		_refresh_barricade_max_hp(true)
+	elif node_id == "recruit_dax" or node_id == "recruit_mia":
+		_add_tree_survivor(node_id)
+	state_changed.emit()
+	return true
+
+
+func refund_all_tree_nodes() -> int:
+	var refunded: int = maxi(0, tree_spent_scrap)
+	if refunded > 0:
+		scrap += refunded
+	upgrade_tree.clear()
+	tree_spent_scrap = 0
+	_prune_tree_survivors()
+	_refresh_barricade_max_hp(true)
+	state_changed.emit()
+	return refunded
+
+
+func get_combat_modifiers() -> Dictionary:
+	var dmg_level: int = get_tree_level("dmg_boost")
+	var fire_level: int = get_tree_level("fire_rate")
+	var crit_level: int = get_tree_level("crit_chance")
+	var reload_level: int = get_tree_level("reload_speed")
+	var scrap_level: int = get_tree_level("scrap_gain")
+	var wall_regen_level: int = get_tree_level("wall_regen")
+	var thorns_level: int = get_tree_level("wall_thorns")
+	var turret_fire_level: int = get_tree_level("turret_fire")
+	var explosive_power: int = get_tree_level("explosive_power")
+	var electric_chance_level: int = get_tree_level("electric_chance")
+	var electric_chain_level: int = get_tree_level("electric_chain")
+
+	var explosive_chance: float = 0.0
+	var explosive_radius: float = 0.0
+	var explosive_dmg_mult: float = 1.0
+	if get_tree_level("explosive_unlock") > 0:
+		explosive_chance = clampf(EXPLOSIVE_BASE_CHANCE
+			+ EXPLOSIVE_CHANCE_PER_LEVEL * float(explosive_power), 0.0, 1.0)
+		explosive_radius = EXPLOSIVE_BASE_RADIUS * (1.0 + EXPLOSIVE_RADIUS_PER_LEVEL
+			* float(explosive_power))
+		explosive_dmg_mult = 1.0 + EXPLOSIVE_DMG_PER_LEVEL * float(explosive_power)
+
+	var electric_chance: float = 0.0
+	var electric_chains: int = 0
+	if get_tree_level("electric_unlock") > 0:
+		electric_chance = clampf(ELECTRIC_BASE_CHANCE
+			+ ELECTRIC_CHANCE_PER_LEVEL * float(electric_chance_level), 0.0, 1.0)
+		electric_chains = ELECTRIC_BASE_CHAINS + electric_chain_level
+
+	return {
+		"damage_mult": 1.0 + TREE_DMG_PER_LEVEL * float(dmg_level),
+		"fire_rate_mult": 1.0 + TREE_FIRE_RATE_PER_LEVEL * float(fire_level),
+		"crit_chance": clampf(TREE_CRIT_BASE_CHANCE + TREE_CRIT_PER_LEVEL * float(crit_level), 0.0, 0.95),
+		"crit_mult": CRIT_BASE_MULT * (1.0 + CRIT_MULT_PER_LEVEL * float(crit_level)),
+		"electric_chance": electric_chance,
+		"electric_chains": electric_chains,
+		"explosive_chance": explosive_chance,
+		"explosive_radius": explosive_radius,
+		"explosive_dmg_mult": explosive_dmg_mult,
+		"wall_regen_per_sec": TREE_WALL_REGEN_PER_LEVEL * float(wall_regen_level),
+		"thorns_bonus": TREE_THORNS_PER_LEVEL * float(thorns_level),
+		"turret_unlocked": get_tree_level("turret_unlock") > 0,
+		"turret_fire_mult": 1.0 + TREE_TURRET_FIRE_PER_LEVEL * float(turret_fire_level),
+		"scrap_mult": 1.0 + TREE_SCRAP_PER_LEVEL * float(scrap_level),
+		"reload_mult": 1.0 / (1.0 + TREE_RELOAD_PER_LEVEL * float(reload_level)),
+	}
+
+
+func record_combat_stat(damage_dealt: float, electric_inc: int = 0, explosive_inc: int = 0) -> void:
+	if damage_dealt > 0.0:
+		total_damage_dealt += damage_dealt
+	if electric_inc > 0:
+		total_electric_procs += electric_inc
+	if explosive_inc > 0:
+		total_explosive_procs += explosive_inc
+	state_changed.emit()
+
+
+func has_survivor(survivor_id: String) -> bool:
+	var key: String = survivor_id.strip_edges().to_lower()
+	if key == "rex":
+		return true
+	if key != "dax" and key != "mia":
+		return false
+	if get_tree_level("recruit_" + key) > 0:
+		return true
+	for ally in allies:
+		var ally_name: String = String(ally.get("name", "")).strip_edges().to_lower()
+		if ally_name == key:
+			return true
+	return false
+
+
+# ------------------------------------------------------------ Weapon levelling
+
+func get_weapon_level(weapon_id: String) -> int:
+	if not GameData.WEAPONS.has(weapon_id):
+		return WEAPON_LEVEL_MIN
+	var raw: Variant = weapon_levels.get(weapon_id, WEAPON_LEVEL_MIN)
+	return clampi(int(raw), WEAPON_LEVEL_MIN, WEAPON_LEVEL_MAX)
+
+
+func get_weapon_upgrade_cost(weapon_id: String) -> int:
+	if not GameData.WEAPONS.has(weapon_id):
+		return -1
+	if not unlocked_weapons.has(weapon_id):
+		return -1
+	var level: int = get_weapon_level(weapon_id)
+	if level >= WEAPON_LEVEL_MAX:
+		return -1
+	return WEAPON_LEVEL_BASE_COST + WEAPON_LEVEL_COST_STEP * (level - WEAPON_LEVEL_MIN)
+
+
+func upgrade_weapon_level(weapon_id: String) -> bool:
+	if not GameData.WEAPONS.has(weapon_id):
+		return false
+	var cost: int = get_weapon_upgrade_cost(weapon_id)
+	if cost < 0 or scrap < cost:
+		return false
+	scrap -= cost
+	weapon_levels[weapon_id] = get_weapon_level(weapon_id) + 1
+	state_changed.emit()
+	return true
 
 
 func buy_weapon(weapon_id: String) -> bool:
@@ -367,6 +595,8 @@ func add_scrap(amount: int, apply_scrap_skill: bool = true) -> void:
 		return
 	var delta: int = apply_scrap_bonus(amount) if apply_scrap_skill else amount
 	scrap = maxi(0, scrap + delta)
+	if delta > 0:
+		total_scrap_earned += delta
 	state_changed.emit()
 
 
@@ -457,6 +687,13 @@ func save_game(custom_path: String = "") -> bool:
 		"total_headshots": total_headshots,
 		"player_skills": player_skills,
 		"seen_zombies": seen_zombies,
+		"upgrade_tree": upgrade_tree,
+		"weapon_levels": weapon_levels,
+		"total_damage_dealt": total_damage_dealt,
+		"total_electric_procs": total_electric_procs,
+		"total_explosive_procs": total_explosive_procs,
+		"total_scrap_earned": total_scrap_earned,
+		"tree_spent_scrap": tree_spent_scrap,
 	}
 	file.store_string(JSON.stringify(payload, "\t"))
 	file.close()
@@ -486,6 +723,15 @@ func load_game(custom_path: String = "") -> bool:
 	total_headshots = maxi(0, int(data.get("total_headshots", 0)))
 	player_skills = _sanitize_skills(data.get("player_skills", {}))
 	seen_zombies = _to_string_array(data.get("seen_zombies", []))
+
+	# v1 saves simply have none of these keys and fall back to a clean tree.
+	upgrade_tree = _sanitize_upgrade_tree(data.get("upgrade_tree", {}))
+	weapon_levels = _sanitize_weapon_levels(data.get("weapon_levels", {}))
+	total_damage_dealt = maxf(0.0, float(data.get("total_damage_dealt", 0.0)))
+	total_electric_procs = maxi(0, int(data.get("total_electric_procs", 0)))
+	total_explosive_procs = maxi(0, int(data.get("total_explosive_procs", 0)))
+	total_scrap_earned = maxi(0, int(data.get("total_scrap_earned", 0)))
+	tree_spent_scrap = maxi(0, int(data.get("tree_spent_scrap", 0)))
 
 	barricade_tier = clampi(int(data.get("barricade_tier", 0)), 0, _max_tier_index())
 	barricade_max_hp = get_barricade_max_hp()
@@ -549,6 +795,7 @@ func load_game(custom_path: String = "") -> bool:
 				"weapon_id": String(entry.get("weapon_id", "pistol")),
 				"accuracy": clampf(float(entry.get("accuracy", 0.7)), 0.0, 1.0),
 				"fire_rate_mult": maxf(0.1, float(entry.get("fire_rate_mult", 1.0))),
+				"source": String(entry.get("source", "")),
 			})
 			if loaded_allies.size() >= GameData.MAX_ALLIES:
 				break
@@ -581,7 +828,8 @@ func get_barricade_max_hp() -> float:
 	var base_hp: float = float(tier_data.get("max_hp", 300.0))
 	var per_level: float = float(_skill_stat("fortification", "barricade_hp_bonus_per_level", 0.15))
 	var bonus: float = per_level * float(get_skill_level("fortification"))
-	return maxf(1.0, base_hp * (1.0 + bonus))
+	var tree_hp: float = TREE_WALL_HP_PER_LEVEL * float(get_tree_level("wall_hp"))
+	return maxf(1.0, base_hp * (1.0 + bonus) + tree_hp)
 
 
 func _refresh_barricade_max_hp(keep_ratio: bool) -> void:
@@ -604,6 +852,70 @@ func _sanitize_skills(source: Variant) -> Dictionary:
 			level = int(source[key])
 		result[key] = clampi(level, 0, GameData.SKILL_MAX_LEVEL)
 	return result
+
+
+func _sanitize_upgrade_tree(source: Variant) -> Dictionary:
+	var result: Dictionary = {}
+	if not (source is Dictionary):
+		return result
+	var table: Dictionary = source
+	for node_id in GameData.UPGRADE_TREE_ORDER:
+		var key: String = String(node_id)
+		if not table.has(key):
+			continue
+		var node: Dictionary = GameData.UPGRADE_TREE[key]
+		var max_level: int = maxi(1, int(node.get("max_level", 1)))
+		var level: int = clampi(int(table[key]), 0, max_level)
+		if level > 0:
+			result[key] = level
+	return result
+
+
+func _sanitize_weapon_levels(source: Variant) -> Dictionary:
+	var result: Dictionary = {}
+	for weapon_id in GameData.WEAPON_ORDER:
+		var key: String = String(weapon_id)
+		var level: int = WEAPON_LEVEL_MIN
+		if source is Dictionary and (source as Dictionary).has(key):
+			level = int(source[key])
+		result[key] = clampi(level, WEAPON_LEVEL_MIN, WEAPON_LEVEL_MAX)
+	return result
+
+
+func _add_tree_survivor(node_id: String) -> void:
+	var survivor_name: String = ""
+	var weapon_id: String = ""
+	match node_id:
+		"recruit_dax":
+			survivor_name = "Dax"
+			weapon_id = "smg"
+		"recruit_mia":
+			survivor_name = "Mia"
+			weapon_id = "rifle"
+		_:
+			return
+	for ally in allies:
+		if String(ally.get("name", "")).strip_edges().to_lower() == survivor_name.to_lower():
+			return
+	if allies.size() >= GameData.MAX_ALLIES:
+		return
+	allies.append({
+		"name": survivor_name,
+		"weapon_id": weapon_id,
+		"accuracy": 0.80 if node_id == "recruit_mia" else 0.72,
+		"fire_rate_mult": 1.0,
+		"source": "tree",
+	})
+
+
+func _prune_tree_survivors() -> void:
+	var kept: Array[Dictionary] = []
+	for ally in allies:
+		var from_tree: bool = String(ally.get("source", "")) == "tree"
+		if from_tree:
+			continue
+		kept.append(ally)
+	allies = kept
 
 
 func _skill_stat(skill_id: String, stat_key: String, fallback: float) -> float:

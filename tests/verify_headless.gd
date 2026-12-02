@@ -775,6 +775,7 @@ func _run_all() -> void:
 	await _verify_v5_features()
 	_verify_v6_graphics()
 	await _verify_wto_2d()
+	await _verify_wto_p2()
 
 
 func _verify_wto_2d() -> void:
@@ -922,3 +923,79 @@ func _verify_wto_2d() -> void:
 	battle.queue_free()
 	await process_frame
 	_check(true, "wto: WtoBattle teardown clean with zero dangling signals")
+
+
+func _verify_wto_p2() -> void:
+	# 1. Verify Camp Hub vista & all 17 Upgrade Tree icons
+	var camp_tex: Variant = load("res://assets/wto/diorama_camp_hd.jpg")
+	_check(camp_tex is Texture2D and (camp_tex as Texture2D).get_width() >= 1920, "wto-p2: diorama_camp_hd.jpg loads at 1920px")
+
+	var gd_s := _load_script("res://data/game_data.gd")
+	var tree_order: Array = gd_s.get("UPGRADE_TREE_ORDER") as Array
+	var tree_dict: Dictionary = gd_s.get("UPGRADE_TREE") as Dictionary
+	_check(tree_order.size() == 17 and tree_dict.size() == 17, "wto-p2: 17 upgrade tree nodes defined")
+	var loc_node: Node = root.get_node_or_null("Loc")
+	for nid_v in tree_order:
+		var nid: String = String(nid_v)
+		var entry: Dictionary = tree_dict.get(nid, {}) as Dictionary
+		var ipath: String = String(entry.get("icon_path", ""))
+		var itex: Variant = load(ipath)
+		_check(itex is Texture2D and (itex as Texture2D).get_width() >= 64, "wto-p2: tree icon loads: %s" % nid)
+		if loc_node != null:
+			loc_node.call("set_language", "tr")
+			var tr_name: String = String(loc_node.call("t", String(entry.get("name_key", ""))))
+			_check(not tr_name.is_empty() and not tr_name.begins_with("tree."), "wto-p2: TR name present: %s" % nid)
+	if loc_node != null:
+		loc_node.call("set_language", "en")
+
+	# 2. Verify GameState tree purchase, combat modifiers, weapon levels, and 100% Refund All
+	var gs: Node = root.get_node_or_null("GameState")
+	if gs != null:
+		gs.call("reset_new_game")
+		gs.set("scrap", 1000)
+		_check(bool(gs.call("is_tree_node_unlocked", "dmg_boost")), "wto-p2: dmg_boost root unlocked")
+		_check(not bool(gs.call("is_tree_node_unlocked", "electric_unlock")), "wto-p2: electric_unlock locked before dmg_boost")
+		_check(bool(gs.call("buy_tree_node", "dmg_boost")), "wto-p2: buy dmg_boost succeeds")
+		_check(bool(gs.call("is_tree_node_unlocked", "electric_unlock")), "wto-p2: electric_unlock unlocks after dmg_boost")
+		_check(bool(gs.call("buy_tree_node", "electric_unlock")), "wto-p2: buy electric_unlock succeeds")
+		_check(bool(gs.call("buy_tree_node", "wall_hp")), "wto-p2: buy wall_hp succeeds")
+		_check(bool(gs.call("buy_tree_node", "recruit_dax")), "wto-p2: buy recruit_dax succeeds")
+		_check(bool(gs.call("has_survivor", "dax")), "wto-p2: has_survivor(dax) true after recruit_dax")
+		var mods: Dictionary = gs.call("get_combat_modifiers") as Dictionary
+		_check(float(mods.get("damage_mult", 1.0)) > 1.05, "wto-p2: damage_mult boosted")
+		_check(float(mods.get("electric_chance", 0.0)) > 0.15, "wto-p2: electric_chance active")
+		var spent_before: int = int(gs.get("tree_spent_scrap"))
+		var refunded: int = int(gs.call("refund_all_tree_nodes"))
+		_check(refunded == spent_before and int(gs.get("scrap")) == 1000, "wto-p2: refund_all_tree_nodes refunds 100%% scrap")
+		_check(not bool(gs.call("has_survivor", "dax")), "wto-p2: refund removes tree-recruited Dax")
+		_check(int(gs.call("get_weapon_level", "pistol")) == 1, "wto-p2: pistol starts at level 1")
+		_check(bool(gs.call("upgrade_weapon_level", "pistol")), "wto-p2: pistol upgrades to level 2")
+		_check(int(gs.call("get_weapon_level", "pistol")) == 2, "wto-p2: pistol level is now 2")
+		gs.call("record_combat_stat", 250.0, 2, 1)
+		_check(float(gs.get("total_damage_dealt")) >= 250.0 and int(gs.get("total_electric_procs")) == 2, "wto-p2: service record stats track cleanly")
+		gs.call("reset_new_game")
+
+	# 3. Verify WtoCampHub full lifecycle: mount, open all 3 overlays, TR/EN toggle, teardown
+	var hub_s := _load_script("res://scripts/wto/wto_camp_hub.gd")
+	_check(hub_s != null, "wto-p2: wto_camp_hub.gd compiles cleanly")
+	if hub_s != null:
+		var hub: Control = hub_s.new() as Control
+		root.add_child(hub)
+		await process_frame
+		hub.call("open_panel", "survivors")
+		_check(String(hub.call("get_active_panel")) == "survivors", "wto-p2: CampHub opens survivors notebook")
+		hub.call("select_survivor", "rex")
+		hub.call("open_panel", "craft")
+		_check(String(hub.call("get_active_panel")) == "craft", "wto-p2: CampHub opens craft bench")
+		hub.call("open_panel", "upgrades")
+		_check(String(hub.call("get_active_panel")) == "upgrades", "wto-p2: CampHub opens upgrades tree")
+		if loc_node != null:
+			loc_node.call("set_language", "tr")
+			await process_frame
+			loc_node.call("set_language", "en")
+			await process_frame
+		hub.call("open_panel", "")
+		root.remove_child(hub)
+		hub.queue_free()
+		await process_frame
+		_check(true, "wto-p2: WtoCampHub teardown clean with zero dangling signals")

@@ -91,17 +91,17 @@ func _show_workshop() -> void:
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 	_call_audio("start_menu_music")
 	_clear_screen()
-	var workshop := PrepWorkshop.new()
-	workshop.name = "PrepWorkshop"
-	add_child(workshop)
-	workshop.start_next_night.connect(_start_battle, CONNECT_DEFERRED)
-	workshop.return_to_title.connect(show_title, CONNECT_DEFERRED)
+	var hub := WtoCampHub.new()
+	hub.name = "WtoCampHub"
+	add_child(hub)
+	hub.start_next_night.connect(_start_battle, CONNECT_DEFERRED)
+	hub.return_to_title.connect(show_title, CONNECT_DEFERRED)
 
 
 func _start_new_game() -> void:
 	_play_click()
 	GameState.reset_new_game()
-	_start_battle()
+	show_workshop()
 
 
 func _continue_game() -> void:
@@ -111,7 +111,7 @@ func _continue_game() -> void:
 	if GameState.campaign_won:
 		_show_victory(0, 0, 0, false)
 		return
-	_start_battle()
+	show_workshop()
 
 
 func _start_battle() -> void:

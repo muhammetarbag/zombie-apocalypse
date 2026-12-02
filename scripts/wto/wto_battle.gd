@@ -36,9 +36,11 @@ const ALLY_WEAPONS: Dictionary = {
 }
 
 const HUD_REFRESH := 0.05
+const MODS_REFRESH := 0.25
 const TRAUMA_DECAY := 1.7
 const MAX_SHOT_DISTANCE := 2250.0
 const SPLASH_FALLOFF := 0.55
+const THORNS_STUN := 0.30
 
 const TEXT_DIM := Color(0.58, 0.62, 0.66, 1.0)
 const GOLD := Color(0.98, 0.78, 0.35, 1.0)
@@ -107,8 +109,13 @@ var _intel_seen: Dictionary = {}
 var _intel_queue: Array[String] = []
 var _lane_deck: Array[int] = []
 
+## Live snapshot of GameState.get_combat_modifiers() for the upgrade tree.
+var _mods: Dictionary = {}
+var _mods_timer: float = 0.0
+
 
 func _ready() -> void:
+	_refresh_combat_modifiers()
 	_ensure_built()
 	_running = false
 
@@ -122,6 +129,7 @@ func _process(delta: float) -> void:
 	if _paused or _overlay_open():
 		return
 
+	_tick_combat_modifiers(delta)
 	match _phase:
 		"intro":
 			_tick_intro(delta)
@@ -134,6 +142,7 @@ func _process(delta: float) -> void:
 		_:
 			pass
 
+	_tick_barricade_regen(delta)
 	_update_player(delta)
 	_update_allies(delta)
 	_update_zombies(delta)
@@ -183,6 +192,7 @@ func _exit_tree() -> void:
 func start_night(day_number: int) -> void:
 	_day = maxi(1, day_number)
 	_ensure_built()
+	_refresh_combat_modifiers()
 	_reset_round()
 	_load_intel_seen()
 
@@ -202,6 +212,8 @@ func start_night(day_number: int) -> void:
 		sizes = GameData.get_wave_sizes(int(config.get("total_count", 24)))
 	_wave_sizes = sizes
 	_boss_wave = int(config.get("boss_wave", 0))
+	if _turret == null and _turret_unlocked():
+		_spawn_turret()
 
 	_running = true
 	_phase = "intro"
@@ -321,6 +333,7 @@ func _build_world() -> void:
 	_player.position = IsoMath.survivor_point(PLAYER_T)
 	_player.set_aim_pos(_aim_pos)
 	_connect_survivor(_player)
+	_apply_mods_to_survivor(_player)
 	_player_slot = 0
 
 	_spawn_allies()
@@ -382,6 +395,92 @@ func _reset_round() -> void:
 		_player.refresh_weapon()
 
 
+# --------------------------------------------------- upgrade tree modifiers
+
+func _refresh_combat_modifiers() -> void:
+	_mods = _default_mods()
+	if GameState.has_method("get_combat_modifiers"):
+		var raw: Variant = GameState.get_combat_modifiers()
+		if raw is Dictionary:
+			_mods = (raw as Dictionary).duplicate(true)
+	_apply_mods_to_combatants()
+
+
+func _default_mods() -> Dictionary:
+	return {
+		"damage_mult": 1.0,
+		"fire_rate_mult": 1.0,
+		"crit_chance": 0.10,
+		"crit_mult": 1.6,
+		"electric_chance": 0.0,
+		"electric_chains": 0,
+		"explosive_chance": 0.0,
+		"explosive_radius": 0.0,
+		"explosive_dmg_mult": 1.0,
+		"wall_regen_per_sec": 0.0,
+		"thorns_bonus": 0.0,
+		"turret_unlocked": false,
+		"turret_fire_mult": 1.0,
+		"scrap_mult": 1.0,
+		"reload_mult": 1.0,
+	}
+
+
+func _tick_combat_modifiers(delta: float) -> void:
+	_mods_timer -= delta
+	if _mods_timer > 0.0:
+		return
+	_mods_timer = MODS_REFRESH
+	_refresh_combat_modifiers()
+
+
+func _mod_float(key: String, fallback: float) -> float:
+	if not _mods.has(key):
+		return fallback
+	return float(_mods[key])
+
+
+func _mod_int(key: String, fallback: int) -> int:
+	if not _mods.has(key):
+		return fallback
+	return int(_mods[key])
+
+
+func _mod_bool(key: String, fallback: bool = false) -> bool:
+	if not _mods.has(key):
+		return fallback
+	return bool(_mods[key])
+
+
+func _apply_mods_to_combatants() -> void:
+	_apply_mods_to_survivor(_player)
+	for ally in _allies:
+		_apply_mods_to_survivor(ally)
+	_apply_mods_to_survivor(_turret)
+
+
+## Survivors own their own fire cadence, so the tree hands them the whole
+## modifier block when they know how to take it.
+func _apply_mods_to_survivor(survivor: WtoSurvivor) -> void:
+	if survivor == null or not is_instance_valid(survivor):
+		return
+	if survivor.has_method("set_combat_modifiers"):
+		survivor.call("set_combat_modifiers", _mods)
+
+
+func _tick_barricade_regen(delta: float) -> void:
+	var rate: float = _mod_float("wall_regen_per_sec", 0.0)
+	if rate <= 0.0:
+		return
+	if _phase != "wave" and _phase != "breather":
+		return
+	var hp: float = float(GameState.barricade_hp)
+	var hp_max: float = maxf(1.0, float(GameState.barricade_max_hp))
+	if hp <= 0.0 or hp >= hp_max:
+		return
+	GameState.barricade_hp = minf(hp_max, hp + rate * delta)
+
+
 # ------------------------------------------------------------------- survivors
 
 func _connect_survivor(survivor: WtoSurvivor) -> void:
@@ -408,6 +507,7 @@ func _spawn_allies() -> void:
 		ally.lane_t = ALLY_SLOTS[index]
 		ally.position = IsoMath.survivor_point(ALLY_SLOTS[index])
 		_connect_survivor(ally)
+		_apply_mods_to_survivor(ally)
 		_allies.append(ally)
 
 
@@ -423,9 +523,12 @@ func _spawn_turret() -> void:
 	_turret.lane_t = 0.0
 	_turret.position = IsoMath.TURRET_POS
 	_connect_survivor(_turret)
+	_apply_mods_to_survivor(_turret)
 
 
 func _turret_unlocked() -> bool:
+	if _mod_bool("turret_unlocked", false):
+		return true
 	var tier: int = int(GameState.barricade_tier)
 	var fortification: int = _skill_level("fortification")
 	return tier >= 1 or fortification >= 1
@@ -439,30 +542,50 @@ func _skill_level(skill_id: String) -> int:
 
 func _collect_ally_names() -> Array[String]:
 	var names: Array[String] = []
+	# Tree recruits take the first slots so a bought Dax/Mia always deploys.
+	_append_tree_survivor(names, "dax", "Dax")
+	_append_tree_survivor(names, "mia", "Mia")
+
 	var gs: Node = get_node_or_null("/root/GameState")
 	if gs == null:
 		return names
 
 	for prop in ["allies", "recruited_allies", "ally_roster", "survivors", "squad", "party"]:
 		var value: Variant = _property_or_null(gs, String(prop))
-		if value is Array:
-			for entry in (value as Array):
-				var entry_name: String = _ally_name_from(entry)
-				if entry_name.is_empty():
-					continue
-				var canonical: String = _canonical_ally(entry_name)
-				if not names.has(canonical):
-					names.append(canonical)
-			if not names.is_empty():
-				return names
+		if not (value is Array):
+			continue
+		for entry in (value as Array):
+			var entry_name: String = _ally_name_from(entry)
+			if entry_name.is_empty():
+				continue
+			var canonical: String = _canonical_ally(entry_name)
+			if not names.has(canonical):
+				names.append(canonical)
+		if names.size() > 0:
+			break
 
-	var raw_count: Variant = _property_or_null(gs, "allies_count")
-	if raw_count == null:
-		raw_count = _property_or_null(gs, "ally_count")
-	var count: int = int(raw_count) if raw_count != null else 0
-	for index in mini(maxi(count, 0), ALLY_ROSTER.size()):
-		names.append(ALLY_ROSTER[index])
+	if names.is_empty():
+		var raw_count: Variant = _property_or_null(gs, "allies_count")
+		if raw_count == null:
+			raw_count = _property_or_null(gs, "ally_count")
+		var count: int = int(raw_count) if raw_count != null else 0
+		for index in mini(maxi(count, 0), ALLY_ROSTER.size()):
+			names.append(ALLY_ROSTER[index])
 	return names
+
+
+func _append_tree_survivor(names: Array[String], survivor_id: String, display_name: String) -> void:
+	if names.has(display_name):
+		return
+	if not _has_survivor(survivor_id):
+		return
+	names.append(display_name)
+
+
+func _has_survivor(survivor_id: String) -> bool:
+	if GameState.has_method("has_survivor"):
+		return bool(GameState.has_survivor(survivor_id))
+	return survivor_id == "rex"
 
 
 func _ally_name_from(entry: Variant) -> String:
@@ -757,6 +880,9 @@ func _on_survivor_fired(shooter: Node2D, weapon_id: String, muzzle_pos: Vector2,
 		return
 
 	var damage: float = float(stats.get("damage", 10.0))
+	damage *= _mod_float("damage_mult", 1.0)
+	if _turret != null and is_instance_valid(_turret) and shooter == _turret:
+		damage *= _mod_float("turret_fire_mult", 1.0)
 	var pellets: int = maxi(1, int(stats.get("pellets", 1)))
 	var spread_deg: float = float(stats.get("spread_deg", 2.0))
 	var pierce: int = maxi(1, int(stats.get("pierce", 1)))
@@ -817,12 +943,22 @@ func _resolve_shot(origin: Vector2, dir: Vector2, damage: float, pierce: int, bl
 		var amount: float = damage * (headshot_mult if is_head else 1.0)
 		var crit: bool = randf() < _crit_chance()
 		if crit:
-			amount *= 1.6
+			amount *= _crit_mult()
 		zombie.take_damage(amount, is_head, knockback, crit)
+		GameState.record_combat_stat(amount)
 		_vfx.spawn_damage_number(hit_pos, int(round(amount)), crit, crit)
 		_vfx.spawn_blood(hit_pos, dir, is_head or crit)
-		if crit:
-			_chain_lightning(zombie, amount * 0.45)
+		if crit and not _electric_enabled():
+			# Legacy crit arc still fires until the tree takes over chaining.
+			_chain_lightning(zombie, amount * 0.45, 1 + _skill_level("marksmanship") / 2)
+		if _roll_explosive():
+			var blast_radius: float = _mod_float("explosive_radius", 72.0)
+			var blast_damage: float = amount * _mod_float("explosive_dmg_mult", 1.0) * 0.75
+			_apply_splash(hit_pos, blast_radius, blast_damage)
+			GameState.record_combat_stat(0.0, 0, 1)
+		if _roll_electric():
+			_chain_lightning(zombie, amount * 0.45, _mod_int("electric_chains", 1))
+			GameState.record_combat_stat(0.0, 1, 0)
 		if blast > 0.0:
 			_apply_splash(hit_pos, blast, damage * 0.75)
 		end_point = hit_pos
@@ -844,18 +980,39 @@ func _spread_dir(dir: Vector2, half_angle_deg: float) -> Vector2:
 
 
 func _crit_chance() -> float:
-	return clampf(0.10 + 0.02 * float(_skill_level("marksmanship")), 0.10, 0.30)
+	var tree_chance: float = _mod_float("crit_chance", 0.10)
+	var skill_chance: float = 0.02 * float(_skill_level("marksmanship"))
+	return clampf(tree_chance + skill_chance, 0.0, 0.95)
 
 
-func _chain_lightning(source: WtoZombie, damage: float) -> void:
+func _crit_mult() -> float:
+	return maxf(1.0, _mod_float("crit_mult", 1.6))
+
+
+func _roll_electric() -> bool:
+	var chance: float = _mod_float("electric_chance", 0.0)
+	return chance > 0.0 and randf() < chance
+
+
+func _electric_enabled() -> bool:
+	return _mod_float("electric_chance", 0.0) > 0.0
+
+
+func _roll_explosive() -> bool:
+	var chance: float = _mod_float("explosive_chance", 0.0)
+	return chance > 0.0 and randf() < chance
+
+
+func _chain_lightning(source: WtoZombie, damage: float, jumps: int = 1) -> void:
 	if source == null or not is_instance_valid(source):
 		return
 	var origin: Vector2 = source.get_body_pos()
 	var points: Array[Vector2] = [origin]
 	var used: Dictionary = {source.get_instance_id(): true}
-	var jumps: int = 1 + _skill_level("marksmanship") / 2
+	var jumps_total: int = clampi(jumps, 1, 6)
+	var dealt: float = 0.0
 	var snapshot: Array = _zombies.duplicate()
-	for _step in jumps:
+	for _step in jumps_total:
 		var best: WtoZombie = null
 		var best_dist: float = 210.0
 		for candidate in snapshot:
@@ -873,11 +1030,14 @@ func _chain_lightning(source: WtoZombie, damage: float) -> void:
 		used[best.get_instance_id()] = true
 		points.append(best.get_body_pos())
 		best.take_damage(damage, false, 0.0, true)
+		dealt += damage
 		_vfx.spawn_damage_number(best.get_body_pos(), int(round(damage)), false, true)
 		origin = best.get_body_pos()
 	if points.size() > 1:
 		_vfx.spawn_electric_chain(points)
 		_play_sfx("electric")
+	if dealt > 0.0:
+		GameState.record_combat_stat(dealt)
 
 
 func _apply_splash(center: Vector2, radius: float, damage: float) -> void:
@@ -950,6 +1110,11 @@ func _on_zombie_attacked(zombie: WtoZombie, damage: float, hit_pos: Vector2) -> 
 
 	var tier: int = clampi(int(GameState.barricade_tier), 0,
 		maxi(0, GameData.BARRICADE_TIERS.size() - 1))
+	var bonus_thorns: float = _mod_float("thorns_bonus", 0.0)
+	if bonus_thorns > 0.0:
+		zombie.take_damage(bonus_thorns, false, 0.0, true)
+		zombie.apply_stun(THORNS_STUN)
+		GameState.record_combat_stat(bonus_thorns)
 	if GameData.BARRICADE_TIERS.is_empty():
 		return
 	var tier_data: Dictionary = GameData.BARRICADE_TIERS[tier]
@@ -1003,10 +1168,13 @@ func _on_zombie_died(zombie: WtoZombie, was_headshot: bool, scrap_reward: int) -
 		_headshots += 1
 
 	_vfx.spawn_blood(body_pos, Vector2.UP, true)
+	var reward: int = 0
 	if scrap_reward > 0:
-		_scrap_earned += scrap_reward
-		GameState.add_scrap(scrap_reward)
-	_vfx.spawn_scrap_pickup(body_pos, scrap_reward, Callable(self, "_popup_scrap_visual").bind(scrap_reward))
+		reward = int(round(float(scrap_reward) * _mod_float("scrap_mult", 1.0)))
+	if reward > 0:
+		_scrap_earned += reward
+		GameState.add_scrap(reward)
+	_vfx.spawn_scrap_pickup(body_pos, reward, Callable(self, "_popup_scrap_visual").bind(reward))
 	if is_boss:
 		_shake(0.55)
 		_hud.show_wave_banner(Loc.t("wto.boss_defeated"), Loc.t("zombie.boss.name"), CRIMSON)
