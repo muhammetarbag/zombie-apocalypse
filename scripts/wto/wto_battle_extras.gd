@@ -620,3 +620,292 @@ class LaserSightLayer extends Node2D:
 			else:
 				draw_circle(p1, 4.5, Color(1.0, 0.12, 0.10, 0.22))
 				draw_circle(p1, 2.2, Color(1.0, 0.25, 0.20, 0.72))
+
+
+class RocketProjectile extends Node2D:
+	signal detonated(rocket: Node2D, pos: Vector2, radius: float, damage: float, direct_target: Node2D)
+
+	const SPEED := 900.0
+	const HIT_PAD := 15.0
+
+	var is_active: bool = true
+	var damage: float = 160.0
+	var blast_radius: float = 148.0
+	var _dir: Vector2 = Vector2.RIGHT
+	var _traveled: float = 0.0
+	var _target_dist: float = 420.0
+	var _time: float = 0.0
+	var _smoke_cd: float = 0.0
+	var _smoke: Array[Dictionary] = []
+
+	func setup(origin: Vector2, target_pos: Vector2, p_damage: float, p_blast_radius: float) -> void:
+		position = origin
+		damage = p_damage
+		blast_radius = p_blast_radius
+		var delta_v: Vector2 = target_pos - origin
+		var dist: float = delta_v.length()
+		_dir = delta_v.normalized() if dist > 1.0 else IsoMath.fire_dir()
+		_target_dist = clampf(dist, 110.0, 1500.0)
+		is_active = true
+		_traveled = 0.0
+		_time = 0.0
+		_smoke_cd = 0.0
+		_smoke.clear()
+		z_index = 6
+		queue_redraw()
+
+	func tick_projectile(delta: float, zombies: Array, crates: Array) -> void:
+		if not is_active:
+			return
+		var dt: float = clampf(delta, 0.0, 0.1)
+		_time += dt
+
+		# Update billowing smoke trail puffs
+		for i in range(_smoke.size() - 1, -1, -1):
+			var puff: Dictionary = _smoke[i]
+			puff["t"] = float(puff["t"]) + dt
+			if float(puff["t"]) >= float(puff["dur"]):
+				_smoke.remove_at(i)
+				continue
+			puff["pos"] = Vector2(puff["pos"]) + Vector2(puff["vel"]) * dt
+			puff["r"] = float(puff["r"]) + dt * 22.0
+
+		_smoke_cd -= dt
+		if _smoke_cd <= 0.0:
+			_smoke_cd = 0.015
+			_smoke.append({
+				"pos": position - _dir * 20.0 + Vector2(randf_range(-3.0, 3.0), randf_range(-3.0, 3.0)),
+				"vel": -_dir * randf_range(25.0, 65.0) + Vector2(randf_range(-14.0, 14.0), randf_range(-26.0, -8.0)),
+				"r": randf_range(5.5, 9.0),
+				"t": 0.0,
+				"dur": randf_range(0.32, 0.50),
+			})
+
+		var prev_pos: Vector2 = position
+		var step: float = SPEED * dt
+		position += _dir * step
+		_traveled += step
+
+		# Sweep segment against supply crates first
+		for crate in crates:
+			if crate == null or not is_instance_valid(crate) or not bool(crate.get("is_alive")):
+				continue
+			var cpos: Vector2 = crate.call("get_center_pos")
+			if _dist_point_to_segment(cpos, prev_pos, position) <= 36.0:
+				_detonate(cpos, crate)
+				return
+
+		# Sweep segment against alive zombies
+		var best_z: Node2D = null
+		var best_proj: float = 1e9
+		for z in zombies:
+			if z == null or not is_instance_valid(z) or not z.is_alive:
+				continue
+			var bpos: Vector2 = z.get_body_pos()
+			var hr: float = float(z.hit_radius) + HIT_PAD
+			if _dist_point_to_segment(bpos, prev_pos, position) <= hr:
+				var along: float = (bpos - prev_pos).dot(_dir)
+				if along < best_proj:
+					best_proj = along
+					best_z = z
+		if best_z != null:
+			_detonate(best_z.get_body_pos(), best_z)
+			return
+
+		# Detonate on reaching aimed ground point
+		if _traveled >= _target_dist:
+			_detonate(position, null)
+			return
+
+		# Safety cull outside arena
+		if position.x < -140.0 or position.x > GameData.ARENA_W + 140.0 \
+				or position.y < -140.0 or position.y > GameData.ARENA_H + 140.0:
+			is_active = false
+			queue_free()
+			return
+
+		queue_redraw()
+
+	func _detonate(impact_pos: Vector2, direct_target: Node2D) -> void:
+		if not is_active:
+			return
+		is_active = false
+		position = impact_pos
+		detonated.emit(self, impact_pos, blast_radius, damage, direct_target)
+		queue_free()
+
+	static func _dist_point_to_segment(p: Vector2, a: Vector2, b: Vector2) -> float:
+		var ab: Vector2 = b - a
+		var len_sq: float = ab.length_squared()
+		if len_sq <= 0.0001:
+			return p.distance_to(a)
+		var t: float = clampf((p - a).dot(ab) / len_sq, 0.0, 1.0)
+		return p.distance_to(a + ab * t)
+
+	func _draw() -> void:
+		if not is_active:
+			return
+		# Billowing white-grey smoke wake in world space mapped to local space
+		for puff in _smoke:
+			var u: float = clampf(float(puff["t"]) / maxf(0.05, float(puff["dur"])), 0.0, 1.0)
+			var lp: Vector2 = Vector2(puff["pos"]) - position
+			var r: float = float(puff["r"])
+			var a: float = (1.0 - u) * 0.56
+			draw_circle(lp, r * 1.15, Color(0.28, 0.27, 0.26, a * 0.55))
+			draw_circle(lp, r * 0.80, Color(0.82, 0.80, 0.76, a))
+
+		draw_set_transform(Vector2.ZERO, _dir.angle(), Vector2.ONE)
+
+		# Flickering rocket thruster flame behind tail
+		var flicker: float = 0.82 + 0.36 * sin(_time * 72.0)
+		var flame_len: float = 28.0 * flicker
+		var outer_flame := PackedVector2Array([
+			Vector2(-15.0, -5.2),
+			Vector2(-15.0 - flame_len, 0.0),
+			Vector2(-15.0, 5.2),
+		])
+		draw_colored_polygon(outer_flame, Color(1.0, 0.44, 0.08, 0.92))
+		var inner_flame := PackedVector2Array([
+			Vector2(-14.0, -2.8),
+			Vector2(-14.0 - flame_len * 0.62, 0.0),
+			Vector2(-14.0, 2.8),
+		])
+		draw_colored_polygon(inner_flame, Color(1.0, 0.96, 0.64, 0.98))
+
+		# Stabilizing steel fins
+		var fin_col := Color(0.20, 0.22, 0.20, 0.98)
+		var ink := Color(0.06, 0.06, 0.06, 0.98)
+		var top_fin := PackedVector2Array([Vector2(-16.0, -2.0), Vector2(-19.0, -8.5), Vector2(-9.0, -2.0)])
+		var bot_fin := PackedVector2Array([Vector2(-16.0, 2.0), Vector2(-19.0, 8.5), Vector2(-9.0, 2.0)])
+		draw_colored_polygon(top_fin, fin_col)
+		draw_colored_polygon(bot_fin, fin_col)
+		draw_polyline(top_fin, ink, 1.5, true)
+		draw_polyline(bot_fin, ink, 1.5, true)
+
+		# Booster tail tube
+		draw_rect(Rect2(-16.0, -2.6, 18.0, 5.2), Color(0.28, 0.32, 0.25, 0.98))
+		draw_rect(Rect2(-16.0, -2.6, 18.0, 5.2), ink, false, 1.5)
+
+		# Iconic olive-green RPG-7 conical bulbous warhead
+		var warhead := PackedVector2Array([
+			Vector2(1.0, -3.5),
+			Vector2(9.0, -7.2),
+			Vector2(22.0, -1.6),
+			Vector2(22.0, 1.6),
+			Vector2(9.0, 7.2),
+			Vector2(1.0, 3.5),
+		])
+		draw_colored_polygon(warhead, Color(0.30, 0.42, 0.22, 1.0))
+		draw_polyline(PackedVector2Array([
+			Vector2(1.0, -3.5), Vector2(9.0, -7.2), Vector2(22.0, -1.6),
+			Vector2(22.0, 1.6), Vector2(9.0, 7.2), Vector2(1.0, 3.5), Vector2(1.0, -3.5),
+		]), ink, 1.8, true)
+		# Brass nose fuse + top specular glint
+		draw_circle(Vector2(22.5, 0.0), 2.3, Color(0.86, 0.68, 0.28, 1.0))
+		draw_line(Vector2(5.0, -3.6), Vector2(16.5, -1.6), Color(0.68, 0.80, 0.56, 0.72), 1.6, true)
+
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+class FlamePacket extends Node2D:
+	var is_active: bool = true
+	var damage: float = 11.0
+	var burn_dps: float = 18.0
+	var burn_dur: float = 3.2
+	var radius: float = 14.0
+	var _dir: Vector2 = Vector2.RIGHT
+	var _start_speed: float = 820.0
+	var _end_speed: float = 420.0
+	var _traveled: float = 0.0
+	var _max_dist: float = 440.0
+	var _age: float = 0.0
+	var _max_age: float = 0.70
+	var _seed: float = 0.0
+	var _hit_ids: Dictionary = {}
+
+	func setup(origin: Vector2, dir: Vector2, p_damage: float, p_burn_dps: float,
+			p_burn_dur: float, p_max_dist: float = 440.0) -> void:
+		position = origin
+		_dir = dir.normalized() if dir.length_squared() > 0.001 else IsoMath.fire_dir()
+		damage = p_damage
+		burn_dps = p_burn_dps
+		burn_dur = p_burn_dur
+		_max_dist = maxf(80.0, p_max_dist)
+		_start_speed = randf_range(780.0, 880.0)
+		_end_speed = randf_range(380.0, 480.0)
+		_age = 0.0
+		_traveled = 0.0
+		_max_age = _max_dist / ((_start_speed + _end_speed) * 0.5)
+		radius = 13.0
+		_seed = randf() * TAU
+		_hit_ids.clear()
+		is_active = true
+		z_index = 5
+		queue_redraw()
+
+	func tick_flame(delta: float, zombies: Array, crates: Array, on_hit_cb: Callable) -> void:
+		if not is_active:
+			return
+		var dt: float = clampf(delta, 0.0, 0.1)
+		_age += dt
+		var u: float = clampf(_age / maxf(0.05, _max_age), 0.0, 1.0)
+		var spd: float = lerpf(_start_speed, _end_speed, u)
+		var step: float = spd * dt
+		# Gentle upward heat buoyancy as the flame billows outward
+		position += _dir * step + Vector2(0.0, -32.0 * u * dt)
+		_traveled += step
+		radius = lerpf(13.0, 38.0, pow(u, 0.75))
+
+		# Physical contact check: ONLY damages when visible flame cloud touches target!
+		if u < 0.94 and on_hit_cb.is_valid():
+			for crate in crates:
+				if crate == null or not is_instance_valid(crate) or not bool(crate.get("is_alive")):
+					continue
+				var cid: int = crate.get_instance_id()
+				if _hit_ids.has(cid):
+					continue
+				var cpos: Vector2 = crate.call("get_center_pos")
+				if position.distance_to(cpos) <= radius + 24.0:
+					_hit_ids[cid] = true
+					on_hit_cb.call(crate, cpos, damage, 0.0, 0.0)
+
+			for z in zombies:
+				if z == null or not is_instance_valid(z) or not z.is_alive:
+					continue
+				var zid: int = z.get_instance_id()
+				if _hit_ids.has(zid):
+					continue
+				var bpos: Vector2 = z.get_body_pos()
+				if position.distance_to(bpos) <= radius + float(z.hit_radius):
+					_hit_ids[zid] = true
+					on_hit_cb.call(z, bpos, damage, burn_dps, burn_dur)
+
+		if _age >= _max_age or _traveled >= _max_dist:
+			is_active = false
+			queue_free()
+			return
+
+		queue_redraw()
+
+	func _draw() -> void:
+		if not is_active:
+			return
+		var u: float = clampf(_age / maxf(0.05, _max_age), 0.0, 1.0)
+		var alpha: float = clampf(0.55 + u * 4.5, 0.0, 1.0) * (1.0 - pow(u, 1.75))
+		if alpha <= 0.02:
+			return
+		var w1: Vector2 = Vector2(cos(_seed + _age * 16.0), sin(_seed * 1.3 + _age * 14.0)) * (radius * 0.22)
+		var w2: Vector2 = Vector2(cos(_seed * 2.1 - _age * 13.0), sin(_seed + _age * 18.0)) * (radius * 0.18)
+
+		# Outer soot/crimson heat bloom matching exact collision radius
+		var outer_col: Color = Color(0.86, 0.20, 0.05, alpha * 0.54).lerp(
+			Color(0.24, 0.18, 0.16, alpha * 0.42), clampf((u - 0.55) / 0.45, 0.0, 1.0))
+		draw_circle(w1, radius * 1.06, outer_col)
+		# Mid vivid flame orange
+		draw_circle(w2, radius * 0.78, Color(1.0, 0.48, 0.08, alpha * 0.78))
+		# Hot golden inner blaze
+		if u < 0.78:
+			var core_a: float = alpha * (1.0 - u / 0.78)
+			draw_circle(Vector2.ZERO, radius * 0.50, Color(1.0, 0.86, 0.28, core_a * 0.90))
+			if u < 0.42:
+				draw_circle(Vector2.ZERO, radius * 0.26, Color(1.0, 0.98, 0.82, core_a * 0.95))

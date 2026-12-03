@@ -2310,6 +2310,18 @@ const TREE_TEXT: Dictionary = {
 		"desc_tr": "Taretin namlusu kızar: kademe başına +%25 hız ve hasar.",
 		"rank_en": "+25% TURRET RATE & DMG", "rank_tr": "+%25 TARET HIZI VE HASARI",
 	},
+	"turret_range": {
+		"name_en": "Turret Radar", "name_tr": "Taret Radarı",
+		"desc_en": "Long-range tracking sensor: +240px turret range per rank.",
+		"desc_tr": "Uzun menzilli hedef radarı: kademe başına +240px taret menzili.",
+		"rank_en": "+240px TURRET RANGE", "rank_tr": "+240px TARET MENZİLİ",
+	},
+	"turret_twin": {
+		"name_en": "Twin Turret", "name_tr": "İkinci Taret",
+		"desc_en": "Deploys a second heavy turret on the lower barricade flank.",
+		"desc_tr": "Alt barikat kanadına ikinci bir ağır taret kurar.",
+		"rank_en": "2ND TURRET DEPLOYED", "rank_tr": "2. TARET KURULUR",
+	},
 	"wall_thorns": {
 		"name_en": "Barbed Wall", "name_tr": "Dikenli Duvar",
 		"desc_en": "Barbed wire bites back: +14 reflect damage and a stun.",

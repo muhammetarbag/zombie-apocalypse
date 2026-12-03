@@ -483,6 +483,10 @@ const STRINGS: Dictionary = {
 	"ach.full_squad.desc": {"en": "Recruit both Dax and Mia into camp.", "tr": "Hem Dax hem Mia'yı kampa kat."},
 	"ach.arsenal_master.name": {"en": "Arsenal Master", "tr": "Cephanelik Ustası"},
 	"ach.arsenal_master.desc": {"en": "Unlock 5 different weapons.", "tr": "5 farklı silah aç."},
+	"tree.turret_range.name": {"en": "Turret Radar", "tr": "Taret Radarı"},
+	"tree.turret_range.desc": {"en": "Long-range tracking sensor: +240px turret range per rank (covers whole street at max).", "tr": "Uzun menzilli hedef radarı: kademe başına +240px taret menzili (maksimumda tüm sokağı tarar)."},
+	"tree.turret_twin.name": {"en": "Twin Turret", "tr": "İkinci Taret"},
+	"tree.turret_twin.desc": {"en": "Deploys a second articulated heavy turret on the lower barricade flank.", "tr": "Alt barikat kanadına ikinci bir eklemli ağır makineli taret kurar."},
 }
 
 

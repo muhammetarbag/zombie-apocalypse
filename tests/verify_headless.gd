@@ -933,7 +933,7 @@ func _verify_wto_p2() -> void:
 	var gd_s := _load_script("res://data/game_data.gd")
 	var tree_order: Array = gd_s.get("UPGRADE_TREE_ORDER") as Array
 	var tree_dict: Dictionary = gd_s.get("UPGRADE_TREE") as Dictionary
-	_check(tree_order.size() == 17 and tree_dict.size() == 17, "wto-p2: 17 upgrade tree nodes defined")
+	_check(tree_order.size() == 19 and tree_dict.size() == 19, "wto-p2: 19 upgrade tree nodes defined")
 	var loc_node: Node = root.get_node_or_null("Loc")
 	for nid_v in tree_order:
 		var nid: String = String(nid_v)
@@ -1347,6 +1347,103 @@ func _verify_wto_p2() -> void:
 				"wto-att: LaserSightLayer mounted in battle")
 			root.remove_child(bt_att)
 			bt_att.queue_free()
+			await process_frame
+
+		# 10. Articulated Turret + Turret Radar/Twin + Physical RPG Rocket & Flame Clouds
+		gs.call("reset_new_game")
+		gs.set("day", 12)
+		gs.set("scrap", 5000)
+		gs.call("buy_tree_node", "dmg_boost")
+		gs.call("buy_tree_node", "wall_hp")
+		gs.call("buy_tree_node", "wall_regen")
+		gs.call("buy_tree_node", "turret_unlock")
+		var t_mods_base: Dictionary = gs.call("get_combat_modifiers") as Dictionary
+		_check(bool(t_mods_base.get("turret_unlocked", false)) and int(t_mods_base.get("turret_count", 0)) == 1,
+			"wto-proj: turret_unlock enables 1 turret")
+		_check(is_zero_approx(float(t_mods_base.get("turret_range_bonus", -1.0))),
+			"wto-proj: base turret_range_bonus == 0")
+		_check(bool(gs.call("buy_tree_node", "turret_range")), "wto-proj: buy turret_range rank 1")
+		_check(bool(gs.call("buy_tree_node", "turret_range")), "wto-proj: buy turret_range rank 2")
+		_check(bool(gs.call("buy_tree_node", "turret_range")), "wto-proj: buy turret_range rank 3")
+		_check(bool(gs.call("buy_tree_node", "turret_twin")), "wto-proj: buy turret_twin succeeds")
+		var t_mods_max: Dictionary = gs.call("get_combat_modifiers") as Dictionary
+		_check(is_equal_approx(float(t_mods_max.get("turret_range_bonus", 0.0)), 720.0),
+			"wto-proj: max turret_range grants +720px range")
+		_check(int(t_mods_max.get("turret_count", 0)) == 2,
+			"wto-proj: turret_twin sets turret_count == 2")
+
+		gs.call("buy_weapon", "rpg")
+		gs.call("buy_weapon", "flamethrower")
+		gs.call("equip_weapon", 0, "rpg")
+		gs.call("equip_weapon", 1, "flamethrower")
+		gs.set("active_slot", 0)
+		if bt_s != null:
+			var bt_proj: Node2D = bt_s.new() as Node2D
+			root.add_child(bt_proj)
+			bt_proj.call("start_night", 10)
+			bt_proj.set("_phase", "wave")
+			var tur1: Node2D = bt_proj.get("_turret") as Node2D
+			var tur2: Node2D = bt_proj.get("_turret_two") as Node2D
+			_check(tur1 != null and bool(tur1.get("_using_rig")) and String(tur1.get("_rig_key")) == "turret",
+				"wto-proj: primary turret uses articulated turret rig")
+			_check(tur1 != null and tur1.find_child("TripodBase", true, false) != null and tur1.find_child("TurretHeadPivot", true, false) != null,
+				"wto-proj: turret rig splits TripodBase and swiveling TurretHeadPivot")
+			_check(tur1 != null and is_equal_approx(float(tur1.call("_ai_range")), 1400.0),
+				"wto-proj: maxed turret reaches 1400px range (680 + 720)")
+			_check(tur2 != null and bool(tur2.get("_using_rig")),
+				"wto-proj: turret_twin deploys 2nd articulated turret on lower flank")
+
+			# RPG physical rocket test: zero instant damage at t=0, detonates on flight collision
+			var p_proj: Node2D = bt_proj.call("get_player") as Node2D
+			var world_node: Node2D = bt_proj.get("_world") as Node2D
+			var z_rpg := WtoZombie.new()
+			world_node.add_child(z_rpg)
+			z_rpg.setup("brute", 0.5, 0.5, 2.0)
+			var muzzle_rpg: Vector2 = p_proj.call("get_muzzle_pos")
+			var rpg_target: Vector2 = muzzle_rpg + Vector2(460.0, 40.0)
+			z_rpg.position = rpg_target + Vector2(0.0, 38.0)
+			var z_list: Array = bt_proj.get("_zombies") as Array
+			z_list.append(z_rpg)
+			var hp_before_rpg: float = z_rpg.hp
+			_check(bool(p_proj.call("try_fire", z_rpg.get_body_pos())), "wto-proj: RPG fires cleanly")
+			var rockets_arr: Array = bt_proj.get("_rockets") as Array
+			_check(rockets_arr.size() == 1, "wto-proj: RPG spawns physical RocketProjectile")
+			_check(is_equal_approx(z_rpg.hp, hp_before_rpg), "wto-proj: RPG deals ZERO instant hitscan damage at t=0")
+			for _step in 36:
+				bt_proj.call("_update_projectiles", 0.025)
+			_check(z_rpg.hp < hp_before_rpg and (bt_proj.get("_rockets") as Array).is_empty(),
+				"wto-proj: flying RPG rocket detonates on impact and damages target")
+
+			# Flamethrower physical cloud test: out-of-range zombie untouched, in-range zombie damaged & ignited on touch
+			_check(bool(p_proj.call("select_slot", 1)), "wto-proj: swap to flamethrower slot")
+			p_proj.set("_fire_cooldown", 0.0)
+			var muzzle_fl: Vector2 = p_proj.call("get_muzzle_pos")
+			var fl_dir := Vector2(1.0, 0.08).normalized()
+			var z_far := WtoZombie.new()
+			world_node.add_child(z_far)
+			z_far.setup("brute", 0.5, 0.5, 2.0)
+			z_far.position = muzzle_fl + fl_dir * 720.0 + Vector2(0.0, 38.0)
+			var z_near := WtoZombie.new()
+			world_node.add_child(z_near)
+			z_near.setup("brute", 0.5, 0.5, 2.0)
+			z_near.position = muzzle_fl + fl_dir * 200.0 + Vector2(0.0, 38.0)
+			z_list.append(z_far)
+			z_list.append(z_near)
+			var far_hp0: float = z_far.hp
+			var near_hp0: float = z_near.hp
+			_check(bool(p_proj.call("try_fire", muzzle_fl + fl_dir * 720.0)), "wto-proj: flamethrower fires cleanly")
+			_check((bt_proj.get("_flames") as Array).size() >= 1, "wto-proj: flamethrower spawns physical FlamePackets")
+			_check(is_equal_approx(z_near.hp, near_hp0) and is_equal_approx(z_far.hp, far_hp0),
+				"wto-proj: flamethrower deals ZERO instant hitscan damage before flame arrives")
+			for _step in 45:
+				bt_proj.call("_update_projectiles", 0.025)
+			_check(z_near.hp < near_hp0 and float(z_near.get("_burn_timer")) > 0.0,
+				"wto-proj: visible flame cloud damages and ignites in-range zombie on contact")
+			_check(is_equal_approx(z_far.hp, far_hp0) and float(z_far.get("_burn_timer")) <= 0.0,
+				"wto-proj: out-of-range zombie (720px) takes ZERO phantom flame damage")
+
+			root.remove_child(bt_proj)
+			bt_proj.queue_free()
 			await process_frame
 
 		gs.call("reset_new_game")

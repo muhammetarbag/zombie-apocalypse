@@ -81,9 +81,12 @@ var _pause_controls: Label = null
 var _player: WtoSurvivor = null
 var _allies: Array[WtoSurvivor] = []
 var _turret: WtoSurvivor = null
+var _turret_two: WtoSurvivor = null
 var _zombies: Array[WtoZombie] = []
 var _crates: Array[Node2D] = []
 var _traps: Array[Node2D] = []
+var _rockets: Array[Node2D] = []
+var _flames: Array[Node2D] = []
 
 const COMBO_WINDOW := 4.8
 var _hs_combo: int = 0
@@ -173,6 +176,7 @@ func _process(delta: float) -> void:
 	_update_player(delta)
 	_update_allies(delta)
 	_update_zombies(delta)
+	_update_projectiles(delta)
 	_update_traps(delta)
 	_update_crates(delta)
 	_update_visual_extras()
@@ -272,8 +276,7 @@ func start_night(day_number: int) -> void:
 		_boss_type = "boss"
 	if _atmosphere != null and is_instance_valid(_atmosphere):
 		_atmosphere.configure(_day)
-	if _turret == null and _turret_unlocked():
-		_spawn_turret()
+	_spawn_turret()
 	_update_visual_extras()
 
 	_running = true
@@ -460,6 +463,14 @@ func _reset_round() -> void:
 		if trap != null and is_instance_valid(trap):
 			trap.queue_free()
 	_traps.clear()
+	for rocket in _rockets:
+		if rocket != null and is_instance_valid(rocket):
+			rocket.queue_free()
+	_rockets.clear()
+	for flame in _flames:
+		if flame != null and is_instance_valid(flame):
+			flame.queue_free()
+	_flames.clear()
 	if _summary_panel != null and is_instance_valid(_summary_panel):
 		_summary_panel.queue_free()
 	_summary_panel = null
@@ -515,6 +526,8 @@ func _default_mods() -> Dictionary:
 		"thorns_bonus": 0.0,
 		"turret_unlocked": false,
 		"turret_fire_mult": 1.0,
+		"turret_range_bonus": 0.0,
+		"turret_count": 0,
 		"scrap_mult": 1.0,
 		"reload_mult": 1.0,
 	}
@@ -551,6 +564,7 @@ func _apply_mods_to_combatants() -> void:
 	for ally in _allies:
 		_apply_mods_to_survivor(ally)
 	_apply_mods_to_survivor(_turret)
+	_apply_mods_to_survivor(_turret_two)
 
 
 ## Survivors own their own fire cadence, so the tree hands them the whole
@@ -622,18 +636,45 @@ func _sync_ally_loadouts() -> void:
 
 
 func _spawn_turret() -> void:
-	if not _turret_unlocked():
+	var count: int = _turret_count()
+	if count <= 0:
+		if _turret != null and is_instance_valid(_turret):
+			_turret.queue_free()
 		_turret = null
+		if _turret_two != null and is_instance_valid(_turret_two):
+			_turret_two.queue_free()
+		_turret_two = null
 		return
-	_turret = WtoSurvivor.new()
-	_turret.name = "AutoTurret"
-	_turret.position = IsoMath.TURRET_POS
-	_world.add_child(_turret)
-	_turret.setup_turret()
-	_turret.lane_t = 0.0
-	_turret.position = IsoMath.TURRET_POS
-	_connect_survivor(_turret)
+	if _turret == null or not is_instance_valid(_turret):
+		_turret = WtoSurvivor.new()
+		_turret.name = "AutoTurret"
+		_turret.position = IsoMath.TURRET_POS
+		_world.add_child(_turret)
+		_turret.setup_turret()
+		_turret.lane_t = 0.0
+		_turret.position = IsoMath.TURRET_POS
+		_connect_survivor(_turret)
 	_apply_mods_to_survivor(_turret)
+
+	if count >= 2:
+		var pos_two: Vector2 = IsoMath.barricade_point(0.84) - IsoMath.barricade_normal() * 58.0
+		if _turret_two == null or not is_instance_valid(_turret_two):
+			_turret_two = WtoSurvivor.new()
+			_turret_two.name = "AutoTurret2"
+			_turret_two.position = pos_two
+			_world.add_child(_turret_two)
+			_turret_two.setup_turret()
+			_turret_two.lane_t = 0.84
+			_turret_two.position = pos_two
+			_connect_survivor(_turret_two)
+		_apply_mods_to_survivor(_turret_two)
+	elif _turret_two != null and is_instance_valid(_turret_two):
+		_turret_two.queue_free()
+		_turret_two = null
+
+
+func _turret_count() -> int:
+	return _mod_int("turret_count", 1 if _turret_unlocked() else 0)
 
 
 func _turret_unlocked() -> bool:
@@ -798,6 +839,8 @@ func _update_allies(delta: float) -> void:
 		ally.tick_ai(delta, _zombies)
 	if _turret != null and is_instance_valid(_turret):
 		_turret.tick_ai(delta, _zombies)
+	if _turret_two != null and is_instance_valid(_turret_two):
+		_turret_two.tick_ai(delta, _zombies)
 
 
 func _update_zombies(delta: float) -> void:
@@ -1252,7 +1295,9 @@ func _on_survivor_fired(shooter: Node2D, weapon_id: String, muzzle_pos: Vector2,
 
 	var damage: float = float(stats.get("damage", 10.0))
 	damage *= _mod_float("damage_mult", 1.0)
-	if _turret != null and is_instance_valid(_turret) and shooter == _turret:
+	var is_turret_shooter: bool = (_turret != null and is_instance_valid(_turret) and shooter == _turret) \
+		or (_turret_two != null and is_instance_valid(_turret_two) and shooter == _turret_two)
+	if is_turret_shooter:
 		damage *= _mod_float("turret_fire_mult", 1.0)
 	var pellets: int = maxi(1, int(stats.get("pellets", 1)))
 	var spread_deg: float = float(stats.get("spread_deg", 2.0))
@@ -1282,19 +1327,124 @@ func _on_survivor_fired(shooter: Node2D, weapon_id: String, muzzle_pos: Vector2,
 
 	_play_sfx(sfx)
 	var has_flash_hider: bool = bool(stats.get("has_flash_hider", false))
+
+	# RPG launches a physical flying rocket that detonates ONLY on actual impact!
+	if weapon_id == "rpg":
+		_vfx.spawn_muzzle_flash(origin, base_dir, 1.45)
+		_shake(0.22)
+		var rocket := WtoBattleExtras.RocketProjectile.new()
+		rocket.name = "Rocket_%d" % _rockets.size()
+		if _vfx_layer != null and is_instance_valid(_vfx_layer):
+			_vfx_layer.add_child(rocket)
+		else:
+			add_child(rocket)
+		rocket.setup(origin, target_pos, damage, maxf(110.0, blast))
+		rocket.detonated.connect(_on_rocket_detonated)
+		_rockets.append(rocket)
+		return
+
+	# Flamethrower fires real billowing flame clouds whose collision matches the visible fire!
 	if is_flame:
-		_vfx.spawn_flame_jet(origin, base_dir)
-	else:
-		if not has_flash_hider:
-			_vfx.spawn_muzzle_flash(origin, base_dir, 1.35 if (weapon_id == "rpg" or weapon_id == "sniper") else 1.0)
-		_vfx.spawn_shell_casing(origin)
-	_shake(0.22 if weapon_id == "rpg" else (0.16 if weapon_id == "sniper" else (0.12 if weapon_id == "shotgun" else (0.03 if is_flame else 0.06))))
+		_vfx.spawn_muzzle_flash(origin, base_dir, 0.48)
+		_shake(0.03)
+		var flame_parent: Node = _vfx_layer if (_vfx_layer != null and is_instance_valid(_vfx_layer)) else self
+		for _p in pellets:
+			var fdir: Vector2 = _spread_dir(base_dir, spread_deg * 0.55)
+			var packet := WtoBattleExtras.FlamePacket.new()
+			flame_parent.add_child(packet)
+			packet.setup(origin + fdir * 8.0, fdir, damage, burn_dps, burn_dur, max_range)
+			_flames.append(packet)
+		return
+
+	if not has_flash_hider:
+		_vfx.spawn_muzzle_flash(origin, base_dir, 1.35 if weapon_id == "sniper" else 1.0)
+	_vfx.spawn_shell_casing(origin)
+	_shake(0.16 if weapon_id == "sniper" else (0.12 if weapon_id == "shotgun" else 0.06))
 
 	var tracer_width: float = 3.2 if weapon_id == "sniper" else (1.4 if pellets > 1 else 2.4)
 	for pellet in pellets:
 		var dir: Vector2 = _spread_dir(base_dir, spread_deg * 0.5)
 		_resolve_shot(origin, dir, damage, pierce, blast, headshot_mult, knockback,
-			tracer_color, tracer_width, max_range, burn_dps, burn_dur, not is_flame)
+			tracer_color, tracer_width, max_range, burn_dps, burn_dur, true)
+
+
+func _update_projectiles(delta: float) -> void:
+	for rocket in _rockets.duplicate():
+		if rocket == null or not is_instance_valid(rocket) or not bool(rocket.get("is_active")):
+			_rockets.erase(rocket)
+			continue
+		rocket.call("tick_projectile", delta, _zombies, _crates)
+		if not is_instance_valid(rocket) or not bool(rocket.get("is_active")):
+			_rockets.erase(rocket)
+
+	var hit_cb := Callable(self, "_on_flame_hit")
+	for flame in _flames.duplicate():
+		if flame == null or not is_instance_valid(flame) or not bool(flame.get("is_active")):
+			_flames.erase(flame)
+			continue
+		flame.call("tick_flame", delta, _zombies, _crates, hit_cb)
+		if not is_instance_valid(flame) or not bool(flame.get("is_active")):
+			_flames.erase(flame)
+
+
+func _on_rocket_detonated(rocket: Node2D, pos: Vector2, radius: float, damage: float, direct_target: Node2D) -> void:
+	_rockets.erase(rocket)
+	if direct_target != null and is_instance_valid(direct_target):
+		if direct_target is WtoZombie:
+			var z: WtoZombie = direct_target as WtoZombie
+			if z.is_alive:
+				var direct_bonus: float = damage * 0.35
+				var crit: bool = randf() < _crit_chance()
+				if crit:
+					direct_bonus *= _crit_mult()
+				z.take_damage(direct_bonus, false, 55.0, crit)
+				GameState.record_combat_stat(direct_bonus)
+				if _vfx != null and is_instance_valid(_vfx):
+					_vfx.spawn_damage_number(pos, int(round(direct_bonus)), crit, false)
+					_vfx.spawn_blood(pos, Vector2.UP, true)
+		elif direct_target.has_method("take_damage"):
+			direct_target.call("take_damage", damage)
+
+	for crate in _crates.duplicate():
+		if crate == null or not is_instance_valid(crate) or not bool(crate.get("is_alive")):
+			continue
+		if crate == direct_target:
+			continue
+		var cpos: Vector2 = crate.call("get_center_pos")
+		if pos.distance_to(cpos) <= radius + 32.0:
+			crate.call("take_damage", damage)
+
+	_apply_splash(pos, radius, damage)
+
+
+func _on_flame_hit(target: Node2D, hit_pos: Vector2, damage: float, burn_dps: float, burn_dur: float) -> void:
+	if target == null or not is_instance_valid(target):
+		return
+	if not (target is WtoZombie):
+		if target.has_method("take_damage") and bool(target.get("is_alive")):
+			target.call("take_damage", damage)
+		return
+	var zombie: WtoZombie = target as WtoZombie
+	if not zombie.is_alive:
+		return
+	var amount: float = damage
+	var crit: bool = randf() < _crit_chance()
+	if crit:
+		amount *= _crit_mult()
+	zombie.take_damage(amount, false, 2.0, crit)
+	if burn_dps > 0.0 and burn_dur > 0.0 and zombie.is_alive:
+		zombie.apply_burn(burn_dps, burn_dur)
+	GameState.record_combat_stat(amount)
+	if _vfx != null and is_instance_valid(_vfx):
+		_vfx.spawn_damage_number(hit_pos, int(round(amount)), crit, false)
+	if _roll_explosive():
+		var blast_radius: float = _mod_float("explosive_radius", 72.0)
+		var blast_damage: float = amount * _mod_float("explosive_dmg_mult", 1.0) * 0.75
+		_apply_splash(hit_pos, blast_radius, blast_damage)
+		GameState.record_combat_stat(0.0, 0, 1)
+	if _roll_electric():
+		_chain_lightning(zombie, amount * 0.45, _mod_int("electric_chains", 1))
+		GameState.record_combat_stat(0.0, 1, 0)
 
 
 func _resolve_shot(origin: Vector2, dir: Vector2, damage: float, pierce: int, blast: float,
@@ -1461,7 +1611,11 @@ func _apply_splash(center: Vector2, radius: float, damage: float) -> void:
 		if dist > radius + zombie.hit_radius:
 			continue
 		var falloff: float = 1.0 - clampf(dist / maxf(radius, 1.0), 0.0, 1.0) * SPLASH_FALLOFF
-		zombie.take_damage(damage * falloff, false, 40.0, true)
+		var splash_dmg: float = damage * falloff
+		zombie.take_damage(splash_dmg, false, 40.0, true)
+		GameState.record_combat_stat(splash_dmg)
+		if _vfx != null and is_instance_valid(_vfx):
+			_vfx.spawn_damage_number(zombie.get_body_pos(), int(round(splash_dmg)), false, false)
 
 
 func _on_melee_shoved(origin: Vector2, radius: float, damage: float) -> void:

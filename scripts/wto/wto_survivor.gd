@@ -23,6 +23,9 @@ const MELEE_COOLDOWN := 0.85
 const MELEE_DAMAGE := 26.0
 const SURVIVOR_RIG_META_PATH := "res://assets/wto/survivor_rig/rig_meta.json"
 const WEAPON_ARMS_META_PATH := "res://assets/wto/survivor_rig/weapon_arms_meta.json"
+const TURRET_RIG_META_PATH := "res://assets/wto/survivor_rig/turret/turret_meta.json"
+const TURRET_BASE_TEX_PATH := "res://assets/wto/survivor_rig/turret/base.png"
+const TURRET_HEAD_TEX_PATH := "res://assets/wto/survivor_rig/turret/head.png"
 const SURVIVOR_RIG_PART_PATTERN := "res://assets/wto/survivor_rig/%s/%s.png"
 
 const REX_RIFLE_FRAMES: Array[String] = [
@@ -259,7 +262,9 @@ var aim_lean: float = 0.0
 
 static var _surv_rig_meta_cache: Dictionary = {}
 static var _weapon_arms_meta_cache: Dictionary = {}
+static var _turret_rig_meta_cache: Dictionary = {}
 static var _surv_tex_cache: Dictionary = {}
+var _turret_range_bonus: float = 0.0
 
 var _rig: Node2D = null
 var _sprite: Sprite2D = null
@@ -424,7 +429,9 @@ func set_aim_pos(pos: Vector2) -> void:
 	var to_pos: Vector2 = pos - shoulder
 	if to_pos.length_squared() > 4.0:
 		_aim_dir = to_pos.normalized()
-	if to_pos.x < -24.0:
+	if role == "turret":
+		_facing = 1.0
+	elif to_pos.x < -24.0:
 		_facing = -1.0
 	elif to_pos.x > 24.0:
 		_facing = 1.0
@@ -489,7 +496,7 @@ func try_fire(target_pos: Vector2) -> bool:
 	_sync_rifle_frame(0.0)
 	_update_lean(0.35)
 	if _using_rig and _rig_parts_root != null and is_instance_valid(_rig_parts_root):
-		_rig_parts_root.scale = Vector2(_facing * _rig_scale, _rig_scale)
+		_rig_parts_root.scale = Vector2((1.0 if role == "turret" else _facing) * _rig_scale, _rig_scale)
 		if _arm_pivot != null and is_instance_valid(_arm_pivot):
 			_arm_pivot.rotation = deg_to_rad(_arm_aim_deg)
 	elif _rig != null and is_instance_valid(_rig):
@@ -761,8 +768,9 @@ func _update_lean(dt: float) -> void:
 			var aim_deg: float = rad_to_deg(local_aim.angle())
 			var base_deg: float = _rig_barrel_base_deg if _using_rig else _barrel_base_angle_deg(_sprite_path)
 			var delta_deg: float = wrapf(aim_deg - base_deg, -180.0, 180.0)
+			var max_arm: float = 62.0 if role == "turret" else MAX_ARM_AIM_DEG
 			desired = clampf(delta_deg, -MAX_LEAN_DEG, MAX_LEAN_DEG)
-			desired_arm = clampf(delta_deg, -MAX_ARM_AIM_DEG, MAX_ARM_AIM_DEG)
+			desired_arm = clampf(delta_deg, -max_arm, max_arm)
 	var rate: float = clampf(dt * 18.0, 0.0, 1.0)
 	aim_lean = lerpf(aim_lean, desired, rate)
 	_arm_aim_deg = lerpf(_arm_aim_deg, desired_arm, rate)
@@ -803,6 +811,17 @@ func _update_animation(dt: float) -> void:
 	_walk_phase += dt * (6.2 + 6.5 * moving)
 
 	if _using_rig and _rig_parts_root != null and is_instance_valid(_rig_parts_root):
+		if role == "turret":
+			_rig_parts_root.position = Vector2.ZERO
+			_rig_parts_root.scale = Vector2(_rig_scale, _rig_scale)
+			_rig_parts_root.rotation = 0.0
+			if _arm_pivot != null:
+				var t_rad: float = deg_to_rad(_arm_aim_deg)
+				var t_kick: float = _recoil_kick * 5.5
+				var t_dir: Vector2 = Vector2.from_angle(t_rad + deg_to_rad(_rig_barrel_base_deg))
+				_arm_pivot.position = _rig_shoulder_rest - t_dir * t_kick
+				_arm_pivot.rotation = t_rad - _recoil_kick * 0.020
+			return
 		var s: float = sin(_walk_phase)
 		var c: float = cos(_walk_phase)
 		var breath_y: float = sin(_breath_phase) * 2.2
@@ -902,6 +921,11 @@ func _apply_sprite() -> void:
 	sprite_height = TURRET_HEIGHT if role == "turret" else PLAYER_HEIGHT
 	var key: String = get_active_weapon_rig_key()
 
+	if role == "turret" and _try_build_turret_rig():
+		_sprite_path = path
+		_sprite.visible = false
+		return
+
 	if role != "turret" and _try_build_articulated_rig(key):
 		_sprite_path = path
 		_sprite.visible = false
@@ -922,6 +946,66 @@ func _apply_sprite() -> void:
 	_sprite.offset = Vector2(-texture_size.x * 0.5, -texture_size.y)
 	_sprite.scale = Vector2(uniform_scale, uniform_scale)
 	_muzzle_local = _muzzle_fraction(path) * sprite_height
+
+
+func _try_build_turret_rig() -> bool:
+	if _using_rig and _rig_key == "turret" and _rig_parts_root != null and is_instance_valid(_rig_parts_root):
+		return true
+	var meta: Dictionary = _load_turret_rig_meta()
+	if meta.is_empty():
+		return false
+	var base_tex: Texture2D = _load_surv_tex(TURRET_BASE_TEX_PATH)
+	var head_tex: Texture2D = _load_surv_tex(TURRET_HEAD_TEX_PATH)
+	if base_tex == null or head_tex == null:
+		return false
+
+	_clear_articulated_rig()
+	var foot_y: float = maxf(1.0, float(meta.get("foot_y", 319.0)))
+	var pivot_px: Vector2 = _rig_vec2(meta.get("pivot", [172.0, 119.0]))
+	var muzzle_px: Vector2 = _rig_vec2(meta.get("muzzle", [341.0, 140.0]))
+	var base_meta: Dictionary = meta.get("base", {}) as Dictionary
+	var head_meta: Dictionary = meta.get("head", {}) as Dictionary
+
+	_rig_scale = sprite_height / foot_y
+	_rig_barrel_base_deg = float(meta.get("barrel_deg", 20.6))
+	var root_origin_px := Vector2(pivot_px.x, foot_y)
+	_rig_shoulder_rest = pivot_px - root_origin_px
+
+	_rig_parts_root = Node2D.new()
+	_rig_parts_root.name = "ArticulatedRig"
+	_rig_parts_root.scale = Vector2(_rig_scale, _rig_scale)
+	add_child(_rig_parts_root)
+
+	# Rock-solid wooden crate + steel tripod legs bolted to the ground
+	_attach_rig_sprite(_rig_parts_root, "TripodBase", base_tex, base_meta, root_origin_px, 0)
+
+	# Independently swiveling heavy machine gun head + exact muzzle marker
+	_arm_pivot = Node2D.new()
+	_arm_pivot.name = "TurretHeadPivot"
+	_arm_pivot.position = _rig_shoulder_rest
+	_arm_pivot.z_index = 2
+	_rig_parts_root.add_child(_arm_pivot)
+	_attach_rig_sprite(_arm_pivot, "TurretHeadSprite", head_tex, head_meta, pivot_px, 0)
+
+	_muzzle_marker = Node2D.new()
+	_muzzle_marker.name = "MuzzleMarker"
+	_muzzle_marker.position = muzzle_px - pivot_px
+	_arm_pivot.add_child(_muzzle_marker)
+
+	_using_rig = true
+	_rig_key = "turret"
+	return true
+
+
+static func _load_turret_rig_meta() -> Dictionary:
+	if not _turret_rig_meta_cache.is_empty():
+		return _turret_rig_meta_cache
+	if not FileAccess.file_exists(TURRET_RIG_META_PATH):
+		return {}
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(TURRET_RIG_META_PATH))
+	if parsed is Dictionary:
+		_turret_rig_meta_cache = parsed as Dictionary
+	return _turret_rig_meta_cache
 
 
 func _try_build_articulated_rig(key: String) -> bool:
@@ -1292,9 +1376,15 @@ func _settle_aim(dt: float) -> void:
 	aim_pos = aim_pos.lerp(rest_point, clampf(dt * 1.5, 0.0, 1.0))
 
 
+func set_combat_modifiers(mods: Dictionary) -> void:
+	if role == "turret":
+		_turret_range_bonus = maxf(0.0, float(mods.get("turret_range_bonus", 0.0)))
+		_fire_rate_mult = 1.25 * maxf(0.2, float(mods.get("turret_fire_mult", 1.0)))
+
+
 func _ai_range() -> float:
 	if role == "turret":
-		return 520.0
+		return 680.0 + _turret_range_bonus
 	if role == "ally":
 		return 640.0
 	return 760.0

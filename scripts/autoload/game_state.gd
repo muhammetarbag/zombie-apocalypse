@@ -385,6 +385,8 @@ func get_combat_modifiers() -> Dictionary:
 	var wall_regen_level: int = get_tree_level("wall_regen")
 	var thorns_level: int = get_tree_level("wall_thorns")
 	var turret_fire_level: int = get_tree_level("turret_fire")
+	var turret_range_level: int = get_tree_level("turret_range")
+	var turret_twin_level: int = get_tree_level("turret_twin")
 	var explosive_power: int = get_tree_level("explosive_power")
 	var electric_chance_level: int = get_tree_level("electric_chance")
 	var electric_chain_level: int = get_tree_level("electric_chain")
@@ -420,6 +422,8 @@ func get_combat_modifiers() -> Dictionary:
 		"thorns_bonus": TREE_THORNS_PER_LEVEL * float(thorns_level),
 		"turret_unlocked": get_tree_level("turret_unlock") > 0,
 		"turret_fire_mult": 1.0 + TREE_TURRET_FIRE_PER_LEVEL * float(turret_fire_level),
+		"turret_range_bonus": 240.0 * float(turret_range_level),
+		"turret_count": (2 if (get_tree_level("turret_unlock") > 0 and turret_twin_level > 0) else (1 if get_tree_level("turret_unlock") > 0 else 0)),
 		"scrap_mult": 1.0 + TREE_SCRAP_PER_LEVEL * float(scrap_level),
 		"reload_mult": 1.0 / (1.0 + TREE_RELOAD_PER_LEVEL * float(reload_level)),
 	}
