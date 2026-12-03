@@ -22,6 +22,7 @@ const MELEE_RADIUS := 78.0
 const MELEE_COOLDOWN := 0.85
 const MELEE_DAMAGE := 26.0
 const SURVIVOR_RIG_META_PATH := "res://assets/wto/survivor_rig/rig_meta.json"
+const WEAPON_ARMS_META_PATH := "res://assets/wto/survivor_rig/weapon_arms_meta.json"
 const SURVIVOR_RIG_PART_PATTERN := "res://assets/wto/survivor_rig/%s/%s.png"
 
 const REX_RIFLE_FRAMES: Array[String] = [
@@ -120,6 +121,7 @@ var sprite_height: float = PLAYER_HEIGHT
 var aim_lean: float = 0.0
 
 static var _surv_rig_meta_cache: Dictionary = {}
+static var _weapon_arms_meta_cache: Dictionary = {}
 static var _surv_tex_cache: Dictionary = {}
 
 var _rig: Node2D = null
@@ -356,6 +358,32 @@ func start_reload() -> bool:
 	return true
 
 
+func select_slot(slot_index: int) -> bool:
+	_ensure_nodes()
+	if role != "player":
+		return false
+	var game_state: Node = _get_game_state()
+	if game_state == null:
+		return false
+	var raw_slots: Variant = game_state.get("equipped_slots")
+	if not (raw_slots is Array):
+		return false
+	var slots: Array = raw_slots as Array
+	if slot_index < 0 or slot_index >= slots.size():
+		return false
+	var target_weapon: String = String(slots[slot_index])
+	if target_weapon.is_empty():
+		return false
+	var current_slot: int = int(game_state.get("active_slot"))
+	if slot_index == current_slot and target_weapon == weapon_id:
+		return false
+	weapon_id = target_weapon
+	game_state.set("active_slot", slot_index)
+	refresh_weapon()
+	weapon_swapped.emit(slot_index, weapon_id)
+	return true
+
+
 func swap_weapon() -> void:
 	_ensure_nodes()
 	if role != "player":
@@ -372,22 +400,12 @@ func swap_weapon() -> void:
 			active_slot = int(raw_active)
 	if slots.size() < 2:
 		return
-	var next_index: int = active_slot
-	var next_weapon: String = weapon_id
 	for step in slots.size():
 		var candidate: int = (active_slot + 1 + step) % slots.size()
 		var candidate_id: String = String(slots[candidate])
 		if not candidate_id.is_empty() and candidate != active_slot:
-			next_index = candidate
-			next_weapon = candidate_id
-			break
-	if next_weapon.is_empty() or (next_weapon == weapon_id and next_index == active_slot):
-		return
-	weapon_id = next_weapon
-	if game_state != null:
-		game_state.set("active_slot", next_index)
-	refresh_weapon()
-	weapon_swapped.emit(next_index, weapon_id)
+			select_slot(candidate)
+			return
 
 
 func try_melee() -> bool:
@@ -690,12 +708,30 @@ func _update_flash_layer() -> void:
 		_flash_layer.queue_redraw()
 
 
+func get_character_key() -> String:
+	if role == "player":
+		return "rex"
+	if role == "ally":
+		var low: String = survivor_name.strip_edges().to_lower()
+		if low == "dax" or low == "mia":
+			return low
+		return "dax" if ally_index % 2 == 0 else "mia"
+	return "turret"
+
+
+func get_active_weapon_rig_key() -> String:
+	if role == "turret":
+		return "turret"
+	var wkey: String = weapon_id if GameData.WEAPONS.has(weapon_id) else "pistol"
+	return "%s_%s" % [get_character_key(), wkey]
+
+
 func _apply_sprite() -> void:
 	if _sprite == null or not is_instance_valid(_sprite):
 		return
 	var path: String = get_active_sprite_path()
 	sprite_height = TURRET_HEIGHT if role == "turret" else PLAYER_HEIGHT
-	var key: String = path.get_file().get_basename()
+	var key: String = get_active_weapon_rig_key()
 
 	if role != "turret" and _try_build_articulated_rig(key):
 		_sprite_path = path
@@ -723,32 +759,54 @@ func _try_build_articulated_rig(key: String) -> bool:
 	if _using_rig and _rig_key == key and _rig_parts_root != null and is_instance_valid(_rig_parts_root):
 		return true
 	var all_meta: Dictionary = _load_surv_rig_meta()
-	if not all_meta.has(key):
+	var arms_meta: Dictionary = _load_weapon_arms_meta()
+	var arm_entry: Dictionary = {}
+	var base_key: String = key
+	if arms_meta.has(key) and arms_meta[key] is Dictionary:
+		arm_entry = arms_meta[key] as Dictionary
+		base_key = String(arm_entry.get("base_rig", key))
+	if not all_meta.has(base_key):
 		return false
-	var meta: Dictionary = all_meta[key] as Dictionary
+	var meta: Dictionary = all_meta[base_key] as Dictionary
 	var parts_meta: Variant = meta.get("parts", null)
 	if not (parts_meta is Dictionary):
 		return false
 	var parts_dict: Dictionary = parts_meta as Dictionary
 	var part_tex: Dictionary = {}
-	for pname in ["thigh_back", "shin_back", "thigh_front", "shin_front", "body", "weapon_arm"]:
-		var tex: Texture2D = _load_surv_tex(SURVIVOR_RIG_PART_PATTERN % [key, pname])
+	for pname in ["thigh_back", "shin_back", "thigh_front", "shin_front"]:
+		var tex: Texture2D = _load_surv_tex(SURVIVOR_RIG_PART_PATTERN % [base_key, pname])
 		if tex == null or not parts_dict.has(pname):
 			return false
 		part_tex[pname] = tex
+
+	var body_path: String = String(arm_entry.get("body_path", SURVIVOR_RIG_PART_PATTERN % [base_key, "body"]))
+	var body_tex: Texture2D = _load_surv_tex(body_path)
+	if body_tex == null or not parts_dict.has("body"):
+		return false
+	part_tex["body"] = body_tex
+
+	var arm_path: String = String(arm_entry.get("arm_path", SURVIVOR_RIG_PART_PATTERN % [base_key, "weapon_arm"]))
+	var arm_tex: Texture2D = _load_surv_tex(arm_path)
+	if arm_tex == null:
+		return false
+	part_tex["weapon_arm"] = arm_tex
+	var arm_pmeta: Dictionary = {
+		"ox": float(arm_entry.get("ox", (parts_dict.get("weapon_arm", {}) as Dictionary).get("ox", 0.0))),
+		"oy": float(arm_entry.get("oy", (parts_dict.get("weapon_arm", {}) as Dictionary).get("oy", 0.0))),
+	}
 
 	_clear_articulated_rig()
 	var foot_y: float = maxf(1.0, float(meta.get("foot_y", 334.0)))
 	var pelvis_px: Vector2 = _rig_vec2(meta.get("pelvis", [90.0, 178.0]))
 	var shoulder_px: Vector2 = _rig_vec2(meta.get("shoulder", [76.0, 94.0]))
-	var muzzle_px: Vector2 = _rig_vec2(meta.get("muzzle", [206.0, 98.0]))
+	var muzzle_px: Vector2 = _rig_vec2(arm_entry.get("muzzle", meta.get("muzzle", [206.0, 98.0])))
 	var hip_back_px: Vector2 = _rig_vec2(meta.get("hip_back", [74.0, 184.0]))
 	var knee_back_px: Vector2 = _rig_vec2(meta.get("knee_back", [56.0, 240.0]))
 	var hip_front_px: Vector2 = _rig_vec2(meta.get("hip_front", [112.0, 182.0]))
 	var knee_front_px: Vector2 = _rig_vec2(meta.get("knee_front", [146.0, 232.0]))
 
 	_rig_scale = sprite_height / foot_y
-	_rig_barrel_base_deg = float(meta.get("barrel_deg", 15.0))
+	_rig_barrel_base_deg = float(arm_entry.get("barrel_deg", meta.get("barrel_deg", 15.0)))
 	var root_origin_px := Vector2(pelvis_px.x, foot_y)
 	_rig_pelvis_rest = pelvis_px - root_origin_px
 	_rig_shoulder_rest = shoulder_px - pelvis_px
@@ -796,13 +854,13 @@ func _try_build_articulated_rig(key: String) -> bool:
 	_pelvis_pivot.add_child(_body_pivot)
 	_attach_rig_sprite(_body_pivot, "BodySprite", part_tex["body"], parts_dict["body"] as Dictionary, pelvis_px, 0)
 
-	# Independently aiming WeaponArmPivot + MuzzleMarker locked to barrel tip
+	# Independently aiming WeaponArmPivot + MuzzleMarker locked to exact barrel tip
 	_arm_pivot = Node2D.new()
 	_arm_pivot.name = "WeaponArmPivot"
 	_arm_pivot.position = _rig_shoulder_rest
 	_arm_pivot.z_index = 1
 	_body_pivot.add_child(_arm_pivot)
-	_attach_rig_sprite(_arm_pivot, "WeaponArmSprite", part_tex["weapon_arm"], parts_dict["weapon_arm"] as Dictionary, shoulder_px, 0)
+	_attach_rig_sprite(_arm_pivot, "WeaponArmSprite", part_tex["weapon_arm"], arm_pmeta, shoulder_px, 0)
 
 	_muzzle_marker = Node2D.new()
 	_muzzle_marker.name = "MuzzleMarker"
@@ -859,6 +917,17 @@ static func _load_surv_rig_meta() -> Dictionary:
 	if parsed is Dictionary:
 		_surv_rig_meta_cache = parsed as Dictionary
 	return _surv_rig_meta_cache
+
+
+static func _load_weapon_arms_meta() -> Dictionary:
+	if not _weapon_arms_meta_cache.is_empty():
+		return _weapon_arms_meta_cache
+	if not FileAccess.file_exists(WEAPON_ARMS_META_PATH):
+		return {}
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(WEAPON_ARMS_META_PATH))
+	if parsed is Dictionary:
+		_weapon_arms_meta_cache = parsed as Dictionary
+	return _weapon_arms_meta_cache
 
 
 static func _load_surv_tex(path: String) -> Texture2D:
@@ -1048,9 +1117,11 @@ func _read_ally_profile(index: int) -> void:
 	var profile: Dictionary = entry as Dictionary
 	accuracy = clampf(float(profile.get("accuracy", 0.72)), 0.2, 1.0)
 	_fire_rate_mult = maxf(0.2, float(profile.get("fire_rate_mult", 1.0)))
-	var profile_weapon: String = String(profile.get("weapon_id", weapon_id))
-	if GameData.WEAPONS.has(profile_weapon):
-		weapon_id = profile_weapon
+	var char_key: String = get_character_key()
+	if (char_key == "dax" or char_key == "mia") and game_state.has_method("get_ally_weapon"):
+		var assigned: String = String(game_state.call("get_ally_weapon", char_key))
+		if GameData.WEAPONS.has(assigned):
+			weapon_id = assigned
 
 
 func _default_ally_name(index: int) -> String:

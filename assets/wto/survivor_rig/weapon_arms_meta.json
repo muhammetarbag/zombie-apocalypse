@@ -1,0 +1,338 @@
+{
+  "rex_pistol": {
+    "base_rig": "rex_pistol",
+    "body_path": "res://assets/wto/survivor_rig/rex_pistol/body.png",
+    "arm_path": "res://assets/wto/survivor_rig/rex_pistol/weapon_arm.png",
+    "ox": 49,
+    "oy": 67,
+    "w": 165,
+    "h": 71,
+    "muzzle": [
+      206,
+      98
+    ],
+    "barrel_deg": 15.0
+  },
+  "rex_smg": {
+    "base_rig": "rex_pistol",
+    "arm_path": "res://assets/wto/survivor_rig/arms/rex_smg.png",
+    "ox": 57,
+    "oy": 80,
+    "w": 140,
+    "h": 72,
+    "muzzle": [
+      194.1,
+      122.7
+    ],
+    "barrel_deg": 14.0,
+    "body_path": "res://assets/wto/survivor_rig/bodies/rex_body.png"
+  },
+  "rex_shotgun": {
+    "base_rig": "rex_pistol",
+    "arm_path": "res://assets/wto/survivor_rig/arms/rex_shotgun.png",
+    "ox": 57,
+    "oy": 80,
+    "w": 189,
+    "h": 70,
+    "muzzle": [
+      243.3,
+      134.4
+    ],
+    "barrel_deg": 14.0,
+    "body_path": "res://assets/wto/survivor_rig/bodies/rex_body.png"
+  },
+  "rex_rifle": {
+    "base_rig": "rex_pistol",
+    "arm_path": "res://assets/wto/survivor_rig/arms/rex_rifle.png",
+    "ox": 57,
+    "oy": 80,
+    "w": 196,
+    "h": 70,
+    "muzzle": [
+      250.9,
+      134.6
+    ],
+    "barrel_deg": 14.0,
+    "body_path": "res://assets/wto/survivor_rig/bodies/rex_body.png"
+  },
+  "rex_assault_rifle": {
+    "base_rig": "rex_rifle",
+    "body_path": "res://assets/wto/survivor_rig/rex_rifle/body.png",
+    "arm_path": "res://assets/wto/survivor_rig/rex_rifle/weapon_arm.png",
+    "ox": 45,
+    "oy": 63,
+    "w": 192,
+    "h": 93,
+    "muzzle": [
+      232,
+      136
+    ],
+    "barrel_deg": 19.0
+  },
+  "rex_sniper": {
+    "base_rig": "rex_pistol",
+    "arm_path": "res://assets/wto/survivor_rig/arms/rex_sniper.png",
+    "ox": 54,
+    "oy": 73,
+    "w": 224,
+    "h": 77,
+    "muzzle": [
+      275.2,
+      138.6
+    ],
+    "barrel_deg": 14.0,
+    "body_path": "res://assets/wto/survivor_rig/bodies/rex_body.png"
+  },
+  "rex_flamethrower": {
+    "base_rig": "rex_pistol",
+    "arm_path": "res://assets/wto/survivor_rig/arms/rex_flamethrower.png",
+    "ox": 57,
+    "oy": 80,
+    "w": 203,
+    "h": 73,
+    "muzzle": [
+      247.1,
+      133.7
+    ],
+    "barrel_deg": 14.0,
+    "body_path": "res://assets/wto/survivor_rig/bodies/rex_body.png"
+  },
+  "rex_rpg": {
+    "base_rig": "rex_rpg",
+    "body_path": "res://assets/wto/survivor_rig/rex_rpg/body.png",
+    "arm_path": "res://assets/wto/survivor_rig/rex_rpg/weapon_arm.png",
+    "ox": 1,
+    "oy": 16,
+    "w": 259,
+    "h": 140,
+    "muzzle": [
+      254,
+      134
+    ],
+    "barrel_deg": 20.0
+  },
+  "dax_pistol": {
+    "base_rig": "dax_smg",
+    "arm_path": "res://assets/wto/survivor_rig/arms/dax_pistol.png",
+    "ox": 37,
+    "oy": 80,
+    "w": 137,
+    "h": 70,
+    "muzzle": [
+      171.1,
+      101.9
+    ],
+    "barrel_deg": 14.0,
+    "body_path": "res://assets/wto/survivor_rig/bodies/dax_body.png"
+  },
+  "dax_smg": {
+    "base_rig": "dax_smg",
+    "body_path": "res://assets/wto/survivor_rig/dax_smg/body.png",
+    "arm_path": "res://assets/wto/survivor_rig/dax_smg/weapon_arm.png",
+    "ox": 23,
+    "oy": 69,
+    "w": 167,
+    "h": 101,
+    "muzzle": [
+      184,
+      136
+    ],
+    "barrel_deg": 20.0
+  },
+  "dax_shotgun": {
+    "base_rig": "dax_smg",
+    "arm_path": "res://assets/wto/survivor_rig/arms/dax_shotgun.png",
+    "ox": 37,
+    "oy": 80,
+    "w": 189,
+    "h": 70,
+    "muzzle": [
+      223.3,
+      134.4
+    ],
+    "barrel_deg": 14.0,
+    "body_path": "res://assets/wto/survivor_rig/bodies/dax_body.png"
+  },
+  "dax_rifle": {
+    "base_rig": "dax_smg",
+    "arm_path": "res://assets/wto/survivor_rig/arms/dax_rifle.png",
+    "ox": 37,
+    "oy": 80,
+    "w": 196,
+    "h": 70,
+    "muzzle": [
+      230.9,
+      134.6
+    ],
+    "barrel_deg": 14.0,
+    "body_path": "res://assets/wto/survivor_rig/bodies/dax_body.png"
+  },
+  "dax_assault_rifle": {
+    "base_rig": "dax_smg",
+    "arm_path": "res://assets/wto/survivor_rig/arms/dax_assault_rifle.png",
+    "ox": 37,
+    "oy": 80,
+    "w": 185,
+    "h": 70,
+    "muzzle": [
+      219.9,
+      130.8
+    ],
+    "barrel_deg": 14.0,
+    "body_path": "res://assets/wto/survivor_rig/bodies/dax_body.png"
+  },
+  "dax_sniper": {
+    "base_rig": "dax_smg",
+    "arm_path": "res://assets/wto/survivor_rig/arms/dax_sniper.png",
+    "ox": 34,
+    "oy": 73,
+    "w": 224,
+    "h": 77,
+    "muzzle": [
+      255.2,
+      138.6
+    ],
+    "barrel_deg": 14.0,
+    "body_path": "res://assets/wto/survivor_rig/bodies/dax_body.png"
+  },
+  "dax_flamethrower": {
+    "base_rig": "dax_smg",
+    "arm_path": "res://assets/wto/survivor_rig/arms/dax_flamethrower.png",
+    "ox": 37,
+    "oy": 80,
+    "w": 203,
+    "h": 73,
+    "muzzle": [
+      227.1,
+      133.7
+    ],
+    "barrel_deg": 14.0,
+    "body_path": "res://assets/wto/survivor_rig/bodies/dax_body.png"
+  },
+  "dax_rpg": {
+    "base_rig": "dax_smg",
+    "arm_path": "res://assets/wto/survivor_rig/arms/dax_rpg.png",
+    "ox": 7,
+    "oy": 38,
+    "w": 233,
+    "h": 112,
+    "muzzle": [
+      237.2,
+      116.2
+    ],
+    "barrel_deg": 16.0,
+    "body_path": "res://assets/wto/survivor_rig/bodies/dax_body.png"
+  },
+  "mia_pistol": {
+    "base_rig": "mia_rifle",
+    "arm_path": "res://assets/wto/survivor_rig/arms/mia_pistol.png",
+    "ox": 37,
+    "oy": 82,
+    "w": 137,
+    "h": 70,
+    "muzzle": [
+      171.1,
+      103.9
+    ],
+    "barrel_deg": 14.0,
+    "body_path": "res://assets/wto/survivor_rig/bodies/mia_body.png"
+  },
+  "mia_smg": {
+    "base_rig": "mia_rifle",
+    "arm_path": "res://assets/wto/survivor_rig/arms/mia_smg.png",
+    "ox": 37,
+    "oy": 82,
+    "w": 140,
+    "h": 72,
+    "muzzle": [
+      174.1,
+      124.7
+    ],
+    "barrel_deg": 14.0,
+    "body_path": "res://assets/wto/survivor_rig/bodies/mia_body.png"
+  },
+  "mia_shotgun": {
+    "base_rig": "mia_rifle",
+    "arm_path": "res://assets/wto/survivor_rig/arms/mia_shotgun.png",
+    "ox": 37,
+    "oy": 82,
+    "w": 189,
+    "h": 70,
+    "muzzle": [
+      223.3,
+      136.4
+    ],
+    "barrel_deg": 14.0,
+    "body_path": "res://assets/wto/survivor_rig/bodies/mia_body.png"
+  },
+  "mia_rifle": {
+    "base_rig": "mia_rifle",
+    "body_path": "res://assets/wto/survivor_rig/mia_rifle/body.png",
+    "arm_path": "res://assets/wto/survivor_rig/mia_rifle/weapon_arm.png",
+    "ox": 27,
+    "oy": 69,
+    "w": 220,
+    "h": 86,
+    "muzzle": [
+      242,
+      148
+    ],
+    "barrel_deg": 22.0
+  },
+  "mia_assault_rifle": {
+    "base_rig": "mia_rifle",
+    "arm_path": "res://assets/wto/survivor_rig/arms/mia_assault_rifle.png",
+    "ox": 37,
+    "oy": 82,
+    "w": 185,
+    "h": 70,
+    "muzzle": [
+      219.9,
+      132.8
+    ],
+    "barrel_deg": 14.0,
+    "body_path": "res://assets/wto/survivor_rig/bodies/mia_body.png"
+  },
+  "mia_sniper": {
+    "base_rig": "mia_rifle",
+    "arm_path": "res://assets/wto/survivor_rig/arms/mia_sniper.png",
+    "ox": 34,
+    "oy": 75,
+    "w": 224,
+    "h": 77,
+    "muzzle": [
+      255.2,
+      140.6
+    ],
+    "barrel_deg": 14.0,
+    "body_path": "res://assets/wto/survivor_rig/bodies/mia_body.png"
+  },
+  "mia_flamethrower": {
+    "base_rig": "mia_rifle",
+    "arm_path": "res://assets/wto/survivor_rig/arms/mia_flamethrower.png",
+    "ox": 37,
+    "oy": 82,
+    "w": 203,
+    "h": 73,
+    "muzzle": [
+      227.1,
+      135.7
+    ],
+    "barrel_deg": 14.0,
+    "body_path": "res://assets/wto/survivor_rig/bodies/mia_body.png"
+  },
+  "mia_rpg": {
+    "base_rig": "mia_rifle",
+    "arm_path": "res://assets/wto/survivor_rig/arms/mia_rpg.png",
+    "ox": 7,
+    "oy": 40,
+    "w": 233,
+    "h": 112,
+    "muzzle": [
+      237.2,
+      118.2
+    ],
+    "barrel_deg": 16.0,
+    "body_path": "res://assets/wto/survivor_rig/bodies/mia_body.png"
+  }
+}

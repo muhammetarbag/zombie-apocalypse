@@ -197,6 +197,14 @@ func _unhandled_input(event: InputEvent) -> void:
 				get_viewport().set_input_as_handled()
 				if _player != null:
 					_player.swap_weapon()
+			KEY_1, KEY_KP_1:
+				get_viewport().set_input_as_handled()
+				if _player != null:
+					_player.select_slot(0)
+			KEY_2, KEY_KP_2:
+				get_viewport().set_input_as_handled()
+				if _player != null:
+					_player.select_slot(1)
 			KEY_SPACE:
 				get_viewport().set_input_as_handled()
 				if _player != null:
@@ -206,6 +214,12 @@ func _unhandled_input(event: InputEvent) -> void:
 				toggle_auto_aim()
 			_:
 				pass
+	elif event is InputEventMouseButton:
+		var mb: InputEventMouseButton = event
+		if mb.pressed and (mb.button_index == MOUSE_BUTTON_WHEEL_UP or mb.button_index == MOUSE_BUTTON_WHEEL_DOWN):
+			get_viewport().set_input_as_handled()
+			if _player != null:
+				_player.swap_weapon()
 
 
 func _exit_tree() -> void:
@@ -389,7 +403,7 @@ func _build_world() -> void:
 	_player.set_aim_pos(_aim_pos)
 	_connect_survivor(_player)
 	_apply_mods_to_survivor(_player)
-	_player_slot = 0
+	_player_slot = clampi(int(GameState.active_slot), 0, 1)
 
 	_spawn_allies()
 	_spawn_turret()
@@ -401,6 +415,7 @@ func _build_hud() -> void:
 	add_child(_hud)
 	_hud.settings_requested.connect(_on_settings_requested)
 	_hud.auto_aim_toggled.connect(_on_auto_aim_toggled)
+	_hud.slot_selected.connect(_on_hud_slot_selected)
 
 
 func _build_overlays() -> void:
@@ -845,8 +860,8 @@ func _build_hud_state() -> Dictionary:
 		"reserve": reserve,
 		"reloading": reloading,
 		"reload_progress": reload_progress,
-		"active_slot": _player_slot,
-		"slots": [weapon_id],
+		"active_slot": clampi(int(GameState.active_slot), 0, 1),
+		"slots": GameState.equipped_slots.duplicate(),
 		"auto_aim": _auto_aim,
 		"allies_count": _allies.size(),
 		"turret_active": _turret != null and is_instance_valid(_turret),
@@ -1608,6 +1623,12 @@ func _on_auto_aim_toggled(enabled: bool) -> void:
 	_auto_aim = enabled
 	if _player != null and is_instance_valid(_player):
 		_player.auto_aim = _auto_aim
+	_update_hud(1.0)
+
+
+func _on_hud_slot_selected(slot_index: int) -> void:
+	if _player != null and is_instance_valid(_player):
+		_player.select_slot(slot_index)
 	_update_hud(1.0)
 
 

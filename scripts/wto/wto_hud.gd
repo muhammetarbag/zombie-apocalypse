@@ -18,6 +18,7 @@ extends CanvasLayer
 
 signal settings_requested()
 signal auto_aim_toggled(enabled: bool)
+signal slot_selected(slot_index: int)
 
 const LAYER_INDEX := 10
 
@@ -62,7 +63,7 @@ var _ammo_label: Label = null
 var _reload_track: ColorRect = null
 var _reload_fill: ColorRect = null
 var _reload_label: Label = null
-var _slot_labels: Array[Label] = []
+var _slot_buttons: Array[Button] = []
 var _slot_active: int = 0
 
 var _boss_banner: Control = null
@@ -595,10 +596,10 @@ func _build_weapon_card() -> void:
 	_weapon_card.anchor_top = 1.0
 	_weapon_card.anchor_bottom = 1.0
 	_weapon_card.offset_left = 18.0
-	_weapon_card.offset_right = 306.0
-	_weapon_card.offset_top = -100.0
+	_weapon_card.offset_right = 336.0
+	_weapon_card.offset_top = -114.0
 	_weapon_card.offset_bottom = -16.0
-	_weapon_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_weapon_card.mouse_filter = Control.MOUSE_FILTER_PASS
 	_weapon_card.add_theme_stylebox_override("panel", _panel_style(BG_DEEP, EDGE_IRON, 4, 1))
 	_root.add_child(_weapon_card)
 
@@ -625,11 +626,17 @@ func _build_weapon_card() -> void:
 	head.add_child(_weapon_name)
 
 	for index in 2:
-		var badge := _make_label(str(index + 1), 10, TEXT_DIM)
-		badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		badge.custom_minimum_size = Vector2(18.0, 16.0)
-		head.add_child(badge)
-		_slot_labels.append(badge)
+		var slot_btn := Button.new()
+		slot_btn.name = "SlotBtn_%d" % (index + 1)
+		slot_btn.text = str(index + 1)
+		slot_btn.custom_minimum_size = Vector2(26.0, 22.0)
+		slot_btn.focus_mode = Control.FOCUS_NONE
+		slot_btn.mouse_filter = Control.MOUSE_FILTER_STOP
+		slot_btn.add_theme_font_size_override("font_size", 11)
+		slot_btn.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+		slot_btn.pressed.connect(func(): slot_selected.emit(index))
+		head.add_child(slot_btn)
+		_slot_buttons.append(slot_btn)
 
 	var ammo_row := HBoxContainer.new()
 	ammo_row.add_theme_constant_override("separation", 8)
@@ -900,10 +907,33 @@ func _update_weapon_card(data: Dictionary) -> void:
 			_reload_label.text = " "
 
 	_slot_active = slot
-	for index in _slot_labels.size():
-		var badge: Label = _slot_labels[index]
+	var slots_arr: Array = []
+	var raw_slots: Variant = data.get("slots", [])
+	if raw_slots is Array:
+		slots_arr = raw_slots as Array
+	for index in _slot_buttons.size():
+		var btn: Button = _slot_buttons[index]
+		var wid: String = String(slots_arr[index]) if index < slots_arr.size() else ""
+		var has_gun: bool = not wid.is_empty()
 		var active: bool = index == slot
-		badge.add_theme_color_override("font_color", GOLD if active else TEXT_DIM.darkened(0.30))
+		btn.disabled = not has_gun
+		btn.add_theme_color_override("font_color", GOLD if active else (TEXT_MAIN if has_gun else TEXT_DIM.darkened(0.45)))
+		btn.add_theme_stylebox_override("normal", _panel_style(
+			Color(0.20, 0.14, 0.04, 0.96) if active else BG_IRON,
+			GOLD if active else (EDGE_IRON if has_gun else Color(0.20, 0.18, 0.16, 0.45)), 3, 2 if active else 1))
+		btn.add_theme_stylebox_override("hover", _panel_style(Color(0.24, 0.18, 0.06, 0.98), GOLD, 3, 2))
+		btn.add_theme_stylebox_override("pressed", _panel_style(Color(0.14, 0.10, 0.03, 0.98), GOLD, 3, 2))
+		btn.add_theme_stylebox_override("disabled", _panel_style(Color(0.05, 0.05, 0.05, 0.65), Color(0.18, 0.17, 0.16, 0.35), 3, 1))
+	if not reloading and _reload_label != null:
+		var other_idx: int = (slot + 1) % 2
+		var other_id: String = String(slots_arr[other_idx]) if other_idx < slots_arr.size() else ""
+		if not other_id.is_empty():
+			var okey: String = "weapon.%s.name" % other_id
+			var oname: String = Loc.t(okey) if Loc.has_key(okey) else other_id
+			_reload_label.text = "[Q / %d] %s" % [other_idx + 1, oname.to_upper()]
+			_reload_label.add_theme_color_override("font_color", TEXT_DIM)
+		else:
+			_reload_label.text = " "
 
 
 func _remaining_ratio(remaining: int, wave_total: int) -> float:

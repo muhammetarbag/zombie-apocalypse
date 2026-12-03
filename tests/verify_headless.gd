@@ -1238,3 +1238,71 @@ func _verify_wto_p2() -> void:
 			await process_frame
 
 		gs.call("reset_new_game")
+
+		# 8. Two-slot weapon switching + all 24 character x weapon rig models
+		gs.set("day", 12)
+		gs.set("scrap", 3000)
+		_check(bool(gs.call("buy_weapon", "shotgun")), "wto-slots: buy shotgun succeeds")
+		var eq_after_buy: Array = gs.get("equipped_slots") as Array
+		_check(eq_after_buy.size() == 2 and String(eq_after_buy[0]) == "pistol" and String(eq_after_buy[1]) == "shotgun",
+			"wto-slots: buying 2nd weapon auto-equips it into Slot 2")
+		_check(bool(gs.call("buy_weapon", "assault_rifle")), "wto-slots: buy assault_rifle succeeds")
+		_check(bool(gs.call("equip_weapon", 0, "shotgun")), "wto-slots: equip shotgun in Slot 1")
+		_check(bool(gs.call("equip_weapon", 1, "assault_rifle")), "wto-slots: equip assault_rifle in Slot 2")
+		if bt_s != null:
+			var bt_slots: Node2D = bt_s.new() as Node2D
+			root.add_child(bt_slots)
+			bt_slots.call("start_night", 5)
+			var hud_st: Dictionary = bt_slots.call("_build_hud_state")
+			var hud_slots: Array = hud_st.get("slots", []) as Array
+			_check(hud_slots.size() == 2 and String(hud_slots[0]) == "shotgun" and String(hud_slots[1]) == "assault_rifle",
+				"wto-slots: HUD state carries both equipped slots")
+			var p_node: Node2D = bt_slots.call("get_player") as Node2D
+			_check(p_node != null and String(p_node.get("weapon_id")) == "shotgun", "wto-slots: player starts with Slot 1 shotgun")
+			_check(bool(p_node.call("select_slot", 1)), "wto-slots: select_slot(1) switches to Slot 2")
+			_check(String(p_node.get("weapon_id")) == "assault_rifle", "wto-slots: Slot 2 active weapon is assault_rifle")
+			p_node.call("swap_weapon")
+			_check(String(p_node.get("weapon_id")) == "shotgun", "wto-slots: Q swap returns to Slot 1 shotgun")
+			root.remove_child(bt_slots)
+			bt_slots.queue_free()
+			await process_frame
+
+		if surv_p4 != null:
+			var arm_textures_seen: Dictionary = {}
+			for char_spec in [["player", "Rex", -1, "rex"], ["ally", "Dax", 0, "dax"], ["ally", "Mia", 1, "mia"]]:
+				var c_role: String = String(char_spec[0])
+				var c_name: String = String(char_spec[1])
+				var c_idx: int = int(char_spec[2])
+				var c_key: String = String(char_spec[3])
+				var sn: Node2D = surv_p4.new() as Node2D
+				root.add_child(sn)
+				for wid in GameData.WEAPON_ORDER:
+					var w_str: String = String(wid)
+					if c_role == "player":
+						gs.call("buy_weapon", w_str)
+						gs.call("equip_weapon", 0, w_str)
+						gs.set("active_slot", 0)
+						sn.call("setup_player")
+					else:
+						gs.call("buy_weapon", w_str)
+						gs.call("set_ally_weapon", c_key, w_str)
+						sn.call("setup_ally", c_idx, c_name, w_str)
+					var expected_key: String = "%s_%s" % [c_key, w_str]
+					_check(bool(sn.get("_using_rig")) and String(sn.get("_rig_key")) == expected_key,
+						"wto-models: %s builds exact articulated weapon rig" % expected_key)
+					var arm_sp: Sprite2D = sn.find_child("WeaponArmSprite", true, false) as Sprite2D
+					_check(arm_sp != null and arm_sp.texture != null,
+						"wto-models: %s has non-null WeaponArmSprite texture" % expected_key)
+					if arm_sp != null and arm_sp.texture != null:
+						arm_textures_seen[expected_key] = arm_sp.texture
+				root.remove_child(sn)
+				sn.queue_free()
+			await process_frame
+			_check(arm_textures_seen.get("rex_shotgun") != arm_textures_seen.get("rex_assault_rifle"),
+				"wto-models: Rex shotgun model differs from Rex assault_rifle")
+			_check(arm_textures_seen.get("dax_assault_rifle") != arm_textures_seen.get("dax_smg"),
+				"wto-models: Dax assault_rifle model differs from Dax smg")
+			_check(arm_textures_seen.get("mia_sniper") != arm_textures_seen.get("mia_rifle"),
+				"wto-models: Mia sniper model differs from Mia rifle")
+
+		gs.call("reset_new_game")

@@ -499,6 +499,9 @@ func buy_weapon(weapon_id: String) -> bool:
 	var reserve: int = int(weapon_reserve.get(weapon_id, 0))
 	if reserve <= 0:
 		weapon_reserve[weapon_id] = int(stats.get("start_reserve", 0))
+	_ensure_slot_array()
+	if equipped_slots[1].is_empty() and equipped_slots[0] != weapon_id:
+		equipped_slots[1] = weapon_id
 	state_changed.emit()
 	check_achievements()
 	return true

@@ -445,20 +445,32 @@ func _build_survivors(parent: Control) -> void:
 		if not GameState.has_survivor(survivor_id):
 			continue
 		var anchor: Vector2 = anchors.get(survivor_id, SURVIVOR_REX)
-		var sprite := TextureRect.new()
-		sprite.name = "Survivor_" + survivor_id
-		sprite.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		sprite.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		sprite.texture = _texture(String(SURVIVOR_SPRITE_PATHS.get(survivor_id, "")))
-		sprite.position = Vector2(anchor.x - SURVIVOR_SIZE.x * 0.5,
+		var holder := Control.new()
+		holder.name = "Survivor_" + survivor_id
+		holder.position = Vector2(anchor.x - SURVIVOR_SIZE.x * 0.5,
 			anchor.y - SURVIVOR_SIZE.y)
-		sprite.size = SURVIVOR_SIZE
-		sprite.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		sprite.modulate = Color(0.92, 0.90, 0.86, 1.0)
-		parent.add_child(sprite)
+		holder.size = SURVIVOR_SIZE
+		holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		parent.add_child(holder)
+
+		var rig := WtoSurvivor.new()
+		rig.name = "CampRig_" + survivor_id
+		rig.position = Vector2(SURVIVOR_SIZE.x * 0.5, SURVIVOR_SIZE.y)
+		rig.modulate = Color(0.94, 0.92, 0.88, 1.0)
+		holder.add_child(rig)
+		if survivor_id == "rex":
+			rig.setup_player()
+			rig.position = Vector2(SURVIVOR_SIZE.x * 0.5, SURVIVOR_SIZE.y)
+		else:
+			var wpn_id: String = GameState.get_ally_weapon(survivor_id)
+			rig.setup_ally(0 if survivor_id == "dax" else 1, survivor_id.capitalize(), wpn_id)
+			rig.position = Vector2(SURVIVOR_SIZE.x * 0.5, SURVIVOR_SIZE.y)
+		rig.input_enabled = false
+		rig.auto_aim = false
+		rig.set_aim_pos(rig.global_position + Vector2(260.0, 75.0))
 		_survivor_nodes.append({
-			"node": sprite,
-			"base_y": sprite.position.y,
+			"node": holder,
+			"base_y": holder.position.y,
 			"phase": float(phases.get(survivor_id, 0.0)),
 		})
 
@@ -1142,16 +1154,24 @@ func _build_weapon_cell(rect: Rect2, weapon_id: String) -> void:
 			enabled = GameState.scrap >= unlock_cost
 			if enabled:
 				kind = "gold"
+		var button := _button(cell, Rect2(14.0, 118.0, 420.0, 44.0), action_text, kind,
+			_on_craft_weapon_pressed.bind(weapon_id), 12)
+		button.disabled = not enabled
 	else:
 		if slot >= 0:
 			action = "equipped"
-			action_text = "%s %d" % [_loc("camp.equipped", "EQUIPPED", "KUŞANILDI"), slot + 1]
-			enabled = false
-		else:
-			action_text = _loc("camp.equip", "EQUIP", "KUŞAN")
-	var button := _button(cell, Rect2(14.0, 118.0, 420.0, 44.0), action_text, kind,
-		_on_craft_weapon_pressed.bind(weapon_id), 12)
-	button.disabled = not enabled
+		var s1_active: bool = slot == 0
+		var s2_active: bool = slot == 1
+		var b1_text: String = _loc("camp.on_slot_1", "ON SLOT 1", "YUVA 1'DE") if s1_active \
+			else _loc("camp.equip_slot_1", "EQUIP SLOT 1", "YUVA 1 KUŞAN")
+		var b2_text: String = _loc("camp.on_slot_2", "ON SLOT 2", "YUVA 2'DE") if s2_active \
+			else _loc("camp.equip_slot_2", "EQUIP SLOT 2", "YUVA 2 KUŞAN")
+		var b1 := _button(cell, Rect2(14.0, 118.0, 206.0, 44.0), b1_text,
+			"gold" if s1_active else "iron", _on_craft_equip_slot.bind(0, weapon_id), 11)
+		b1.disabled = s1_active
+		var b2 := _button(cell, Rect2(228.0, 118.0, 206.0, 44.0), b2_text,
+			"gold" if s2_active else "iron", _on_craft_equip_slot.bind(1, weapon_id), 11)
+		b2.disabled = s2_active
 
 	var status_text: String = _loc("camp.ready", "Ready for tonight", "Bu gece için hazır")
 	if action == "locked":
@@ -1675,10 +1695,17 @@ func _on_craft_weapon_pressed(weapon_id: String) -> void:
 	_play_click()
 	if GameState.unlocked_weapons.has(weapon_id):
 		if _equipped_slot(weapon_id) < 0:
-			GameState.equip_weapon(0, weapon_id)
+			var target_slot: int = 1 if (GameState.equipped_slots.size() > 1 and String(GameState.equipped_slots[1]).is_empty()) else 0
+			GameState.equip_weapon(target_slot, weapon_id)
 		return
 	GameState.buy_weapon(weapon_id)
 	_weapon = weapon_id
+
+
+func _on_craft_equip_slot(slot_index: int, weapon_id: String) -> void:
+	_play_click()
+	_weapon = weapon_id
+	GameState.equip_weapon(slot_index, weapon_id)
 
 
 func _on_buy_attachment_pressed(att_id: String) -> void:
