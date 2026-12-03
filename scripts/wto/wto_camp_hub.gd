@@ -1407,8 +1407,18 @@ func _build_achievements_panel() -> void:
 		plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		card.add_child(plate)
 
-		var badge_lbl := _label(card, Rect2(16.0, 18.0, 68.0, 84.0),
-			"★" if unlocked else "◇", 38, GOLD if unlocked else LOCKED_TINT)
+		var badge_plate := Plate.new()
+		badge_plate.position = Vector2(18.0, 26.0)
+		badge_plate.size = Vector2(58.0, 68.0)
+		badge_plate.fill = Color(0.28, 0.21, 0.05, 0.98) if unlocked else Color(0.09, 0.085, 0.082, 0.98)
+		badge_plate.edge = GOLD if unlocked else IRON_EDGE
+		badge_plate.edge_width = 2.0
+		badge_plate.seeds = 1700 + index * 19
+		badge_plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		card.add_child(badge_plate)
+
+		var badge_lbl := _label(card, Rect2(18.0, 26.0, 58.0, 68.0),
+			"OK" if unlocked else ("%02d" % [index + 1]), 20, GOLD if unlocked else LOCKED_TINT)
 		badge_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		badge_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 
