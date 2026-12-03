@@ -509,15 +509,15 @@ func _build_scrap_plate(parent: Control) -> void:
 
 
 func _build_barricade_plate(parent: Control) -> void:
-	_plate(parent, Rect2(26.0, 92.0, 430.0, 62.0), 17)
-	var caption := _label(parent, Rect2(40.0, 100.0, 110.0, 16.0),
+	_plate(parent, Rect2(26.0, 92.0, 586.0, 62.0), 17)
+	var caption := _label(parent, Rect2(40.0, 100.0, 96.0, 16.0),
 		_loc("hud.barricade", "BARRICADE", "BARİKAT"), 10, BONE_DIM)
 	caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	var tier_data: Dictionary = GameState.get_barricade_tier_data()
 	var tier_name: String = _loc(String(tier_data.get("name_key", "")),
 		String(tier_data.get("name", "Barricade")), String(tier_data.get("name", "Barricade")))
-	var tier := _label(parent, Rect2(154.0, 100.0, 152.0, 16.0), tier_name.to_upper(), 10,
-		BONE_DIM)
+	var tier := _label(parent, Rect2(138.0, 100.0, 152.0, 16.0), tier_name.to_upper(), 10,
+		GOLD_DIM)
 	tier.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 
 	var maximum: float = maxf(1.0, GameState.barricade_max_hp)
@@ -525,7 +525,7 @@ func _build_barricade_plate(parent: Control) -> void:
 	_hp_meter = Meter.new()
 	_hp_meter.name = "BarricadeMeter"
 	_hp_meter.position = Vector2(40.0, 124.0)
-	_hp_meter.size = Vector2(232.0, 12.0)
+	_hp_meter.size = Vector2(236.0, 12.0)
 	_hp_meter.ratio = ratio
 	_hp_meter.fill = _hp_color(ratio)
 	_hp_meter.back = Color(0.09, 0.08, 0.07, 1.0)
@@ -533,7 +533,7 @@ func _build_barricade_plate(parent: Control) -> void:
 	_hp_meter.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	parent.add_child(_hp_meter)
 
-	_hp_value = _label(parent, Rect2(40.0, 138.0, 232.0, 14.0),
+	_hp_value = _label(parent, Rect2(40.0, 138.0, 236.0, 14.0),
 		"%d / %d" % [int(round(GameState.barricade_hp)), int(round(maximum))], 10, BONE_DIM)
 	_hp_value.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 
@@ -544,9 +544,23 @@ func _build_barricade_plate(parent: Control) -> void:
 		repair_text = _loc("camp.repair_full", "FULL", "TAM")
 	else:
 		repair_text = "%s %d" % [repair_text, cost]
-	_repair_button = _button(parent, Rect2(284.0, 106.0, 156.0, 34.0), repair_text, "crimson",
+	_repair_button = _button(parent, Rect2(288.0, 106.0, 134.0, 34.0), repair_text, "crimson",
 		_on_repair_pressed, 11)
-	_repair_button.disabled = missing <= 0.5
+	_repair_button.disabled = missing <= 0.5 or GameState.scrap < cost
+
+	# Barricade Tier Fortification button (Wood -> Steel -> Barbed Wire -> Shock Bunker)
+	var next_tier: int = int(GameState.barricade_tier) + 1
+	var fortify_text: String = _loc("camp.barricade_max", "MAX TIER", "SON SEVİYE")
+	var fortify_enabled: bool = false
+	if next_tier < GameData.BARRICADE_TIERS.size():
+		var next_data: Dictionary = GameData.BARRICADE_TIERS[next_tier]
+		var up_cost: int = int(next_data.get("upgrade_cost", 0))
+		fortify_text = Loc.t("camp.barricade_upgrade", [up_cost])
+		fortify_enabled = GameState.scrap >= up_cost
+	var fortify_button := _button(parent, Rect2(430.0, 106.0, 168.0, 34.0), fortify_text,
+		"gold" if fortify_enabled else "iron", _on_fortify_barricade_pressed, 11)
+	fortify_button.name = "FortifyBarricadeButton"
+	fortify_button.disabled = not fortify_enabled
 
 
 func _build_tabs(parent: Control) -> void:
@@ -670,12 +684,12 @@ func _build_weapon_list() -> void:
 		var data: Dictionary = GameData.WEAPONS.get(weapon_id, {})
 		var owned: bool = GameState.unlocked_weapons.has(weapon_id)
 		var equipped_slot: int = _equipped_slot(weapon_id)
-		var row_rect := Rect2(24.0, 96.0 + float(index) * 56.0, 396.0, 52.0)
+		var row_rect := Rect2(24.0, 92.0 + float(index) * 43.0, 396.0, 40.0)
 		var row := _row_button(row_rect, weapon_id == _weapon)
 		row.pressed.connect(_on_weapon_row_pressed.bind(weapon_id))
-		_icon(row, Rect2(10.0, 8.0, 60.0, 36.0), String(data.get("icon_path", "")))
+		_icon(row, Rect2(8.0, 5.0, 52.0, 30.0), String(data.get("icon_path", "")))
 		var name_text: String = _weapon_name(weapon_id)
-		var name_label := _label(row, Rect2(80.0, 6.0, 208.0, 20.0), name_text.to_upper(), 13,
+		var name_label := _label(row, Rect2(68.0, 3.0, 218.0, 18.0), name_text.to_upper(), 12,
 			BONE if owned else LOCKED_TINT)
 		name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 		var status_text: String = ""
@@ -686,7 +700,7 @@ func _build_weapon_list() -> void:
 			status_text = "%s %d" % [_loc("camp.slot", "SLOT", "YUVA"), equipped_slot + 1]
 		else:
 			status_text = "%s %d" % ["LVL", GameState.get_weapon_level(weapon_id)]
-		var status := _label(row, Rect2(80.0, 26.0, 208.0, 18.0), status_text, 10,
+		var status := _label(row, Rect2(68.0, 20.0, 218.0, 16.0), status_text, 9,
 			GOLD_DIM if equipped_slot >= 0 else BONE_DIM)
 		status.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 		var flag_text: String = ""
@@ -694,7 +708,7 @@ func _build_weapon_list() -> void:
 			flag_text = _format_int(int(data.get("unlock_cost", 0)))
 		elif equipped_slot >= 0:
 			flag_text = _loc("workshop.equipped", "EQUIPPED", "KUŞANILDI").to_upper()
-		var flag_label := _label(row, Rect2(294.0, 16.0, 94.0, 22.0), flag_text, 10,
+		var flag_label := _label(row, Rect2(292.0, 10.0, 96.0, 20.0), flag_text, 10,
 			GOLD if equipped_slot >= 0 else GOLD_DIM)
 		flag_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 
@@ -895,9 +909,9 @@ func _build_craft_panel() -> void:
 
 	for index in GameData.WEAPON_ORDER.size():
 		var weapon_id: String = String(GameData.WEAPON_ORDER[index])
-		var column: int = index % 3
-		var line: int = index / 3
-		var cell := Rect2(20.0 + float(column) * 613.0, 72.0 + float(line) * 224.0, 601.0, 216.0)
+		var column: int = index % 4
+		var line: int = index / 4
+		var cell := Rect2(20.0 + float(column) * 460.0, 72.0 + float(line) * 222.0, 448.0, 214.0)
 		_build_weapon_cell(cell, weapon_id)
 
 	var caption := _label(_panel_root, Rect2(20.0, 522.0, 900.0, 22.0),
@@ -946,23 +960,23 @@ func _build_weapon_cell(rect: Rect2, weapon_id: String) -> void:
 	pick.pressed.connect(_on_weapon_row_pressed.bind(weapon_id))
 	cell.add_child(pick)
 
-	_icon(cell, Rect2(12.0, 12.0, 180.0, 104.0), String(data.get("icon_path", "")),
+	_icon(cell, Rect2(10.0, 14.0, 134.0, 82.0), String(data.get("icon_path", "")),
 		Color(1.0, 1.0, 1.0, 1.0) if owned else LOCKED_TINT)
-	var name_label := _label(cell, Rect2(204.0, 8.0, 385.0, 28.0), _weapon_name(weapon_id), 16,
+	var name_label := _label(cell, Rect2(152.0, 8.0, 286.0, 26.0), _weapon_name(weapon_id), 14,
 		BONE if owned else LOCKED_TINT)
 	name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	var stats: Dictionary = GameState.get_weapon_stats(weapon_id)
-	var chips := _label(cell, Rect2(204.0, 38.0, 385.0, 20.0),
+	var chips := _label(cell, Rect2(152.0, 36.0, 286.0, 18.0),
 		"DMG %d   RATE %.1f   ACC %.1f" % [int(round(float(stats.get("damage", 0.0)))),
 		float(stats.get("fire_rate", 0.0)), float(stats.get("rating_accuracy", 0.0))],
 		10, BONE_DIM)
 	chips.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	var info := _label(cell, Rect2(204.0, 60.0, 385.0, 18.0),
+	var info := _label(cell, Rect2(152.0, 56.0, 286.0, 18.0),
 		"%s %d  ·  %s %d" % [_loc("workshop.ammo", "AMMO", "CEPHANE"),
 		int(data.get("ammo_pack_amount", 0)), _loc("hud.scrap", "SCRAP", "HURDA"),
 		int(data.get("ammo_cost", 0))], 10, BONE_DIM)
 	info.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	var level := _label(cell, Rect2(204.0, 80.0, 385.0, 18.0),
+	var level := _label(cell, Rect2(152.0, 76.0, 286.0, 18.0),
 		"%s %d / %d" % ["LVL", GameState.get_weapon_level(weapon_id), 10], 10, GOLD_DIM)
 	level.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 
@@ -991,7 +1005,7 @@ func _build_weapon_cell(rect: Rect2, weapon_id: String) -> void:
 			enabled = false
 		else:
 			action_text = _loc("camp.equip", "EQUIP", "KUŞAN")
-	var button := _button(cell, Rect2(204.0, 116.0, 385.0, 44.0), action_text, kind,
+	var button := _button(cell, Rect2(14.0, 118.0, 420.0, 44.0), action_text, kind,
 		_on_craft_weapon_pressed.bind(weapon_id), 12)
 	button.disabled = not enabled
 
@@ -1004,7 +1018,7 @@ func _build_weapon_cell(rect: Rect2, weapon_id: String) -> void:
 	elif action == "equipped":
 		status_text = _loc("camp.equipped_note", "Already on your back",
 			"Zaten sırtında")
-	var status := _label(cell, Rect2(204.0, 166.0, 385.0, 18.0), status_text, 10, BONE_DIM)
+	var status := _label(cell, Rect2(14.0, 168.0, 420.0, 18.0), status_text, 10, BONE_DIM)
 	status.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 
 
@@ -1329,6 +1343,12 @@ func _on_attachment_row_pressed(att_id: String) -> void:
 func _on_weapon_upgrade_pressed() -> void:
 	_play_click()
 	GameState.upgrade_weapon_level(_weapon)
+
+
+func _on_fortify_barricade_pressed() -> void:
+	_play_click()
+	if GameState.upgrade_barricade():
+		_rebuild()
 
 
 func _on_buy_ammo_pressed() -> void:

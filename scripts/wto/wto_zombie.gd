@@ -23,6 +23,7 @@ const HEIGHTS := {
 	"spitter": 134.0,
 	"bloater": 156.0,
 	"boss": 265.0,
+	"acid_titan": 272.0,
 }
 const HIT_RADII := {
 	"walker": 34.0,
@@ -31,6 +32,7 @@ const HIT_RADII := {
 	"spitter": 34.0,
 	"bloater": 46.0,
 	"boss": 78.0,
+	"acid_titan": 80.0,
 }
 const BASE_SPEEDS := {
 	"walker": 76.0,
@@ -39,6 +41,7 @@ const BASE_SPEEDS := {
 	"spitter": 82.0,
 	"bloater": 62.0,
 	"boss": 46.0,
+	"acid_titan": 44.0,
 }
 
 ## Biomechanical gait profiles per zombie archetype (radians / pixels in rig space).
@@ -105,6 +108,16 @@ const GAIT_PROFILES := {
 		"torso_lean": -0.05, "torso_rock": 0.09,
 		"head_nod": 0.11, "hop_px": 9.0, "pelvis_sway": 8.0,
 	},
+	"acid_titan": {
+		"freq": 3.1,
+		"limp": 0.05,
+		"hip_back_fwd": -0.12, "hip_back_back": 0.44,
+		"hip_front_fwd": -0.46, "hip_front_back": 0.12,
+		"knee_lift": 0.30, "knee_push": -0.10,
+		"arm_swing": 0.32, "arm_reach": 0.06, "elbow_flex": 0.20,
+		"torso_lean": -0.04, "torso_rock": 0.095,
+		"head_nod": 0.12, "hop_px": 8.5, "pelvis_sway": 8.5,
+	},
 }
 
 const DEATH_DURATION := 0.52
@@ -152,6 +165,9 @@ var _sway_speed: float = 1.6
 var _sway_amp: float = 14.0
 var _flash: float = 0.0
 var _shock_flash: float = 0.0
+var _burn_timer: float = 0.0
+var _burn_dps: float = 0.0
+var _burn_tick: float = 0.0
 var _hit_react: float = 0.0
 var _head_hit_react: float = 0.0
 var _lunge: float = 0.0
@@ -181,7 +197,7 @@ func setup(p_type: String, p_lane_t: float, p_target_t: float, hp_scale: float =
 
 	zombie_type = p_type if GameData.ZOMBIES.has(p_type) else "walker"
 	stats = GameData.ZOMBIES[zombie_type]
-	is_boss = (zombie_type == "boss")
+	is_boss = bool(stats.get("is_boss", false)) or zombie_type == "boss" or zombie_type == "acid_titan"
 	lane_t = clampf(p_lane_t, 0.04, 0.96)
 	target_t = clampf(p_target_t, 0.06, 0.94)
 
@@ -196,13 +212,16 @@ func setup(p_type: String, p_lane_t: float, p_target_t: float, hp_scale: float =
 	_attack_interval = maxf(0.25, float(stats.get("attack_interval", 1.1)))
 	_attack_cd = randf_range(0.05, 0.35)
 	_ranged = bool(stats.get("ranged", false))
-	_ranged_stop_dist = 310.0 if _ranged else 0.0
+	_ranged_stop_dist = (360.0 if is_boss else 310.0) if _ranged else 0.0
 	_walk_phase = randf_range(0.0, TAU)
 	_sway_phase = randf_range(0.0, TAU)
 	_sway_speed = randf_range(1.2, 2.1)
 	_sway_amp = 5.0 if is_boss else randf_range(7.0, 15.0)
 	_flash = 0.0
 	_shock_flash = 0.0
+	_burn_timer = 0.0
+	_burn_dps = 0.0
+	_burn_tick = 0.0
 	_hit_react = 0.0
 	_head_hit_react = 0.0
 	_lunge = 0.0
@@ -404,6 +423,16 @@ func tick_zombie(delta: float) -> void:
 	if not is_alive:
 		return
 
+	if _burn_timer > 0.0:
+		_burn_timer = maxf(0.0, _burn_timer - delta)
+		_burn_tick += delta
+		if _burn_tick >= 0.35:
+			var burn_dmg: float = _burn_dps * _burn_tick
+			_burn_tick = 0.0
+			take_damage(burn_dmg, true, 0.0, false)
+			if not is_alive:
+				return
+
 	if _knockback_vel.length_squared() > 1.0:
 		position += _knockback_vel * delta
 		_knockback_vel = _knockback_vel.lerp(Vector2.ZERO, clampf(delta * 9.0, 0.0, 1.0))
@@ -442,7 +471,14 @@ func tick_zombie(delta: float) -> void:
 			_lunge = 1.0
 			_attack_anim_t = 0.44
 			if _ranged:
-				spit_fired.emit(get_head_pos(), target_pos + Vector2(0.0, -24.0), _attack_damage)
+				var volleys: int = maxi(1, int(stats.get("acid_volleys", 1)))
+				if volleys <= 1:
+					spit_fired.emit(get_head_pos(), target_pos + Vector2(0.0, -24.0), _attack_damage)
+				else:
+					for v in volleys:
+						var spread_t: float = clampf(target_t + (float(v) - float(volleys - 1) * 0.5) * 0.16, 0.08, 0.92)
+						var aim_b: Vector2 = IsoMath.barricade_point(spread_t) + Vector2(0.0, -24.0)
+						spit_fired.emit(get_head_pos(), aim_b, _attack_damage * 0.55)
 			else:
 				attacked.emit(self, _attack_damage, target_pos)
 
@@ -452,6 +488,9 @@ func tick_zombie(delta: float) -> void:
 
 func _animate_rig(_delta: float) -> void:
 	var tint: Color = Color.WHITE
+	if _burn_timer > 0.0:
+		var pulse: float = 0.42 + 0.18 * sin(_time * 18.0)
+		tint = tint.lerp(Color(1.42, 0.58, 0.18, 1.0), pulse)
 	if _flash > 0.01:
 		tint = tint.lerp(Color(1.48, 0.42, 0.36, 1.0), clampf(_flash, 0.0, 1.0))
 	if stun_timer > 0.0 or _shock_flash > 0.01:
@@ -632,6 +671,14 @@ func apply_stun(duration: float) -> void:
 	var mult: float = 0.35 if is_boss else 1.0
 	stun_timer = maxf(stun_timer, duration * mult)
 	_shock_flash = 1.0
+	queue_redraw()
+
+
+func apply_burn(dps: float, duration: float) -> void:
+	if not is_alive or dps <= 0.0 or duration <= 0.0:
+		return
+	_burn_dps = maxf(_burn_dps, dps)
+	_burn_timer = maxf(_burn_timer, duration)
 	queue_redraw()
 
 

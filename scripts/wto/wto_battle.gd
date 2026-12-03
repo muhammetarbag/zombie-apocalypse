@@ -54,9 +54,11 @@ var _phase: String = "idle"
 
 var _stage: Sprite2D = null
 var _blood_root: Node2D = null
+var _barricade_visual: WtoBattleExtras.BarricadeVisual = null
 var _world: Node2D = null
 var _vfx_layer: Node2D = null
 var _fog_layer: CanvasLayer = null
+var _atmosphere: WtoBattleExtras.AtmosphereOverlay = null
 var _camera: Camera2D = null
 var _hud: WtoHud = null
 var _vfx: WtoVfx = null
@@ -64,6 +66,7 @@ var _overlay_layer: CanvasLayer = null
 var _pause_panel: Control = null
 var _settings_panel: Control = null
 var _intel_panel: Control = null
+var _summary_panel: Control = null
 
 var _pause_title: Label = null
 var _pause_status: Label = null
@@ -78,6 +81,7 @@ var _player: WtoSurvivor = null
 var _allies: Array[WtoSurvivor] = []
 var _turret: WtoSurvivor = null
 var _zombies: Array[WtoZombie] = []
+var _crates: Array[Node2D] = []
 
 var _day: int = 1
 var _wave_sizes: Array[int] = []
@@ -91,7 +95,12 @@ var _spawn_weights: Dictionary = {"walker": 1.0}
 var _hp_scale: float = 1.0
 var _wave_alive: int = 0
 var _boss_wave: int = 0
+var _boss_type: String = "boss"
 var _boss_spawned: bool = false
+var _crate_spawned_wave: bool = false
+var _crates_opened: int = 0
+var _barricade_took_damage: bool = false
+var _hit_stop_timer: float = 0.0
 
 var _kills: int = 0
 var _headshots: int = 0
@@ -128,6 +137,9 @@ func _process(delta: float) -> void:
 		return
 	if _paused or _overlay_open():
 		return
+	if _hit_stop_timer > 0.0:
+		_hit_stop_timer = maxf(0.0, _hit_stop_timer - delta)
+		return
 
 	_tick_combat_modifiers(delta)
 	match _phase:
@@ -146,6 +158,8 @@ func _process(delta: float) -> void:
 	_update_player(delta)
 	_update_allies(delta)
 	_update_zombies(delta)
+	_update_crates(delta)
+	_update_visual_extras()
 	_update_hud(delta)
 
 
@@ -212,8 +226,14 @@ func start_night(day_number: int) -> void:
 		sizes = GameData.get_wave_sizes(int(config.get("total_count", 24)))
 	_wave_sizes = sizes
 	_boss_wave = int(config.get("boss_wave", 0))
+	_boss_type = String(config.get("boss_type", "boss"))
+	if _boss_type.is_empty():
+		_boss_type = "boss"
+	if _atmosphere != null and is_instance_valid(_atmosphere):
+		_atmosphere.configure(_day)
 	if _turret == null and _turret_unlocked():
 		_spawn_turret()
+	_update_visual_extras()
 
 	_running = true
 	_phase = "intro"
@@ -292,6 +312,10 @@ func _build_stage() -> void:
 	_blood_root.name = "BloodLayer"
 	add_child(_blood_root)
 
+	_barricade_visual = WtoBattleExtras.BarricadeVisual.new()
+	_barricade_visual.name = "BarricadeVisual"
+	add_child(_barricade_visual)
+
 	_vfx_layer = Node2D.new()
 	_vfx_layer.name = "VfxLayer"
 	add_child(_vfx_layer)
@@ -312,6 +336,11 @@ func _build_stage() -> void:
 	else:
 		fog.color = Color(0.10, 0.14, 0.16, 0.10)
 	_fog_layer.add_child(fog)
+
+	_atmosphere = WtoBattleExtras.AtmosphereOverlay.new()
+	_atmosphere.name = "AtmosphereOverlay"
+	_atmosphere.thunder_triggered.connect(_on_thunder_triggered)
+	add_child(_atmosphere)
 
 
 func _build_world() -> void:
@@ -376,6 +405,13 @@ func _reset_round() -> void:
 		if zombie != null and is_instance_valid(zombie):
 			zombie.queue_free()
 	_zombies.clear()
+	for crate in _crates:
+		if crate != null and is_instance_valid(crate):
+			crate.queue_free()
+	_crates.clear()
+	if _summary_panel != null and is_instance_valid(_summary_panel):
+		_summary_panel.queue_free()
+	_summary_panel = null
 	_wave_alive = 0
 	_wave_index = 1
 	_wave_total = 0
@@ -383,6 +419,10 @@ func _reset_round() -> void:
 	_spawn_left = 0
 	_spawn_timer = 0.0
 	_boss_spawned = false
+	_crate_spawned_wave = false
+	_crates_opened = 0
+	_barricade_took_damage = false
+	_hit_stop_timer = 0.0
 	_kills = 0
 	_headshots = 0
 	_scrap_earned = 0
@@ -410,7 +450,7 @@ func _default_mods() -> Dictionary:
 	return {
 		"damage_mult": 1.0,
 		"fire_rate_mult": 1.0,
-		"crit_chance": 0.10,
+		"crit_chance": 0.0,
 		"crit_mult": 1.6,
 		"electric_chance": 0.0,
 		"electric_chains": 0,
@@ -749,6 +789,7 @@ func _start_wave(index: int) -> void:
 	_spawn_left = _wave_total
 	_spawn_timer = 0.45
 	_boss_spawned = false
+	_crate_spawned_wave = false
 	_phase = "wave"
 
 	var boss_here: bool = _boss_wave > 0 and _wave_index == _boss_wave
@@ -765,6 +806,9 @@ func _tick_wave(delta: float) -> void:
 			_spawn_left -= 1
 			_wave_spawned += 1
 			_spawn_timer = _spawn_interval * randf_range(0.70, 1.20)
+	if not _crate_spawned_wave and _wave_spawned >= maxi(2, _wave_total / 2):
+		_crate_spawned_wave = true
+		spawn_supply_crate()
 	if _boss_wave > 0 and _wave_index == _boss_wave and not _boss_spawned \
 			and (_wave_spawned >= 2 or _spawn_left <= 0):
 		_spawn_boss()
@@ -796,10 +840,46 @@ func _tick_ending(delta: float) -> void:
 	if _end_timer > 0.0:
 		return
 	_running = false
-	_phase = "done"
+	_phase = "summary"
 	if _hud != null and is_instance_valid(_hud):
 		_hud.set_crosshair_pos(Vector2.ZERO, 9.0, false, false)
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+	_open_night_summary()
+
+
+func _open_night_summary() -> void:
+	if _summary_panel != null and is_instance_valid(_summary_panel):
+		return
+	var flawless_bonus: int = 0
+	if not _barricade_took_damage and GameState.barricade_hp >= GameState.barricade_max_hp - 0.5:
+		flawless_bonus = 25 + _day * 8
+		_scrap_earned += flawless_bonus
+		GameState.add_scrap(flawless_bonus, false)
+	var ratio: float = clampf(float(GameState.barricade_hp) / maxf(1.0, float(GameState.barricade_max_hp)), 0.0, 1.0)
+	var summary := WtoBattleExtras.NightSummaryOverlay.new()
+	summary.name = "NightSummaryOverlay"
+	if _overlay_layer != null and is_instance_valid(_overlay_layer):
+		_overlay_layer.add_child(summary)
+	else:
+		add_child(summary)
+	summary.setup({
+		"day": _day,
+		"kills": _kills,
+		"headshots": _headshots,
+		"barricade_ratio": ratio,
+		"crates_opened": _crates_opened,
+		"scrap_earned": _scrap_earned,
+		"flawless_bonus": flawless_bonus,
+	})
+	summary.confirmed.connect(_on_summary_confirmed)
+	_summary_panel = summary
+
+
+func _on_summary_confirmed() -> void:
+	if _summary_panel != null and is_instance_valid(_summary_panel):
+		_summary_panel.queue_free()
+	_summary_panel = null
+	_phase = "done"
 	night_survived.emit(_kills, _headshots, _scrap_earned)
 
 
@@ -846,13 +926,14 @@ func _spawn_zombie(zombie_type: String) -> void:
 
 func _spawn_boss() -> void:
 	_boss_spawned = true
+	var btype: String = _boss_type if GameData.ZOMBIES.has(_boss_type) else "boss"
 	var lane_t: float = randf_range(0.28, 0.72)
 	var target_t: float = clampf(lane_t + randf_range(-0.08, 0.08), 0.15, 0.85)
 	var boss := WtoZombie.new()
-	boss.name = "GateBoss"
+	boss.name = "GateBoss_" + btype
 	boss.position = IsoMath.spawn_point(lane_t)
 	_world.add_child(boss)
-	boss.setup("boss", lane_t, target_t, maxf(1.0, _hp_scale * 0.85))
+	boss.setup(btype, lane_t, target_t, maxf(1.0, _hp_scale * 0.85))
 	boss.died.connect(_on_zombie_died)
 	boss.attacked.connect(_on_zombie_attacked)
 	boss.spit_fired.connect(_on_zombie_spit)
@@ -861,9 +942,87 @@ func _spawn_boss() -> void:
 	_wave_alive += 1
 
 	_shake(0.45)
-	_hud.show_boss_banner(Loc.t("zombie.boss.name"))
+	_hud.show_boss_banner(Loc.t("zombie.%s.name" % btype))
 	_play_sfx("brute_roar")
-	_request_intel("boss")
+	_request_intel(btype)
+
+
+func spawn_supply_crate(preferred_pos: Vector2 = Vector2.ZERO) -> Node2D:
+	if _world == null or not is_instance_valid(_world):
+		return null
+	var pos: Vector2 = preferred_pos
+	if pos == Vector2.ZERO:
+		var lane_t: float = randf_range(0.18, 0.82)
+		var bar_p: Vector2 = IsoMath.barricade_point(lane_t)
+		var sp_p: Vector2 = IsoMath.spawn_point(lane_t)
+		pos = bar_p.lerp(sp_p, randf_range(0.32, 0.64))
+	var kinds: Array[String] = ["scrap", "ammo", "repair"]
+	var pick: String = kinds[randi() % kinds.size()]
+	if pick == "repair" and GameState.barricade_hp >= GameState.barricade_max_hp - 10.0:
+		pick = "scrap"
+	var crate := WtoBattleExtras.SupplyCrate.new()
+	crate.name = "SupplyCrate_%d" % _crates.size()
+	_world.add_child(crate)
+	crate.setup(pos, pick)
+	crate.broken.connect(_on_crate_broken)
+	_crates.append(crate)
+	return crate
+
+
+func _update_crates(delta: float) -> void:
+	for crate in _crates.duplicate():
+		if crate == null or not is_instance_valid(crate):
+			_crates.erase(crate)
+			continue
+		if crate.has_method("tick_crate"):
+			crate.call("tick_crate", delta)
+
+
+func _on_crate_broken(crate: Node2D, world_pos: Vector2, reward_kind: String) -> void:
+	_crates.erase(crate)
+	_crates_opened += 1
+	_play_sfx("crate_open")
+	_shake(0.10)
+	if _vfx != null and is_instance_valid(_vfx):
+		_vfx.spawn_barricade_splinters(world_pos)
+	match reward_kind:
+		"ammo":
+			var wid: String = _player.weapon_id if (_player != null and is_instance_valid(_player)) else GameState.get_active_weapon_id()
+			var amount: int = maxi(12, GameState.get_ammo_pack_amount(wid))
+			if _player != null and is_instance_valid(_player):
+				_player.reserve += amount
+				GameState.weapon_reserve[wid] = _player.reserve
+			if _vfx != null and is_instance_valid(_vfx):
+				_vfx.spawn_floating_text(world_pos, Loc.t("crate.ammo", [amount]), Color(0.56, 0.88, 1.0))
+		"repair":
+			var heal: float = minf(65.0, maxf(0.0, GameState.barricade_max_hp - GameState.barricade_hp))
+			GameState.barricade_hp = minf(GameState.barricade_max_hp, GameState.barricade_hp + heal)
+			if _vfx != null and is_instance_valid(_vfx):
+				_vfx.spawn_floating_text(world_pos, Loc.t("crate.repair", [int(round(heal))]), Color(0.48, 0.94, 0.48))
+		_:
+			var bonus_scrap: int = 30 + _day * 4
+			_scrap_earned += bonus_scrap
+			GameState.add_scrap(bonus_scrap)
+			if _vfx != null and is_instance_valid(_vfx):
+				_vfx.spawn_floating_text(world_pos, Loc.t("crate.scrap", [bonus_scrap]), GOLD)
+				_vfx.spawn_scrap_pickup(world_pos, bonus_scrap, Callable(self, "_popup_scrap_visual").bind(bonus_scrap))
+
+
+func _update_visual_extras() -> void:
+	var hp_ratio: float = clampf(float(GameState.barricade_hp) / maxf(1.0, float(GameState.barricade_max_hp)), 0.0, 1.0)
+	if _barricade_visual != null and is_instance_valid(_barricade_visual):
+		_barricade_visual.set_barricade_state(int(GameState.barricade_tier), hp_ratio)
+	var boss_alive: bool = false
+	for z in _zombies:
+		if z != null and is_instance_valid(z) and z.is_alive and z.is_boss:
+			boss_alive = true
+			break
+	if _atmosphere != null and is_instance_valid(_atmosphere):
+		_atmosphere.set_combat_mood(boss_alive, hp_ratio)
+
+
+func _on_thunder_triggered() -> void:
+	_play_sfx("thunder")
 
 
 # --------------------------------------------------------------------- combat
@@ -885,10 +1044,18 @@ func _on_survivor_fired(shooter: Node2D, weapon_id: String, muzzle_pos: Vector2,
 	var blast: float = float(stats.get("blast_radius", 0.0))
 	var headshot_mult: float = float(stats.get("headshot_mult", 2.0))
 	var knockback: float = float(stats.get("knockback", 8.0))
+	var burn_dps: float = float(stats.get("burn_dps", 0.0))
+	var burn_dur: float = float(stats.get("burn_duration", 0.0))
+	var max_range: float = float(stats.get("max_range", MAX_SHOT_DISTANCE))
 	var sfx: String = String(stats.get("sfx", weapon_id))
+	var is_flame: bool = (weapon_id == "flamethrower")
 	var tracer_color: Color = Color(1.0, 0.90, 0.55)
 	if weapon_id == "rpg":
 		tracer_color = Color(1.0, 0.62, 0.28)
+	elif weapon_id == "sniper":
+		tracer_color = Color(1.0, 0.96, 0.78)
+	elif is_flame:
+		tracer_color = Color(1.0, 0.48, 0.14, 0.45)
 	elif weapon_id == "smg" or weapon_id == "assault_rifle":
 		tracer_color = Color(1.0, 0.86, 0.62)
 
@@ -898,25 +1065,41 @@ func _on_survivor_fired(shooter: Node2D, weapon_id: String, muzzle_pos: Vector2,
 		base_dir = IsoMath.fire_dir()
 
 	_play_sfx(sfx)
-	_vfx.spawn_muzzle_flash(origin, base_dir, 1.25 if weapon_id == "rpg" else 1.0)
-	_vfx.spawn_shell_casing(origin)
-	_shake(0.22 if weapon_id == "rpg" else (0.12 if weapon_id == "shotgun" else 0.06))
+	if is_flame:
+		_vfx.spawn_flame_jet(origin, base_dir)
+	else:
+		_vfx.spawn_muzzle_flash(origin, base_dir, 1.35 if (weapon_id == "rpg" or weapon_id == "sniper") else 1.0)
+		_vfx.spawn_shell_casing(origin)
+	_shake(0.22 if weapon_id == "rpg" else (0.16 if weapon_id == "sniper" else (0.12 if weapon_id == "shotgun" else (0.03 if is_flame else 0.06))))
 
-	var tracer_width: float = 1.4 if pellets > 1 else 2.4
+	var tracer_width: float = 3.2 if weapon_id == "sniper" else (1.4 if pellets > 1 else 2.4)
 	for pellet in pellets:
 		var dir: Vector2 = _spread_dir(base_dir, spread_deg * 0.5)
 		_resolve_shot(origin, dir, damage, pierce, blast, headshot_mult, knockback,
-			tracer_color, tracer_width)
+			tracer_color, tracer_width, max_range, burn_dps, burn_dur, not is_flame)
 
 
 func _resolve_shot(origin: Vector2, dir: Vector2, damage: float, pierce: int, blast: float,
 		headshot_mult: float, knockback: float, tracer_color: Color,
-		tracer_width: float) -> void:
+		tracer_width: float, max_range: float = MAX_SHOT_DISTANCE,
+		burn_dps: float = 0.0, burn_dur: float = 0.0, draw_tracer: bool = true) -> void:
+	# Check Supply Crates first so players can shoot parachuting/landed drops!
+	for crate in _crates.duplicate():
+		if crate == null or not is_instance_valid(crate) or not bool(crate.get("is_alive")):
+			continue
+		var cres: Dictionary = crate.call("check_ray_hit", origin, dir, max_range)
+		if bool(cres.get("hit", false)):
+			var cpos: Vector2 = cres.get("pos", crate.global_position)
+			crate.call("take_damage", damage)
+			if draw_tracer:
+				_vfx.spawn_tracer(origin, cpos, tracer_color, tracer_width)
+			return
+
 	var hits: Array[Dictionary] = []
 	for zombie in _zombies:
 		if zombie == null or not is_instance_valid(zombie) or not zombie.is_alive:
 			continue
-		var result: Dictionary = zombie.check_ray_hit(origin, dir, MAX_SHOT_DISTANCE, 4.0)
+		var result: Dictionary = zombie.check_ray_hit(origin, dir, max_range, 4.0)
 		if bool(result.get("hit", false)):
 			var entry: Dictionary = result.duplicate()
 			entry["zombie"] = zombie
@@ -925,7 +1108,7 @@ func _resolve_shot(origin: Vector2, dir: Vector2, damage: float, pierce: int, bl
 	hits.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		return float(a.get("dist", 9999.0)) < float(b.get("dist", 9999.0)))
 
-	var end_point: Vector2 = origin + dir * MAX_SHOT_DISTANCE
+	var end_point: Vector2 = origin + dir * max_range
 	var applied: int = 0
 	for hit in hits:
 		if applied >= pierce:
@@ -940,9 +1123,16 @@ func _resolve_shot(origin: Vector2, dir: Vector2, damage: float, pierce: int, bl
 		var crit: bool = randf() < _crit_chance()
 		if crit:
 			amount *= _crit_mult()
+		var was_alive: bool = zombie.is_alive
 		zombie.take_damage(amount, is_head, knockback, crit)
+		if burn_dps > 0.0 and burn_dur > 0.0 and zombie.is_alive:
+			zombie.apply_burn(burn_dps, burn_dur)
+		if is_head:
+			_play_sfx("headshot")
+			if was_alive and not zombie.is_alive:
+				_hit_stop_timer = maxf(_hit_stop_timer, 0.024)
 		GameState.record_combat_stat(amount)
-		_vfx.spawn_damage_number(hit_pos, int(round(amount)), crit, false)
+		_vfx.spawn_damage_number(hit_pos, int(round(amount)), crit or is_head, false)
 		_vfx.spawn_blood(hit_pos, dir, is_head or crit)
 		if _roll_explosive():
 			var blast_radius: float = _mod_float("explosive_radius", 72.0)
@@ -962,7 +1152,8 @@ func _resolve_shot(origin: Vector2, dir: Vector2, damage: float, pierce: int, bl
 		_apply_splash(impact, blast, damage * 0.60)
 		end_point = impact
 
-	_vfx.spawn_tracer(origin, end_point, tracer_color, tracer_width)
+	if draw_tracer:
+		_vfx.spawn_tracer(origin, end_point, tracer_color, tracer_width)
 
 
 func _spread_dir(dir: Vector2, half_angle_deg: float) -> Vector2:
@@ -1184,8 +1375,9 @@ func _popup_scrap_visual(amount: int) -> void:
 
 
 func _damage_barricade(amount: float) -> void:
-	if amount <= 0.0 or not _running or _phase == "ending" or _phase == "defeat" or _phase == "done":
+	if amount <= 0.0 or not _running or _phase == "ending" or _phase == "summary" or _phase == "defeat" or _phase == "done":
 		return
+	_barricade_took_damage = true
 	var hp: float = maxf(0.0, float(GameState.barricade_hp) - amount)
 	GameState.barricade_hp = hp
 	if hp <= 0.0 and _phase != "defeat":
@@ -1290,7 +1482,8 @@ func _on_settings_closed(panel: Control) -> void:
 func _overlay_open() -> bool:
 	var settings_open: bool = _settings_panel != null and is_instance_valid(_settings_panel)
 	var intel_open: bool = _intel_panel != null and is_instance_valid(_intel_panel)
-	return _pause_menu_open or settings_open or intel_open
+	var summary_open: bool = _summary_panel != null and is_instance_valid(_summary_panel)
+	return _pause_menu_open or settings_open or intel_open or summary_open
 
 
 func _apply_pause_state() -> void:

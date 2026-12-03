@@ -125,6 +125,43 @@ func spawn_damage_number(pos: Vector2, amount: int, is_crit: bool = false, is_el
 	})
 
 
+func spawn_floating_text(pos: Vector2, text: String, col: Color = Color(0.99, 0.84, 0.30)) -> void:
+	if text.is_empty():
+		return
+	_dmg_numbers.append({
+		"pos": pos + Vector2(0.0, -34.0),
+		"vel": Vector2(0.0, -56.0),
+		"text": text,
+		"color": col,
+		"size": 24,
+		"t": 0.0,
+		"dur": 1.35,
+	})
+
+
+func spawn_flame_jet(origin: Vector2, dir: Vector2) -> void:
+	var base: Vector2 = dir.normalized()
+	if base.length_squared() < 0.001:
+		base = Vector2.RIGHT
+	for i in 12:
+		var spread: float = randf_range(-0.24, 0.24)
+		var spd: float = randf_range(360.0, 780.0)
+		var v: Vector2 = base.rotated(spread) * spd
+		var hot: float = randf()
+		var col: Color = Color(1.0, 0.88, 0.32, 0.92) if hot > 0.65 else (
+			Color(1.0, 0.44, 0.10, 0.86) if hot > 0.22 else Color(0.75, 0.16, 0.06, 0.72)
+		)
+		_particles.append({
+			"pos": origin + base * randf_range(4.0, 18.0),
+			"vel": v,
+			"grav": -45.0,
+			"r": randf_range(5.0, 13.0),
+			"col": col,
+			"t": 0.0,
+			"dur": randf_range(0.18, 0.38),
+		})
+
+
 func spawn_electric_chain(points: Array[Vector2]) -> void:
 	if points.size() < 2:
 		return

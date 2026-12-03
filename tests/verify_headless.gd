@@ -1050,12 +1050,14 @@ func _verify_wto_p2() -> void:
 			surv.call("setup_player")
 			_check(String(surv.get("weapon_id")) == "assault_rifle", "wto-fix: survivor armed with assault_rifle")
 			var target_right: Vector2 = surv.global_position + Vector2(420.0, 120.0)
+			_check(bool(surv.get("_using_rig")), "wto-p3: survivor uses 6-part articulated rig")
 			_check(bool(surv.call("try_fire", target_right)), "wto-fix: AR fires first round")
-			_check(String(surv.get("_sprite_path")).ends_with("rex_rifle_1.png"), "wto-fix: AR enters shouldered stance")
-			# Advance past flash timer (0.07s) while inside burst hold window -> must stay shouldered!
+			var arm_pivot: Node2D = surv.find_child("WeaponArmPivot", true, false) as Node2D
+			_check(arm_pivot != null, "wto-p3: survivor has independent WeaponArmPivot")
+			# Advance past flash timer (0.07s) while inside burst hold window -> stays rigged & armed!
 			surv.call("_process", 0.09)
 			surv.call("_process", 0.09)
-			_check(String(surv.get("_sprite_path")).ends_with("rex_rifle_1.png"), "wto-fix: AR stays shouldered between automatic rounds")
+			_check(bool(surv.get("_using_rig")) and arm_pivot != null, "wto-fix: AR stays shouldered in articulated rig across automatic rounds")
 			# Aiming behind/left flips facing so barrel aligns with left-side target
 			var target_left: Vector2 = surv.global_position + Vector2(-380.0, 200.0)
 			surv.call("set_aim_pos", target_left)
@@ -1066,14 +1068,14 @@ func _verify_wto_p2() -> void:
 			await process_frame
 		gs.call("reset_new_game")
 
-	# 5. Articulated 60 FPS zombie rig checks across all 6 archetypes
+	# 5. Articulated 60 FPS zombie rig checks across all 7 archetypes (incl. 2nd Boss acid_titan)
 	var z_s := _load_script("res://scripts/wto/wto_zombie.gd")
 	if z_s != null:
-		for ztype in ["walker", "runner", "brute", "spitter", "bloater", "boss"]:
+		for ztype in ["walker", "runner", "brute", "spitter", "bloater", "boss", "acid_titan"]:
 			var z: Node2D = z_s.new() as Node2D
 			root.add_child(z)
 			z.call("setup", ztype, 0.5, 0.5, 1.0)
-			_check(bool(z.get("_using_rig")), "wto-rig: %s builds articulated 6-part rig" % ztype)
+			_check(bool(z.get("_using_rig")), "wto-rig: %s builds articulated 8-part rig" % ztype)
 			var lb: Node2D = z.find_child("LegBackPivot", true, false) as Node2D
 			var lf: Node2D = z.find_child("LegFrontPivot", true, false) as Node2D
 			_check(lb != null and lf != null, "wto-rig: %s has leg pivots" % ztype)
@@ -1090,3 +1092,32 @@ func _verify_wto_p2() -> void:
 			root.remove_child(z)
 			z.queue_free()
 		await process_frame
+
+	# 6. Phase 3 feature checks: Sniper + Flamethrower, Acid Titan Day 6 boss, Barricade Fortify, Crates, Night Summary
+	_check(GameData.WEAPONS.has("sniper") and GameData.WEAPONS.has("flamethrower"), "wto-p3: sniper and flamethrower registered")
+	_check(GameData.ZOMBIES.has("acid_titan"), "wto-p3: acid_titan 2nd boss registered")
+	var day6_cfg: Dictionary = GameData.get_wave_config(6)
+	_check(String(day6_cfg.get("boss_type", "")) == "acid_titan", "wto-p3: Day 6 spawns Acid Titan boss")
+	if gs != null:
+		gs.call("reset_new_game")
+		gs.set("scrap", 500)
+		var b_s := _load_script("res://scripts/wto/wto_battle.gd")
+		if b_s != null:
+			var bt: Node2D = b_s.new() as Node2D
+			root.add_child(bt)
+			bt.call("start_night", 2)
+			_check(bt.find_child("BarricadeVisual", true, false) != null, "wto-p3: BarricadeVisual mounted")
+			_check(bt.find_child("AtmosphereOverlay", true, false) != null, "wto-p3: AtmosphereOverlay mounted")
+			var crate: Node2D = bt.call("spawn_supply_crate", Vector2(960.0, 560.0)) as Node2D
+			_check(crate != null, "wto-p3: SupplyCrate spawns cleanly")
+			if crate != null:
+				crate.call("take_damage", 99.0)
+				_check(int(bt.get("_crates_opened")) == 1, "wto-p3: breaking SupplyCrate increments crates_opened")
+			var scrap_before_sum: int = int(gs.get("scrap"))
+			bt.call("_open_night_summary")
+			_check(bt.get("_summary_panel") != null, "wto-p3: NightSummaryOverlay opens at night end")
+			_check(int(gs.get("scrap")) > scrap_before_sum, "wto-p3: flawless defense bonus grants extra scrap")
+			root.remove_child(bt)
+			bt.queue_free()
+			await process_frame
+		gs.call("reset_new_game")

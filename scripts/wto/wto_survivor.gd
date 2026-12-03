@@ -16,10 +16,13 @@ signal dry_fired()
 const PLAYER_HEIGHT := 152.0
 const TURRET_HEIGHT := 114.0
 const MAX_LEAN_DEG := 28.0
+const MAX_ARM_AIM_DEG := 46.0
 const AIM_HOLD_DURATION := 0.55
 const MELEE_RADIUS := 78.0
 const MELEE_COOLDOWN := 0.85
 const MELEE_DAMAGE := 26.0
+const SURVIVOR_RIG_META_PATH := "res://assets/wto/survivor_rig/rig_meta.json"
+const SURVIVOR_RIG_PART_PATTERN := "res://assets/wto/survivor_rig/%s/%s.png"
 
 const REX_RIFLE_FRAMES: Array[String] = [
 	"res://assets/wto/anim/rex_rifle_0.png",
@@ -35,6 +38,8 @@ const SPRITE_PATHS: Dictionary = {
 	"smg": "res://assets/wto/rex_rifle.png",
 	"rifle": "res://assets/wto/rex_rifle.png",
 	"assault_rifle": "res://assets/wto/rex_rifle.png",
+	"sniper": "res://assets/wto/rex_rifle.png",
+	"flamethrower": "res://assets/wto/rex_rpg.png",
 	"rpg": "res://assets/wto/rex_rpg.png",
 	"dax": "res://assets/wto/dax_smg.png",
 	"mia": "res://assets/wto/mia_rifle.png",
@@ -113,8 +118,27 @@ var accuracy: float = 0.78
 var sprite_height: float = PLAYER_HEIGHT
 var aim_lean: float = 0.0
 
+static var _surv_rig_meta_cache: Dictionary = {}
+static var _surv_tex_cache: Dictionary = {}
+
 var _rig: Node2D = null
 var _sprite: Sprite2D = null
+var _rig_parts_root: Node2D = null
+var _pelvis_pivot: Node2D = null
+var _body_pivot: Node2D = null
+var _arm_pivot: Node2D = null
+var _leg_back_pivot: Node2D = null
+var _knee_back_pivot: Node2D = null
+var _leg_front_pivot: Node2D = null
+var _knee_front_pivot: Node2D = null
+var _muzzle_marker: Node2D = null
+var _using_rig: bool = false
+var _rig_key: String = ""
+var _rig_scale: float = 0.45
+var _rig_pelvis_rest: Vector2 = Vector2.ZERO
+var _rig_shoulder_rest: Vector2 = Vector2.ZERO
+var _rig_barrel_base_deg: float = 15.0
+var _arm_aim_deg: float = 0.0
 var _flash_layer: MuzzleFlash = null
 var _texture: Texture2D = null
 var _sprite_path: String = ""
@@ -265,6 +289,8 @@ func set_aim_pos(pos: Vector2) -> void:
 
 func get_muzzle_pos() -> Vector2:
 	_ensure_nodes()
+	if _using_rig and _muzzle_marker != null and is_instance_valid(_muzzle_marker):
+		return _muzzle_marker.global_position
 	if _rig == null or not is_instance_valid(_rig):
 		return global_position + Vector2(0.0, -sprite_height * 0.6)
 	return _rig.to_global(_muzzle_local)
@@ -292,8 +318,12 @@ func try_fire(target_pos: Vector2) -> bool:
 	_recoil_kick = clampf(_stat_float("recoil", 2.0) * 0.22, 0.32, 1.35)
 	set_aim_pos(target_pos)
 	_sync_rifle_frame(0.0)
-	_update_lean(0.25)
-	if _rig != null and is_instance_valid(_rig):
+	_update_lean(0.35)
+	if _using_rig and _rig_parts_root != null and is_instance_valid(_rig_parts_root):
+		_rig_parts_root.scale = Vector2(_facing * _rig_scale, _rig_scale)
+		if _arm_pivot != null and is_instance_valid(_arm_pivot):
+			_arm_pivot.rotation = deg_to_rad(_arm_aim_deg)
+	elif _rig != null and is_instance_valid(_rig):
 		_rig.scale.x = _facing * absf(_rig.scale.x) if absf(_rig.scale.x) > 0.01 else _facing
 		_rig.rotation = deg_to_rad(aim_lean) * _facing
 	var muzzle: Vector2 = get_muzzle_pos()
@@ -535,19 +565,27 @@ func _sync_lane() -> void:
 
 func _update_lean(dt: float) -> void:
 	var desired: float = 0.0
+	var desired_arm: float = 0.0
 	if _has_aim:
-		var shoulder: Vector2 = global_position + Vector2(0.0, -sprite_height * 0.64)
+		var shoulder: Vector2 = global_position + Vector2(0.0, -sprite_height * 0.68)
+		if _using_rig and _arm_pivot != null and is_instance_valid(_arm_pivot):
+			shoulder = _arm_pivot.global_position
 		var to_aim: Vector2 = aim_pos - shoulder
 		if to_aim.length_squared() > 25.0:
 			var local_aim: Vector2 = Vector2(to_aim.x * _facing, to_aim.y)
 			var aim_deg: float = rad_to_deg(local_aim.angle())
-			var base_deg: float = _barrel_base_angle_deg(_sprite_path)
+			var base_deg: float = _rig_barrel_base_deg if _using_rig else _barrel_base_angle_deg(_sprite_path)
 			var delta_deg: float = wrapf(aim_deg - base_deg, -180.0, 180.0)
 			desired = clampf(delta_deg, -MAX_LEAN_DEG, MAX_LEAN_DEG)
-	aim_lean = lerpf(aim_lean, desired, clampf(dt * 16.0, 0.0, 1.0))
+			desired_arm = clampf(delta_deg, -MAX_ARM_AIM_DEG, MAX_ARM_AIM_DEG)
+	var rate: float = clampf(dt * 18.0, 0.0, 1.0)
+	aim_lean = lerpf(aim_lean, desired, rate)
+	_arm_aim_deg = lerpf(_arm_aim_deg, desired_arm, rate)
 
 
 func _sync_rifle_frame(moving: float) -> void:
+	if _using_rig:
+		return
 	if role != "player" or weapon_id == "pistol" or weapon_id == "rpg":
 		return
 	var frame_idx: int = 0
@@ -577,7 +615,51 @@ func _update_animation(dt: float) -> void:
 	var moving: float = clampf(_walk_impulse, 0.0, 1.0)
 	if role == "turret":
 		moving = 0.0
-	_walk_phase += dt * (6.0 + 5.5 * moving)
+	_walk_phase += dt * (6.2 + 6.5 * moving)
+
+	if _using_rig and _rig_parts_root != null and is_instance_valid(_rig_parts_root):
+		var s: float = sin(_walk_phase)
+		var c: float = cos(_walk_phase)
+		var breath_y: float = sin(_breath_phase) * 2.2
+		var hop_y: float = -absf(c) * 6.5 * moving
+
+		_rig_parts_root.position = Vector2.ZERO
+		_rig_parts_root.scale = Vector2(_facing * _rig_scale, _rig_scale)
+		_rig_parts_root.rotation = 0.0
+
+		if _pelvis_pivot != null:
+			_pelvis_pivot.position = _rig_pelvis_rest + Vector2(s * 3.0 * moving, hop_y)
+
+		# Articulated legs step cleanly when moving along the barricade lane!
+		var lb_rot: float = (s * 0.34 - 0.06) * moving
+		var lf_rot: float = (-s * 0.34 + 0.06) * moving
+		var lb_knee: float = maxf(0.0, c) * 0.42 * moving
+		var lf_knee: float = maxf(0.0, -c) * 0.42 * moving
+		if _leg_back_pivot != null:
+			_leg_back_pivot.rotation = lb_rot
+		if _leg_front_pivot != null:
+			_leg_front_pivot.rotation = lf_rot
+		if _knee_back_pivot != null:
+			_knee_back_pivot.rotation = lb_knee
+		if _knee_front_pivot != null:
+			_knee_front_pivot.rotation = lf_knee
+
+		# Body stays upright with subtle torso accompaniment + breathing + reload tilt
+		var reload_tilt: float = sin(get_reload_progress() * PI) * 0.10 if is_reloading else 0.0
+		if _body_pivot != null:
+			_body_pivot.position = Vector2(0.0, breath_y * 0.65)
+			_body_pivot.rotation = deg_to_rad(_arm_aim_deg * 0.14) + reload_tilt - _recoil_kick * 0.014
+
+		# Weapon arm pivots independently from the shoulder right onto the crosshair!
+		if _arm_pivot != null:
+			var aim_rad: float = deg_to_rad(_arm_aim_deg * 0.86)
+			var reload_arm: float = sin(get_reload_progress() * PI) * 0.36 if is_reloading else 0.0
+			var kick_back: float = _recoil_kick * 6.5
+			var kick_dir: Vector2 = Vector2.from_angle(aim_rad + deg_to_rad(_rig_barrel_base_deg))
+			_arm_pivot.position = _rig_shoulder_rest - kick_dir * kick_back
+			_arm_pivot.rotation = aim_rad + reload_arm - _recoil_kick * 0.032
+		return
+
 	_sync_rifle_frame(moving)
 	var bob: float = -absf(sin(_walk_phase)) * 4.8 * moving
 	var step_tilt: float = sin(_walk_phase) * 0.045 * moving
@@ -593,7 +675,9 @@ func _update_animation(dt: float) -> void:
 func _update_flash_layer() -> void:
 	if _flash_layer == null or not is_instance_valid(_flash_layer):
 		return
-	if _rig != null and is_instance_valid(_rig):
+	if _using_rig and _muzzle_marker != null and is_instance_valid(_muzzle_marker):
+		_flash_layer.position = to_local(_muzzle_marker.global_position)
+	elif _rig != null and is_instance_valid(_rig):
 		_flash_layer.position = _rig.transform * _muzzle_local
 	else:
 		_flash_layer.position = _muzzle_local
@@ -609,11 +693,20 @@ func _apply_sprite() -> void:
 	if _sprite == null or not is_instance_valid(_sprite):
 		return
 	var path: String = get_active_sprite_path()
+	sprite_height = TURRET_HEIGHT if role == "turret" else PLAYER_HEIGHT
+	var key: String = path.get_file().get_basename()
+
+	if role != "turret" and _try_build_articulated_rig(key):
+		_sprite_path = path
+		_sprite.visible = false
+		return
+
+	_clear_articulated_rig()
+	_sprite.visible = true
 	if path != _sprite_path or _texture == null:
 		_sprite_path = path
 		_texture = _load_texture(path)
 		_sprite.texture = _texture
-	sprite_height = TURRET_HEIGHT if role == "turret" else PLAYER_HEIGHT
 	if _texture == null:
 		_muzzle_local = Vector2(sprite_height * 0.30, -sprite_height * 0.64)
 		return
@@ -623,6 +716,165 @@ func _apply_sprite() -> void:
 	_sprite.offset = Vector2(-texture_size.x * 0.5, -texture_size.y)
 	_sprite.scale = Vector2(uniform_scale, uniform_scale)
 	_muzzle_local = _muzzle_fraction(path) * sprite_height
+
+
+func _try_build_articulated_rig(key: String) -> bool:
+	if _using_rig and _rig_key == key and _rig_parts_root != null and is_instance_valid(_rig_parts_root):
+		return true
+	var all_meta: Dictionary = _load_surv_rig_meta()
+	if not all_meta.has(key):
+		return false
+	var meta: Dictionary = all_meta[key] as Dictionary
+	var parts_meta: Variant = meta.get("parts", null)
+	if not (parts_meta is Dictionary):
+		return false
+	var parts_dict: Dictionary = parts_meta as Dictionary
+	var part_tex: Dictionary = {}
+	for pname in ["thigh_back", "shin_back", "thigh_front", "shin_front", "body", "weapon_arm"]:
+		var tex: Texture2D = _load_surv_tex(SURVIVOR_RIG_PART_PATTERN % [key, pname])
+		if tex == null or not parts_dict.has(pname):
+			return false
+		part_tex[pname] = tex
+
+	_clear_articulated_rig()
+	var foot_y: float = maxf(1.0, float(meta.get("foot_y", 334.0)))
+	var pelvis_px: Vector2 = _rig_vec2(meta.get("pelvis", [90.0, 178.0]))
+	var shoulder_px: Vector2 = _rig_vec2(meta.get("shoulder", [76.0, 94.0]))
+	var muzzle_px: Vector2 = _rig_vec2(meta.get("muzzle", [206.0, 98.0]))
+	var hip_back_px: Vector2 = _rig_vec2(meta.get("hip_back", [74.0, 184.0]))
+	var knee_back_px: Vector2 = _rig_vec2(meta.get("knee_back", [56.0, 240.0]))
+	var hip_front_px: Vector2 = _rig_vec2(meta.get("hip_front", [112.0, 182.0]))
+	var knee_front_px: Vector2 = _rig_vec2(meta.get("knee_front", [146.0, 232.0]))
+
+	_rig_scale = sprite_height / foot_y
+	_rig_barrel_base_deg = float(meta.get("barrel_deg", 15.0))
+	var root_origin_px := Vector2(pelvis_px.x, foot_y)
+	_rig_pelvis_rest = pelvis_px - root_origin_px
+	_rig_shoulder_rest = shoulder_px - pelvis_px
+
+	_rig_parts_root = Node2D.new()
+	_rig_parts_root.name = "ArticulatedRig"
+	_rig_parts_root.scale = Vector2(_facing * _rig_scale, _rig_scale)
+	add_child(_rig_parts_root)
+
+	_pelvis_pivot = Node2D.new()
+	_pelvis_pivot.name = "Pelvis"
+	_pelvis_pivot.position = _rig_pelvis_rest
+	_rig_parts_root.add_child(_pelvis_pivot)
+
+	# Back leg
+	_leg_back_pivot = Node2D.new()
+	_leg_back_pivot.name = "LegBackPivot"
+	_leg_back_pivot.position = hip_back_px - pelvis_px
+	_leg_back_pivot.z_index = 0
+	_pelvis_pivot.add_child(_leg_back_pivot)
+	_attach_rig_sprite(_leg_back_pivot, "ThighBack", part_tex["thigh_back"], parts_dict["thigh_back"] as Dictionary, hip_back_px, 1)
+	_knee_back_pivot = Node2D.new()
+	_knee_back_pivot.name = "KneeBackPivot"
+	_knee_back_pivot.position = knee_back_px - hip_back_px
+	_leg_back_pivot.add_child(_knee_back_pivot)
+	_attach_rig_sprite(_knee_back_pivot, "ShinBack", part_tex["shin_back"], parts_dict["shin_back"] as Dictionary, knee_back_px, 0)
+
+	# Front leg
+	_leg_front_pivot = Node2D.new()
+	_leg_front_pivot.name = "LegFrontPivot"
+	_leg_front_pivot.position = hip_front_px - pelvis_px
+	_leg_front_pivot.z_index = 1
+	_pelvis_pivot.add_child(_leg_front_pivot)
+	_attach_rig_sprite(_leg_front_pivot, "ThighFront", part_tex["thigh_front"], parts_dict["thigh_front"] as Dictionary, hip_front_px, 1)
+	_knee_front_pivot = Node2D.new()
+	_knee_front_pivot.name = "KneeFrontPivot"
+	_knee_front_pivot.position = knee_front_px - hip_front_px
+	_leg_front_pivot.add_child(_knee_front_pivot)
+	_attach_rig_sprite(_knee_front_pivot, "ShinFront", part_tex["shin_front"], parts_dict["shin_front"] as Dictionary, knee_front_px, 0)
+
+	# Upright Body (torso + head + backpack)
+	_body_pivot = Node2D.new()
+	_body_pivot.name = "BodyPivot"
+	_body_pivot.z_index = 2
+	_pelvis_pivot.add_child(_body_pivot)
+	_attach_rig_sprite(_body_pivot, "BodySprite", part_tex["body"], parts_dict["body"] as Dictionary, pelvis_px, 0)
+
+	# Independently aiming WeaponArmPivot + MuzzleMarker locked to barrel tip
+	_arm_pivot = Node2D.new()
+	_arm_pivot.name = "WeaponArmPivot"
+	_arm_pivot.position = _rig_shoulder_rest
+	_arm_pivot.z_index = 1
+	_body_pivot.add_child(_arm_pivot)
+	_attach_rig_sprite(_arm_pivot, "WeaponArmSprite", part_tex["weapon_arm"], parts_dict["weapon_arm"] as Dictionary, shoulder_px, 0)
+
+	_muzzle_marker = Node2D.new()
+	_muzzle_marker.name = "MuzzleMarker"
+	_muzzle_marker.position = muzzle_px - shoulder_px
+	_arm_pivot.add_child(_muzzle_marker)
+
+	_using_rig = true
+	_rig_key = key
+	return true
+
+
+func _clear_articulated_rig() -> void:
+	if _rig_parts_root != null and is_instance_valid(_rig_parts_root):
+		remove_child(_rig_parts_root)
+		_rig_parts_root.queue_free()
+	_rig_parts_root = null
+	_pelvis_pivot = null
+	_body_pivot = null
+	_arm_pivot = null
+	_leg_back_pivot = null
+	_knee_back_pivot = null
+	_leg_front_pivot = null
+	_knee_front_pivot = null
+	_muzzle_marker = null
+	_using_rig = false
+	_rig_key = ""
+
+
+func _attach_rig_sprite(parent: Node2D, node_name: String, tex: Texture2D,
+		pmeta: Dictionary, pivot_px: Vector2, z_idx: int) -> void:
+	var sp := Sprite2D.new()
+	sp.name = node_name
+	sp.texture = tex
+	sp.centered = false
+	sp.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	sp.position = Vector2(float(pmeta.get("ox", 0.0)), float(pmeta.get("oy", 0.0))) - pivot_px
+	sp.z_index = z_idx
+	parent.add_child(sp)
+
+
+static func _rig_vec2(raw: Variant) -> Vector2:
+	if raw is Array and (raw as Array).size() >= 2:
+		var arr: Array = raw as Array
+		return Vector2(float(arr[0]), float(arr[1]))
+	return Vector2.ZERO
+
+
+static func _load_surv_rig_meta() -> Dictionary:
+	if not _surv_rig_meta_cache.is_empty():
+		return _surv_rig_meta_cache
+	if not FileAccess.file_exists(SURVIVOR_RIG_META_PATH):
+		return {}
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(SURVIVOR_RIG_META_PATH))
+	if parsed is Dictionary:
+		_surv_rig_meta_cache = parsed as Dictionary
+	return _surv_rig_meta_cache
+
+
+static func _load_surv_tex(path: String) -> Texture2D:
+	if _surv_tex_cache.has(path):
+		return _surv_tex_cache[path] as Texture2D
+	var tex: Texture2D = null
+	if ResourceLoader.exists(path):
+		var res: Resource = ResourceLoader.load(path)
+		if res is Texture2D:
+			tex = res as Texture2D
+	if tex == null and FileAccess.file_exists(path):
+		var img: Image = Image.load_from_file(ProjectSettings.globalize_path(path))
+		if img != null and not img.is_empty():
+			tex = ImageTexture.create_from_image(img)
+	if tex != null:
+		_surv_tex_cache[path] = tex
+	return tex
 
 
 func _muzzle_fraction(path: String) -> Vector2:

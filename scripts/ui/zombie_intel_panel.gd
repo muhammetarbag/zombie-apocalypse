@@ -38,6 +38,8 @@ const THREAT_COLORS: Dictionary = {
 	"brute": Color(1.00, 0.47, 0.22, 1.0),
 	"spitter": Color(1.00, 0.47, 0.22, 1.0),
 	"bloater": Color(0.98, 0.26, 0.26, 1.0),
+	"boss": Color(0.96, 0.16, 0.16, 1.0),
+	"acid_titan": Color(0.44, 0.96, 0.26, 1.0),
 }
 
 var _zombie_type: String = ""
