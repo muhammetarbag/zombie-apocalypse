@@ -92,6 +92,7 @@ var ally_loadouts: Dictionary = {"dax": "smg", "mia": "rifle"}
 var ally_priorities: Dictionary = {"dax": "closest", "mia": "strongest"}
 var traps_owned: Dictionary = {"landmine": 0, "spike_strip": 0}
 var unlocked_achievements: Array[String] = []
+var claimed_achievements: Array[String] = []
 var total_bosses_killed: int = 0
 var total_crates_opened: int = 0
 var best_headshot_combo: int = 0
@@ -136,6 +137,7 @@ func reset_new_game() -> void:
 	ally_priorities = {"dax": "closest", "mia": "strongest"}
 	traps_owned = {"landmine": 0, "spike_strip": 0}
 	unlocked_achievements.clear()
+	claimed_achievements.clear()
 	total_bosses_killed = 0
 	total_crates_opened = 0
 	best_headshot_combo = 0
@@ -694,17 +696,41 @@ func has_achievement(ach_id: String) -> bool:
 	return unlocked_achievements.has(ach_id)
 
 
+func is_achievement_claimed(ach_id: String) -> bool:
+	return claimed_achievements.has(ach_id)
+
+
+func get_unclaimed_achievement_count() -> int:
+	var count: int = 0
+	for ach_id in unlocked_achievements:
+		if not claimed_achievements.has(ach_id):
+			count += 1
+	return count
+
+
 func unlock_achievement(ach_id: String) -> bool:
 	if not GameData.ACHIEVEMENTS.has(ach_id) or unlocked_achievements.has(ach_id):
 		return false
 	unlocked_achievements.append(ach_id)
 	var reward: int = int((GameData.ACHIEVEMENTS[ach_id] as Dictionary).get("reward", 0))
-	if reward > 0:
-		scrap += reward
-		total_scrap_earned += reward
 	achievement_unlocked.emit(ach_id, reward)
 	state_changed.emit()
 	return true
+
+
+func claim_achievement(ach_id: String) -> int:
+	if not GameData.ACHIEVEMENTS.has(ach_id):
+		return 0
+	if not unlocked_achievements.has(ach_id) or claimed_achievements.has(ach_id):
+		return 0
+	claimed_achievements.append(ach_id)
+	var reward: int = int((GameData.ACHIEVEMENTS[ach_id] as Dictionary).get("reward", 0))
+	if reward > 0:
+		scrap += reward
+		total_scrap_earned += reward
+	save_game()
+	state_changed.emit()
+	return reward
 
 
 func check_achievements() -> void:
@@ -864,6 +890,7 @@ func save_game(custom_path: String = "") -> bool:
 		"ally_priorities": ally_priorities,
 		"traps_owned": traps_owned,
 		"unlocked_achievements": unlocked_achievements,
+		"claimed_achievements": claimed_achievements,
 		"total_bosses_killed": total_bosses_killed,
 		"total_crates_opened": total_crates_opened,
 		"best_headshot_combo": best_headshot_combo,
@@ -928,6 +955,10 @@ func load_game(custom_path: String = "") -> bool:
 		for k in GameData.TRAP_ORDER:
 			traps_owned[k] = maxi(0, int((raw_traps as Dictionary).get(k, 0)))
 	unlocked_achievements = _to_string_array(data.get("unlocked_achievements", []))
+	if data.has("claimed_achievements"):
+		claimed_achievements = _to_string_array(data.get("claimed_achievements", []))
+	else:
+		claimed_achievements = unlocked_achievements.duplicate()
 	total_bosses_killed = maxi(0, int(data.get("total_bosses_killed", 0)))
 	total_crates_opened = maxi(0, int(data.get("total_crates_opened", 0)))
 	best_headshot_combo = maxi(0, int(data.get("best_headshot_combo", 0)))

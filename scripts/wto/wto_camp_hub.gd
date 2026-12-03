@@ -605,6 +605,7 @@ func _build_barricade_plate(parent: Control) -> void:
 
 
 func _build_tabs(parent: Control) -> void:
+	var unclaimed: int = GameState.get_unclaimed_achievement_count()
 	var ach_count: String = "%s %d/%d" % [
 		Loc.t("ach.tab"), GameState.unlocked_achievements.size(), GameData.ACHIEVEMENT_ORDER.size()
 	]
@@ -620,11 +621,31 @@ func _build_tabs(parent: Control) -> void:
 		var spec: Dictionary = specs[index]
 		var panel_id: String = String(spec.get("id", ""))
 		var active: bool = _panel == panel_id
-		var button := _button(parent, Rect2(start_x + float(index) * (TAB_WIDTH + TAB_GAP),
-			28.0, TAB_WIDTH, TAB_HEIGHT), String(spec.get("text", "")),
-			"tab_active" if active else "tab", _on_tab_pressed.bind(panel_id), 13)
+		var tab_x: float = start_x + float(index) * (TAB_WIDTH + TAB_GAP)
+		var kind: String = "tab_active" if active else ("gold" if (panel_id == "achievements" and unclaimed > 0) else "tab")
+		var button := _button(parent, Rect2(tab_x, 28.0, TAB_WIDTH, TAB_HEIGHT),
+			String(spec.get("text", "")), kind, _on_tab_pressed.bind(panel_id), 13)
 		button.name = "Tab_" + panel_id
 		_tab_buttons[panel_id] = button
+
+		if panel_id == "achievements" and unclaimed > 0:
+			var pill := Label.new()
+			pill.name = "AchNotifBadge"
+			pill.text = str(unclaimed)
+			pill.position = Vector2(tab_x + TAB_WIDTH - 22.0, 15.0)
+			pill.size = Vector2(30.0, 26.0)
+			pill.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			pill.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			pill.add_theme_font_size_override("font_size", 14)
+			pill.add_theme_color_override("font_color", Color(1.0, 0.96, 0.88))
+			var pill_style := StyleBoxFlat.new()
+			pill_style.bg_color = Color(0.84, 0.14, 0.11, 1.0)
+			pill_style.border_color = GOLD
+			pill_style.set_border_width_all(2)
+			pill_style.set_corner_radius_all(12)
+			pill.add_theme_stylebox_override("normal", pill_style)
+			pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			parent.add_child(pill)
 
 
 func _build_top_right(parent: Control) -> void:
@@ -1374,18 +1395,25 @@ func _pipe_anchor(from: Vector2, to: Vector2) -> Vector2:
 func _build_achievements_panel() -> void:
 	_build_panel_header("ach.title", "FIELD MEDALS & ACHIEVEMENTS", "SAHA MADALYALARI VE BAŞARIMLAR")
 	_place_close_button()
-	var count_lbl := _label(_panel_root, Rect2(1480.0, 14.0, 300.0, 28.0),
-		"%d / %d %s" % [
-			GameState.unlocked_achievements.size(),
-			GameData.ACHIEVEMENT_ORDER.size(),
-			Loc.t("ach.done"),
-		], 13, GOLD)
+	var unclaimed: int = GameState.get_unclaimed_achievement_count()
+	var header_txt: String = "%d %s  ·  %d / %d" % [
+		unclaimed, Loc.t("ach.ready"),
+		GameState.claimed_achievements.size(), GameData.ACHIEVEMENT_ORDER.size(),
+	] if unclaimed > 0 else "%d / %d %s" % [
+		GameState.claimed_achievements.size(),
+		GameData.ACHIEVEMENT_ORDER.size(),
+		Loc.t("ach.claimed"),
+	]
+	var count_lbl := _label(_panel_root, Rect2(1320.0, 14.0, 460.0, 28.0),
+		header_txt, 13, GOLD if unclaimed > 0 else GOOD)
 	count_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 
 	for index in GameData.ACHIEVEMENT_ORDER.size():
 		var ach_id: String = GameData.ACHIEVEMENT_ORDER[index]
 		var info: Dictionary = GameData.ACHIEVEMENTS.get(ach_id, {})
 		var unlocked: bool = GameState.has_achievement(ach_id)
+		var claimed: bool = GameState.is_achievement_claimed(ach_id)
+		var claimable: bool = unlocked and not claimed
 		var col: int = index % 2
 		var row: int = int(index / 2)
 		var rect := Rect2(24.0 + float(col) * 922.0, 74.0 + float(row) * 132.0, 898.0, 120.0)
@@ -1394,15 +1422,15 @@ func _build_achievements_panel() -> void:
 		card.name = "Ach_" + ach_id
 		card.position = rect.position
 		card.size = rect.size
-		card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		card.mouse_filter = Control.MOUSE_FILTER_PASS
 		_panel_root.add_child(card)
 
 		var plate := Plate.new()
 		plate.position = Vector2.ZERO
 		plate.size = rect.size
-		plate.fill = Color(0.14, 0.12, 0.06, 0.98) if unlocked else IRON
-		plate.edge = GOLD if unlocked else IRON_EDGE
-		plate.edge_width = 2.5 if unlocked else 1.5
+		plate.fill = Color(0.18, 0.14, 0.05, 0.98) if claimable else (Color(0.09, 0.12, 0.08, 0.98) if claimed else IRON)
+		plate.edge = GOLD if claimable else (GOOD if claimed else IRON_EDGE)
+		plate.edge_width = 2.8 if claimable else (2.0 if claimed else 1.5)
 		plate.seeds = 1500 + index * 37
 		plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		card.add_child(plate)
@@ -1410,43 +1438,53 @@ func _build_achievements_panel() -> void:
 		var badge_plate := Plate.new()
 		badge_plate.position = Vector2(18.0, 26.0)
 		badge_plate.size = Vector2(58.0, 68.0)
-		badge_plate.fill = Color(0.28, 0.21, 0.05, 0.98) if unlocked else Color(0.09, 0.085, 0.082, 0.98)
-		badge_plate.edge = GOLD if unlocked else IRON_EDGE
+		badge_plate.fill = Color(0.76, 0.14, 0.10, 0.98) if claimable else (Color(0.12, 0.24, 0.11, 0.98) if claimed else Color(0.09, 0.085, 0.082, 0.98))
+		badge_plate.edge = GOLD if claimable else (GOOD if claimed else IRON_EDGE)
 		badge_plate.edge_width = 2.0
 		badge_plate.seeds = 1700 + index * 19
 		badge_plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		card.add_child(badge_plate)
 
-		var badge_lbl := _label(card, Rect2(18.0, 26.0, 58.0, 68.0),
-			"OK" if unlocked else ("%02d" % [index + 1]), 20, GOLD if unlocked else LOCKED_TINT)
+		var badge_txt: String = "!" if claimable else ("OK" if claimed else ("%02d" % [index + 1]))
+		var badge_col: Color = GOLD if claimable else (GOOD if claimed else LOCKED_TINT)
+		var badge_lbl := _label(card, Rect2(18.0, 26.0, 58.0, 68.0), badge_txt, 22 if claimable else 20, badge_col)
 		badge_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		badge_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 
 		var title := _label(card, Rect2(92.0, 16.0, 560.0, 26.0),
 			Loc.t(String(info.get("name_key", ach_id))).to_upper(), 16,
-			GOLD if unlocked else BONE)
+			GOLD if claimable else (GOOD if claimed else BONE))
 		title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 
-		var desc := _label(card, Rect2(92.0, 44.0, 580.0, 38.0),
+		var desc := _label(card, Rect2(92.0, 44.0, 560.0, 38.0),
 			Loc.t(String(info.get("desc_key", ""))), 11, BONE if unlocked else BONE_DIM)
 		desc.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 		desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
 		var prog_text: String = _achievement_progress_text(ach_id)
 		var prog := _label(card, Rect2(92.0, 86.0, 440.0, 20.0), prog_text, 10,
-			GOOD if unlocked else GOLD_DIM)
+			GOLD if claimable else (GOOD if claimed else GOLD_DIM))
 		prog.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 
 		var reward_val: int = int(info.get("reward", 0))
-		var status_text: String = Loc.t("ach.done") if unlocked else Loc.t("ach.locked")
-		var status_lbl := _label(card, Rect2(688.0, 18.0, 192.0, 24.0), status_text, 12,
-			GOOD if unlocked else LOCKED_TINT)
-		status_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		if claimable:
+			var ready_lbl := _label(card, Rect2(666.0, 14.0, 214.0, 22.0),
+				Loc.t("ach.ready"), 11, GOLD)
+			ready_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			var claim_btn := _button(card, Rect2(666.0, 42.0, 214.0, 56.0),
+				Loc.t("ach.claim", [reward_val]), "gold",
+				_on_claim_achievement_pressed.bind(ach_id), 14)
+			claim_btn.name = "ClaimAch_" + ach_id
+		else:
+			var status_text: String = Loc.t("ach.claimed") if claimed else Loc.t("ach.locked")
+			var status_lbl := _label(card, Rect2(688.0, 18.0, 192.0, 24.0), status_text, 12,
+				GOOD if claimed else LOCKED_TINT)
+			status_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 
-		var reward_lbl := _label(card, Rect2(688.0, 50.0, 192.0, 32.0),
-			"+%d %s" % [reward_val, Loc.t("hud.scrap").to_upper()], 15,
-			GOLD if unlocked else GOLD_DIM)
-		reward_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+			var reward_lbl := _label(card, Rect2(688.0, 50.0, 192.0, 32.0),
+				"+%d %s" % [reward_val, Loc.t("hud.scrap").to_upper()], 15,
+				GOOD if claimed else GOLD_DIM)
+			reward_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 
 
 func _achievement_progress_text(ach_id: String) -> String:
@@ -1603,6 +1641,12 @@ func _on_assign_ally_weapon_pressed() -> void:
 func _on_ally_priority_pressed(prio: String) -> void:
 	_play_click()
 	if _survivor != "rex" and GameState.set_ally_priority(_survivor, prio):
+		_rebuild()
+
+
+func _on_claim_achievement_pressed(ach_id: String) -> void:
+	_play_click()
+	if GameState.claim_achievement(ach_id) > 0:
 		_rebuild()
 
 

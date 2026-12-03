@@ -1199,10 +1199,11 @@ func _verify_wto_p2() -> void:
 			bt4.call("start_night", 6)
 			var traps_arr: Array = bt4.get("_traps")
 			_check(traps_arr.size() == 2, "wto-p4: battle deploys landmine + spike_strip")
-			# Test achievement unlock + reward scrap
+			# Test achievement unlock (pending claim) + manual claim flow
 			var scrap_before_ach: int = int(gs.get("scrap"))
 			_check(bool(gs.call("unlock_achievement", "first_blood")), "wto-p4: unlock first_blood achievement")
-			_check(int(gs.get("scrap")) == scrap_before_ach + 15, "wto-p4: achievement grants scrap reward")
+			_check(int(gs.get("scrap")) == scrap_before_ach, "wto-p4: unlocking achievement does NOT auto-grant scrap")
+			_check(int(gs.call("get_unclaimed_achievement_count")) == 1, "wto-p4: unclaimed count increments to 1")
 			# Test dynamic battle/boss music hooks without errors
 			var am: Node = root.get_node_or_null("AudioManager")
 			if am != null:
@@ -1213,15 +1214,23 @@ func _verify_wto_p2() -> void:
 			bt4.queue_free()
 			await process_frame
 
-		# Verify Camp Hub opens Medals panel cleanly
+		# Verify Camp Hub shows unclaimed notification badge and Claim button cleanly
 		var hub_p4_s := _load_script("res://scripts/wto/wto_camp_hub.gd")
 		if hub_p4_s != null:
 			var hub4: Control = hub_p4_s.new() as Control
 			root.add_child(hub4)
 			await process_frame
+			var badge_node: Label = hub4.find_child("AchNotifBadge", true, false) as Label
+			_check(badge_node != null and badge_node.text == "1", "wto-p4: CampHub displays unclaimed notification badge '1'")
 			hub4.call("open_panel", "achievements")
 			await process_frame
 			_check(String(hub4.call("get_active_panel")) == "achievements", "wto-p4: CampHub opens achievements panel")
+			_check(hub4.find_child("ClaimAch_first_blood", true, false) != null, "wto-p4: CampHub mounts Claim button for unclaimed medal")
+			var scrap_pre_claim: int = int(gs.get("scrap"))
+			_check(int(gs.call("claim_achievement", "first_blood")) == 15, "wto-p4: manual claim returns +15 scrap reward")
+			_check(int(gs.get("scrap")) == scrap_pre_claim + 15, "wto-p4: manual claim adds scrap")
+			_check(int(gs.call("claim_achievement", "first_blood")) == 0, "wto-p4: second claim returns 0 (no double-claim)")
+			_check(int(gs.call("get_unclaimed_achievement_count")) == 0, "wto-p4: unclaimed count drops to 0 after claim")
 			_check(hub4.find_child("BiomeCycleButton", true, false) != null, "wto-p4: CampHub mounts BiomeCycleButton")
 			_check(hub4.find_child("Trap_landmine", true, false) != null, "wto-p4: CampHub mounts Trap_landmine button")
 			root.remove_child(hub4)
