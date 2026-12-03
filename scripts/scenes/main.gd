@@ -56,6 +56,7 @@ func show_title() -> void:
 func _show_title() -> void:
 	_view = "title"
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+	_call_audio("stop_battle_music")
 	_call_audio("start_menu_music")
 	_clear_screen()
 	var screen := _new_screen(TITLE_BG_JPG)
@@ -66,12 +67,15 @@ func _show_title() -> void:
 	_subheading(column, Loc.t("title.tagline"), 13, TEXT_DIM)
 	_spacer(column, 6)
 	_decor_rule(column, ACCENT)
-	_spacer(column, 16)
+	_spacer(column, 12)
 
 	var status := _status_line()
 	if not status.is_empty():
 		_subheading(column, status, 12, COLD)
-	_spacer(column, 18)
+	_spacer(column, 10)
+
+	_build_difficulty_selector(column)
+	_spacer(column, 12)
 
 	_menu_button(column, Loc.t("menu.new_game"), _start_new_game, true)
 	var continue_button := _menu_button(column, Loc.t("menu.continue"), _continue_game, false)
@@ -82,6 +86,53 @@ func _show_title() -> void:
 	_subheading(column, Loc.t("hud.controls"), 10, TEXT_DIM)
 
 
+func _build_difficulty_selector(column: VBoxContainer) -> void:
+	var caption := Label.new()
+	caption.text = Loc.t("diff.label")
+	caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	caption.add_theme_font_size_override("font_size", 11)
+	caption.add_theme_color_override("font_color", TEXT_DIM)
+	column.add_child(caption)
+
+	var row := HBoxContainer.new()
+	row.name = "DifficultyRow"
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 8)
+	column.add_child(row)
+
+	for diff_id in GameData.DIFFICULTY_ORDER:
+		var info: Dictionary = GameData.DIFFICULTIES[diff_id]
+		var active: bool = GameState.difficulty == diff_id
+		var btn := Button.new()
+		btn.name = "Diff_" + diff_id
+		btn.text = Loc.t(String(info["name_key"]))
+		btn.custom_minimum_size = Vector2(108.0, 36.0)
+		btn.focus_mode = Control.FOCUS_NONE
+		btn.add_theme_font_size_override("font_size", 13)
+		btn.add_theme_color_override("font_color", ACCENT if active else TEXT_MAIN)
+		btn.add_theme_color_override("font_hover_color", ACCENT)
+		btn.add_theme_color_override("font_pressed_color", ACCENT)
+		btn.add_theme_stylebox_override("normal", _flag_style(active, false))
+		btn.add_theme_stylebox_override("hover", _flag_style(active, true))
+		btn.add_theme_stylebox_override("pressed", _flag_style(active, true))
+		btn.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+		btn.pressed.connect(_set_difficulty.bind(diff_id))
+		row.add_child(btn)
+
+	var active_info: Dictionary = GameState.get_difficulty_data()
+	var desc := _subheading(column, Loc.t(String(active_info.get("desc_key", "diff.normal.desc"))),
+		11, ACCENT if GameState.difficulty != "normal" else TEXT_DIM)
+	desc.name = "DifficultyDesc"
+
+
+func _set_difficulty(diff_id: String) -> void:
+	_play_click()
+	if GameState.difficulty == diff_id:
+		return
+	GameState.set_difficulty(diff_id)
+	_queue_view_refresh()
+
+
 func show_workshop() -> void:
 	_show_workshop()
 
@@ -89,6 +140,7 @@ func show_workshop() -> void:
 func _show_workshop() -> void:
 	_view = "workshop"
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+	_call_audio("stop_battle_music")
 	_call_audio("start_menu_music")
 	_clear_screen()
 	var hub := WtoCampHub.new()
@@ -149,6 +201,7 @@ func _show_victory(kills: int, headshots: int, scrap_earned: int,
 	_view_scrap = scrap_earned
 	_view_last_stand = show_last_stand
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+	_call_audio("stop_battle_music")
 	_call_audio("start_menu_music")
 	_clear_screen()
 	var screen := _new_screen(TITLE_BG_JPG)
@@ -180,6 +233,7 @@ func _start_endless() -> void:
 func _show_game_over() -> void:
 	_view = "gameover"
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+	_call_audio("stop_battle_music")
 	_call_audio("start_menu_music")
 	_clear_screen()
 	var screen := _new_screen(TITLE_BG_JPG)

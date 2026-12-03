@@ -5,6 +5,7 @@ extends Node
 ## name stays the only global handle (Godot 4 autoload contract).
 
 signal state_changed()
+signal achievement_unlocked(ach_id: String, reward_scrap: int)
 
 const DEFAULT_SAVE_PATH := "user://save_zombie_apocalypse.json"
 const SAVE_VERSION := 1
@@ -84,6 +85,18 @@ var total_explosive_procs: int = 0
 var total_scrap_earned: int = 0
 var tree_spent_scrap: int = 0
 
+# --- Phase 4 progression state: difficulty, squad loadout/priority, traps, biomes, achievements ---
+var difficulty: String = "normal"
+var selected_biome: String = "auto"
+var ally_loadouts: Dictionary = {"dax": "smg", "mia": "rifle"}
+var ally_priorities: Dictionary = {"dax": "closest", "mia": "strongest"}
+var traps_owned: Dictionary = {"landmine": 0, "spike_strip": 0}
+var unlocked_achievements: Array[String] = []
+var total_bosses_killed: int = 0
+var total_crates_opened: int = 0
+var best_headshot_combo: int = 0
+var flawless_nights: int = 0
+
 var _night_snapshot: Dictionary = {}
 
 
@@ -118,6 +131,15 @@ func reset_new_game() -> void:
 	total_explosive_procs = 0
 	total_scrap_earned = 0
 	tree_spent_scrap = 0
+	selected_biome = "auto"
+	ally_loadouts = {"dax": "smg", "mia": "rifle"}
+	ally_priorities = {"dax": "closest", "mia": "strongest"}
+	traps_owned = {"landmine": 0, "spike_strip": 0}
+	unlocked_achievements.clear()
+	total_bosses_killed = 0
+	total_crates_opened = 0
+	best_headshot_combo = 0
+	flawless_nights = 0
 	for weapon_id in GameData.WEAPON_ORDER:
 		var key: String = String(weapon_id)
 		weapon_levels[key] = WEAPON_LEVEL_MIN
@@ -336,6 +358,7 @@ func buy_tree_node(node_id: String) -> bool:
 	elif node_id == "recruit_dax" or node_id == "recruit_mia":
 		_add_tree_survivor(node_id)
 	state_changed.emit()
+	check_achievements()
 	return true
 
 
@@ -475,6 +498,7 @@ func buy_weapon(weapon_id: String) -> bool:
 	if reserve <= 0:
 		weapon_reserve[weapon_id] = int(stats.get("start_reserve", 0))
 	state_changed.emit()
+	check_achievements()
 	return true
 
 
@@ -547,6 +571,7 @@ func repair_barricade(amount: float, scrap_cost: int) -> bool:
 	scrap -= cost
 	barricade_hp = minf(barricade_max_hp, barricade_hp + amount)
 	state_changed.emit()
+	check_achievements()
 	return true
 
 
@@ -563,7 +588,146 @@ func upgrade_barricade() -> bool:
 	barricade_max_hp = get_barricade_max_hp()
 	barricade_hp = barricade_max_hp
 	state_changed.emit()
+	check_achievements()
 	return true
+
+
+# ----------------------------------------- Phase 4: Difficulty, Squad, Traps, Biomes, Achievements
+
+func set_difficulty(diff: String) -> void:
+	var key: String = diff.strip_edges().to_lower()
+	if not GameData.DIFFICULTIES.has(key):
+		key = "normal"
+	difficulty = key
+	state_changed.emit()
+
+
+func get_difficulty_data() -> Dictionary:
+	return GameData.DIFFICULTIES.get(difficulty, GameData.DIFFICULTIES["normal"]) as Dictionary
+
+
+func set_selected_biome(biome_id: String) -> void:
+	var key: String = biome_id.strip_edges().to_lower()
+	if key != "auto" and not GameData.BIOMES.has(key):
+		key = "auto"
+	selected_biome = key
+	state_changed.emit()
+
+
+func get_active_biome_id() -> String:
+	if selected_biome != "auto" and GameData.BIOMES.has(selected_biome):
+		return selected_biome
+	return GameData.get_biome_for_day(day)
+
+
+func get_ally_weapon(survivor_id: String) -> String:
+	var key: String = survivor_id.strip_edges().to_lower()
+	var fallback: String = "smg" if key == "dax" else "rifle"
+	var chosen: String = String(ally_loadouts.get(key, fallback))
+	if not GameData.WEAPONS.has(chosen):
+		return fallback
+	return chosen
+
+
+func set_ally_weapon(survivor_id: String, weapon_id: String) -> bool:
+	var key: String = survivor_id.strip_edges().to_lower()
+	if key != "dax" and key != "mia":
+		return false
+	if not GameData.WEAPONS.has(weapon_id) or not unlocked_weapons.has(weapon_id):
+		return false
+	ally_loadouts[key] = weapon_id
+	state_changed.emit()
+	return true
+
+
+func get_ally_priority(survivor_id: String) -> String:
+	var key: String = survivor_id.strip_edges().to_lower()
+	var fallback: String = "closest" if key == "dax" else "strongest"
+	var prio: String = String(ally_priorities.get(key, fallback))
+	if prio != "closest" and prio != "strongest" and prio != "fastest":
+		return fallback
+	return prio
+
+
+func set_ally_priority(survivor_id: String, prio: String) -> bool:
+	var key: String = survivor_id.strip_edges().to_lower()
+	var p: String = prio.strip_edges().to_lower()
+	if (key != "dax" and key != "mia") or (p != "closest" and p != "strongest" and p != "fastest"):
+		return false
+	ally_priorities[key] = p
+	state_changed.emit()
+	return true
+
+
+func get_trap_count(trap_id: String) -> int:
+	if not GameData.TRAPS.has(trap_id):
+		return 0
+	var max_n: int = int((GameData.TRAPS[trap_id] as Dictionary).get("max_owned", 4))
+	return clampi(int(traps_owned.get(trap_id, 0)), 0, max_n)
+
+
+func buy_trap(trap_id: String) -> bool:
+	if not GameData.TRAPS.has(trap_id):
+		return false
+	var data: Dictionary = GameData.TRAPS[trap_id]
+	var cur: int = get_trap_count(trap_id)
+	var max_n: int = int(data.get("max_owned", 4))
+	var cost: int = int(data.get("cost", 25))
+	if cur >= max_n or scrap < cost:
+		return false
+	scrap -= cost
+	traps_owned[trap_id] = cur + 1
+	state_changed.emit()
+	return true
+
+
+func consume_trap(trap_id: String) -> bool:
+	var cur: int = get_trap_count(trap_id)
+	if cur <= 0:
+		return false
+	traps_owned[trap_id] = cur - 1
+	state_changed.emit()
+	return true
+
+
+func has_achievement(ach_id: String) -> bool:
+	return unlocked_achievements.has(ach_id)
+
+
+func unlock_achievement(ach_id: String) -> bool:
+	if not GameData.ACHIEVEMENTS.has(ach_id) or unlocked_achievements.has(ach_id):
+		return false
+	unlocked_achievements.append(ach_id)
+	var reward: int = int((GameData.ACHIEVEMENTS[ach_id] as Dictionary).get("reward", 0))
+	if reward > 0:
+		scrap += reward
+		total_scrap_earned += reward
+	achievement_unlocked.emit(ach_id, reward)
+	state_changed.emit()
+	return true
+
+
+func check_achievements() -> void:
+	if total_kills >= 1:
+		unlock_achievement("first_blood")
+	if total_headshots >= 25:
+		unlock_achievement("sharpshooter_25")
+	if total_headshots >= 100:
+		unlock_achievement("sharpshooter_100")
+	if best_headshot_combo >= 10:
+		unlock_achievement("combo_king")
+	if flawless_nights >= 1:
+		unlock_achievement("flawless_night")
+	if total_bosses_killed >= 1:
+		unlock_achievement("boss_slayer")
+	if total_crates_opened >= 5:
+		unlock_achievement("crate_hunter")
+	if barricade_tier >= GameData.BARRICADE_TIERS.size() - 1:
+		unlock_achievement("fortress_max")
+	if has_survivor("dax") and has_survivor("mia"):
+		unlock_achievement("full_squad")
+	if unlocked_weapons.size() >= 5:
+		unlock_achievement("arsenal_master")
 
 
 func recruit_ally(ally_name: String = "") -> bool:
@@ -694,6 +858,16 @@ func save_game(custom_path: String = "") -> bool:
 		"total_explosive_procs": total_explosive_procs,
 		"total_scrap_earned": total_scrap_earned,
 		"tree_spent_scrap": tree_spent_scrap,
+		"difficulty": difficulty,
+		"selected_biome": selected_biome,
+		"ally_loadouts": ally_loadouts,
+		"ally_priorities": ally_priorities,
+		"traps_owned": traps_owned,
+		"unlocked_achievements": unlocked_achievements,
+		"total_bosses_killed": total_bosses_killed,
+		"total_crates_opened": total_crates_opened,
+		"best_headshot_combo": best_headshot_combo,
+		"flawless_nights": flawless_nights,
 	}
 	file.store_string(JSON.stringify(payload, "\t"))
 	file.close()
@@ -732,6 +906,32 @@ func load_game(custom_path: String = "") -> bool:
 	total_explosive_procs = maxi(0, int(data.get("total_explosive_procs", 0)))
 	total_scrap_earned = maxi(0, int(data.get("total_scrap_earned", 0)))
 	tree_spent_scrap = maxi(0, int(data.get("tree_spent_scrap", 0)))
+	var saved_diff: String = String(data.get("difficulty", "normal"))
+	difficulty = saved_diff if GameData.DIFFICULTIES.has(saved_diff) else "normal"
+	var saved_biome: String = String(data.get("selected_biome", "auto"))
+	selected_biome = saved_biome if (saved_biome == "auto" or GameData.BIOMES.has(saved_biome)) else "auto"
+	var raw_loadouts: Variant = data.get("ally_loadouts", {})
+	ally_loadouts = {"dax": "smg", "mia": "rifle"}
+	if raw_loadouts is Dictionary:
+		for k in ["dax", "mia"]:
+			if (raw_loadouts as Dictionary).has(k):
+				ally_loadouts[k] = String((raw_loadouts as Dictionary)[k])
+	var raw_prios: Variant = data.get("ally_priorities", {})
+	ally_priorities = {"dax": "closest", "mia": "strongest"}
+	if raw_prios is Dictionary:
+		for k in ["dax", "mia"]:
+			if (raw_prios as Dictionary).has(k):
+				ally_priorities[k] = String((raw_prios as Dictionary)[k])
+	var raw_traps: Variant = data.get("traps_owned", {})
+	traps_owned = {"landmine": 0, "spike_strip": 0}
+	if raw_traps is Dictionary:
+		for k in GameData.TRAP_ORDER:
+			traps_owned[k] = maxi(0, int((raw_traps as Dictionary).get(k, 0)))
+	unlocked_achievements = _to_string_array(data.get("unlocked_achievements", []))
+	total_bosses_killed = maxi(0, int(data.get("total_bosses_killed", 0)))
+	total_crates_opened = maxi(0, int(data.get("total_crates_opened", 0)))
+	best_headshot_combo = maxi(0, int(data.get("best_headshot_combo", 0)))
+	flawless_nights = maxi(0, int(data.get("flawless_nights", 0)))
 
 	barricade_tier = clampi(int(data.get("barricade_tier", 0)), 0, _max_tier_index())
 	barricade_max_hp = get_barricade_max_hp()

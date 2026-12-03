@@ -168,6 +168,8 @@ var _shock_flash: float = 0.0
 var _burn_timer: float = 0.0
 var _burn_dps: float = 0.0
 var _burn_tick: float = 0.0
+var _slow_timer: float = 0.0
+var _slow_mult: float = 1.0
 var _hit_react: float = 0.0
 var _head_hit_react: float = 0.0
 var _lunge: float = 0.0
@@ -178,7 +180,8 @@ var _moving: bool = true
 var _time: float = 0.0
 
 
-func setup(p_type: String, p_lane_t: float, p_target_t: float, hp_scale: float = 1.0) -> void:
+func setup(p_type: String, p_lane_t: float, p_target_t: float, hp_scale: float = 1.0,
+		speed_scale: float = 1.0, dmg_scale: float = 1.0) -> void:
 	for child in get_children():
 		remove_child(child)
 		child.queue_free()
@@ -207,8 +210,8 @@ func setup(p_type: String, p_lane_t: float, p_target_t: float, hp_scale: float =
 	stun_timer = 0.0
 	sprite_height = float(HEIGHTS.get(zombie_type, 134.0))
 	hit_radius = float(HIT_RADII.get(zombie_type, 34.0))
-	_speed = float(BASE_SPEEDS.get(zombie_type, 76.0)) * randf_range(0.92, 1.08)
-	_attack_damage = float(stats.get("attack_damage", 12.0))
+	_speed = float(BASE_SPEEDS.get(zombie_type, 76.0)) * randf_range(0.92, 1.08) * maxf(0.4, speed_scale)
+	_attack_damage = float(stats.get("attack_damage", 12.0)) * maxf(0.4, dmg_scale)
 	_attack_interval = maxf(0.25, float(stats.get("attack_interval", 1.1)))
 	_attack_cd = randf_range(0.05, 0.35)
 	_ranged = bool(stats.get("ranged", false))
@@ -222,6 +225,8 @@ func setup(p_type: String, p_lane_t: float, p_target_t: float, hp_scale: float =
 	_burn_timer = 0.0
 	_burn_dps = 0.0
 	_burn_tick = 0.0
+	_slow_timer = 0.0
+	_slow_mult = 1.0
 	_hit_react = 0.0
 	_head_hit_react = 0.0
 	_lunge = 0.0
@@ -450,6 +455,11 @@ func tick_zombie(delta: float) -> void:
 	var dist_barricade: float = IsoMath.dist_to_barricade(position)
 	var stop_dist: float = _ranged_stop_dist if _ranged else (30.0 if is_boss else 14.0)
 
+	if _slow_timer > 0.0:
+		_slow_timer = maxf(0.0, _slow_timer - delta)
+		if _slow_timer <= 0.0:
+			_slow_mult = 1.0
+
 	if dist_barricade > stop_dist:
 		_moving = true
 		var to_target: Vector2 = target_pos - position
@@ -458,11 +468,12 @@ func tick_zombie(delta: float) -> void:
 		var lateral: Vector2 = Vector2(-dir.y, dir.x)
 		var sway_fade: float = clampf((dist_barricade - stop_dist) / 210.0, 0.0, 1.0)
 		var sway_v: float = cos(_time * _sway_speed + _sway_phase) * _sway_amp * sway_fade
-		position += (dir * _speed + lateral * sway_v) * delta
+		var eff_speed: float = _speed * _slow_mult
+		position += (dir * eff_speed + lateral * sway_v * _slow_mult) * delta
 
 		var gait: Dictionary = GAIT_PROFILES.get(zombie_type, GAIT_PROFILES["walker"])
 		var base_spd: float = maxf(1.0, float(BASE_SPEEDS.get(zombie_type, 76.0)))
-		var freq: float = float(gait.get("freq", 5.0)) * (_speed / base_spd)
+		var freq: float = float(gait.get("freq", 5.0)) * (eff_speed / base_spd)
 		_walk_phase += delta * freq
 	else:
 		_moving = false
@@ -680,6 +691,16 @@ func apply_burn(dps: float, duration: float) -> void:
 	_burn_dps = maxf(_burn_dps, dps)
 	_burn_timer = maxf(_burn_timer, duration)
 	queue_redraw()
+
+
+func apply_slow(speed_mult: float, duration: float) -> void:
+	if not is_alive or duration <= 0.0:
+		return
+	var clamped: float = clampf(speed_mult, 0.25, 1.0)
+	if is_boss:
+		clamped = lerpf(clamped, 1.0, 0.45)
+	_slow_mult = minf(_slow_mult, clamped)
+	_slow_timer = maxf(_slow_timer, duration)
 
 
 func _die(was_headshot: bool) -> void:

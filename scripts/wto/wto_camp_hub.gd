@@ -29,6 +29,8 @@ const SETTINGS_PANEL_PATH := "res://scripts/ui/settings_panel.gd"
 const FLAG_TR_PATH := "res://assets/ui/flags/tr.png"
 const FLAG_US_PATH := "res://assets/ui/flags/us.png"
 const SCRAP_ICON_PATH := "res://assets/wto/icon_scrap.png"
+const LANDMINE_ICON_PATH := "res://assets/wto/icon_landmine.png"
+const SPIKES_ICON_PATH := "res://assets/wto/icon_spikes.png"
 const SURVIVOR_SPRITE_PATHS: Dictionary = {
 	"rex": "res://assets/wto/rex_pistol.png",
 	"dax": "res://assets/wto/dax_smg.png",
@@ -55,7 +57,7 @@ const SURVIVOR_ROLE_TR: Dictionary = {
 
 const DESIGN := Vector2(1920.0, 1080.0)
 const PANEL_RECT := Rect2(26.0, 160.0, 1868.0, 760.0)
-const TAB_WIDTH := 220.0
+const TAB_WIDTH := 184.0
 const TAB_HEIGHT := 52.0
 const TAB_GAP := 10.0
 
@@ -64,6 +66,7 @@ const HOTSPOT_RV := Rect2(840.0, 40.0, 580.0, 400.0)
 const HOTSPOT_TENT := Rect2(450.0, 175.0, 420.0, 320.0)
 const HOTSPOT_GENERATOR := Rect2(595.0, 535.0, 280.0, 220.0)
 const HOTSPOT_PANELS: Array[String] = ["survivors", "craft", "upgrades"]
+const PANEL_TABS: Array[String] = ["survivors", "craft", "upgrades", "achievements"]
 
 ## Survivor standing anchors on the vista (feet position) and label straps.
 ## Placed squarely on the open dirt courtyard well behind the wooden fence.
@@ -125,6 +128,9 @@ var _hp_meter: Meter = null
 var _repair_button: Button = null
 var _settings_panel: Control = null
 var _textures: Dictionary = {}
+var _toast_panel: Control = null
+var _toast_label: Label = null
+var _toast_timer: float = 0.0
 
 
 func _ready() -> void:
@@ -141,6 +147,8 @@ func _ready() -> void:
 		Loc.language_changed.connect(_on_language_changed)
 	if not GameState.state_changed.is_connected(_on_state_changed):
 		GameState.state_changed.connect(_on_state_changed)
+	if not GameState.achievement_unlocked.is_connected(_on_achievement_unlocked):
+		GameState.achievement_unlocked.connect(_on_achievement_unlocked)
 	set_process(true)
 
 
@@ -149,6 +157,8 @@ func _exit_tree() -> void:
 		Loc.language_changed.disconnect(_on_language_changed)
 	if GameState.state_changed.is_connected(_on_state_changed):
 		GameState.state_changed.disconnect(_on_state_changed)
+	if GameState.achievement_unlocked.is_connected(_on_achievement_unlocked):
+		GameState.achievement_unlocked.disconnect(_on_achievement_unlocked)
 	if resized.is_connected(_on_resized):
 		resized.disconnect(_on_resized)
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
@@ -156,6 +166,11 @@ func _exit_tree() -> void:
 
 func _process(delta: float) -> void:
 	_elapsed += delta
+	if _toast_timer > 0.0:
+		_toast_timer = maxf(0.0, _toast_timer - delta)
+		if _toast_panel != null and is_instance_valid(_toast_panel):
+			_toast_panel.visible = _toast_timer > 0.0
+			_toast_panel.modulate.a = clampf(_toast_timer / 0.5, 0.0, 1.0)
 	var target: float = 1.0 if _hover_index >= 0 else 0.0
 	_hover_glow = move_toward(_hover_glow, target, delta * 6.0)
 	if _camp_layer != null and is_instance_valid(_camp_layer):
@@ -182,10 +197,10 @@ func _unhandled_input(event: InputEvent) -> void:
 
 # --------------------------------------------------------------- public API
 
-## Opens one of the three station overlays. `""` returns to the camp vista.
+## Opens one of the station overlays. `""` returns to the camp vista.
 func open_panel(panel_name: String) -> void:
 	var normalized: String = panel_name.strip_edges().to_lower()
-	if normalized != "" and not HOTSPOT_PANELS.has(normalized):
+	if normalized != "" and not PANEL_TABS.has(normalized):
 		return
 	if normalized == _panel:
 		return
@@ -284,6 +299,30 @@ func _build_shell() -> void:
 	_overlay_host = _stage_control("OverlayHost")
 	_build_top_bar()
 	_build_bottom_bar()
+	_build_toast_overlay()
+
+
+func _build_toast_overlay() -> void:
+	_toast_panel = Control.new()
+	_toast_panel.name = "AchievementToast"
+	_toast_panel.position = Vector2(610.0, 114.0)
+	_toast_panel.size = Vector2(700.0, 44.0)
+	_toast_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_toast_panel.visible = _toast_timer > 0.0
+	_design.add_child(_toast_panel)
+	var plate := Plate.new()
+	plate.position = Vector2.ZERO
+	plate.size = _toast_panel.size
+	plate.fill = Color(0.16, 0.12, 0.04, 0.96)
+	plate.edge = GOLD
+	plate.edge_width = 2.5
+	plate.seeds = 409
+	plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_toast_panel.add_child(plate)
+	var prev_text := _toast_label.text if (_toast_label != null and is_instance_valid(_toast_label)) else ""
+	_toast_label = _label(_toast_panel, Rect2(14.0, 8.0, 672.0, 28.0), prev_text, 14, GOLD)
+	_toast_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_toast_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 
 
 func _build_panel() -> void:
@@ -315,6 +354,8 @@ func _build_panel() -> void:
 			_build_craft_panel()
 		"upgrades":
 			_build_upgrade_panel()
+		"achievements":
+			_build_achievements_panel()
 		_:
 			pass
 
@@ -564,10 +605,14 @@ func _build_barricade_plate(parent: Control) -> void:
 
 
 func _build_tabs(parent: Control) -> void:
+	var ach_count: String = "%s %d/%d" % [
+		Loc.t("ach.tab"), GameState.unlocked_achievements.size(), GameData.ACHIEVEMENT_ORDER.size()
+	]
 	var specs: Array[Dictionary] = [
 		{"id": "survivors", "text": _loc("camp.tab_survivors", "SURVIVORS", "HAYATTA KALANLAR")},
 		{"id": "craft", "text": _loc("camp.tab_craft", "CRAFT", "ÜRETİM")},
 		{"id": "upgrades", "text": _loc("camp.tab_upgrades", "UPGRADES", "YÜKSELTMELER")},
+		{"id": "achievements", "text": ach_count},
 	]
 	var total: float = float(specs.size()) * TAB_WIDTH + float(specs.size() - 1) * TAB_GAP
 	var start_x: float = (DESIGN.x - total) * 0.5
@@ -577,7 +622,7 @@ func _build_tabs(parent: Control) -> void:
 		var active: bool = _panel == panel_id
 		var button := _button(parent, Rect2(start_x + float(index) * (TAB_WIDTH + TAB_GAP),
 			28.0, TAB_WIDTH, TAB_HEIGHT), String(spec.get("text", "")),
-			"tab_active" if active else "tab", _on_tab_pressed.bind(panel_id), 14)
+			"tab_active" if active else "tab", _on_tab_pressed.bind(panel_id), 13)
 		button.name = "Tab_" + panel_id
 		_tab_buttons[panel_id] = button
 
@@ -637,6 +682,55 @@ func _build_bottom_bar() -> void:
 	var start := _button(_bottom_root, Rect2(740.0, 954.0, 440.0, 88.0),
 		_loc("camp.start", "START", "BAŞLA"), "start", _on_start_pressed, 36)
 	start.name = "StartButton"
+
+	# Left plate: Biome / Zone selector + active Difficulty badge
+	_plate(_bottom_root, Rect2(26.0, 954.0, 678.0, 88.0), 71)
+	var zone_cap := _label(_bottom_root, Rect2(40.0, 962.0, 440.0, 16.0),
+		Loc.t("biome.label"), 10, GOLD_DIM)
+	zone_cap.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	var active_biome_id: String = GameState.get_active_biome_id()
+	var active_biome_data: Dictionary = GameData.BIOMES.get(active_biome_id, {})
+	var biome_name: String = Loc.t(String(active_biome_data.get("name_key", "biome.camp.name")))
+	var biome_btn_text: String = "%s (%s)" % [Loc.t("biome.auto"), biome_name] \
+		if GameState.selected_biome == "auto" else biome_name
+	var biome_btn := _button(_bottom_root, Rect2(38.0, 982.0, 444.0, 48.0),
+		biome_btn_text.to_upper(), "iron", _on_cycle_biome_pressed, 13)
+	biome_btn.name = "BiomeCycleButton"
+
+	var diff_cap := _label(_bottom_root, Rect2(494.0, 962.0, 198.0, 16.0),
+		Loc.t("diff.label"), 10, GOLD_DIM)
+	diff_cap.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var diff_data: Dictionary = GameState.get_difficulty_data()
+	var diff_color: Color = GOOD if GameState.difficulty == "normal" \
+		else (GOLD if GameState.difficulty == "hard" else CRIMSON_BRIGHT)
+	var diff_lbl := _label(_bottom_root, Rect2(494.0, 986.0, 198.0, 40.0),
+		Loc.t(String(diff_data.get("name_key", "diff.normal.name"))).to_upper(), 16, diff_color)
+	diff_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	diff_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+
+	# Right plate: Passive Field Traps (Landmine & Spike Strip)
+	_plate(_bottom_root, Rect2(1216.0, 954.0, 678.0, 88.0), 83)
+	var trap_cap := _label(_bottom_root, Rect2(1230.0, 962.0, 650.0, 16.0),
+		Loc.t("trap.title"), 10, GOLD_DIM)
+	trap_cap.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_build_trap_button(_bottom_root, Rect2(1228.0, 982.0, 322.0, 48.0), "landmine", LANDMINE_ICON_PATH)
+	_build_trap_button(_bottom_root, Rect2(1560.0, 982.0, 322.0, 48.0), "spike_strip", SPIKES_ICON_PATH)
+
+
+func _build_trap_button(parent: Control, rect: Rect2, trap_id: String, icon_path: String) -> void:
+	var info: Dictionary = GameData.TRAPS.get(trap_id, {})
+	var owned: int = GameState.get_trap_count(trap_id)
+	var max_owned: int = int(info.get("max_owned", 3))
+	var cost: int = int(info.get("cost", 25))
+	var can_buy: bool = owned < max_owned and GameState.scrap >= cost
+	var trap_name: String = Loc.t(String(info.get("name_key", trap_id)))
+	var label_text: String = "       %s  %d/%d · %d" % [trap_name, owned, max_owned, cost] \
+		if owned < max_owned else "       %s  %d/%d (MAX)" % [trap_name, owned, max_owned]
+	var btn := _button(parent, rect, label_text, "gold" if can_buy else "iron",
+		_on_buy_trap_pressed.bind(trap_id), 11)
+	btn.name = "Trap_" + trap_id
+	btn.disabled = not can_buy
+	_icon(btn, Rect2(8.0, 7.0, 34.0, 34.0), icon_path)
 
 
 func _night_stamp_text(hostiles: int) -> String:
@@ -835,13 +929,42 @@ func _build_inventory() -> void:
 		slot_two.disabled = true
 
 	_plate(_panel_root, Rect2(456.0, 660.0, 820.0, 72.0), 29)
-	var bonus_caption := _label(_panel_root, Rect2(470.0, 668.0, 300.0, 16.0),
-		_loc("camp.tree_bonus", "TREE BONUS", "AĞAÇ BONUSU"), 10, GOLD_DIM)
-	bonus_caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	var bonus := _label(_panel_root, Rect2(470.0, 686.0, 792.0, 40.0), _modifier_line(mods),
-		11, BONE)
-	bonus.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	bonus.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	if _survivor != "rex" and GameState.has_survivor(_survivor):
+		var ally_cap := _label(_panel_root, Rect2(470.0, 666.0, 792.0, 16.0),
+			"%s · %s: %s" % [
+				Loc.t("squad.loadout"),
+				_survivor.to_upper(),
+				_weapon_name(GameState.get_ally_weapon(_survivor)).to_upper(),
+			], 10, GOLD)
+		ally_cap.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+
+		var assigned_wpn: String = GameState.get_ally_weapon(_survivor)
+		var can_assign: bool = GameState.unlocked_weapons.has(_weapon) and assigned_wpn != _weapon
+		var assign_text: String = Loc.t("squad.assigned") if assigned_wpn == _weapon \
+			else Loc.t("squad.assign_weapon")
+		var assign_btn := _button(_panel_root, Rect2(470.0, 686.0, 286.0, 38.0),
+			assign_text, "gold" if can_assign else "iron",
+			_on_assign_ally_weapon_pressed, 11)
+		assign_btn.name = "AssignAllyWeaponButton"
+		assign_btn.disabled = not can_assign
+
+		var cur_prio: String = GameState.get_ally_priority(_survivor)
+		var prios: Array[String] = ["closest", "strongest", "fastest"]
+		for p_idx in prios.size():
+			var pid: String = prios[p_idx]
+			var active_p: bool = cur_prio == pid
+			var pbtn := _button(_panel_root, Rect2(772.0 + float(p_idx) * 164.0, 686.0, 156.0, 38.0),
+				Loc.t("squad.prio." + pid), "tab_active" if active_p else "iron",
+				_on_ally_priority_pressed.bind(pid), 11)
+			pbtn.name = "AllyPrio_" + pid
+	else:
+		var bonus_caption := _label(_panel_root, Rect2(470.0, 668.0, 300.0, 16.0),
+			_loc("camp.tree_bonus", "TREE BONUS", "AĞAÇ BONUSU"), 10, GOLD_DIM)
+		bonus_caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		var bonus := _label(_panel_root, Rect2(470.0, 686.0, 792.0, 40.0), _modifier_line(mods),
+			11, BONE)
+		bonus.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		bonus.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
 
 func _build_service_record() -> void:
@@ -1248,6 +1371,101 @@ func _pipe_anchor(from: Vector2, to: Vector2) -> Vector2:
 	return Vector2(from.x, from.y + dir_y * icon_half)
 
 
+func _build_achievements_panel() -> void:
+	_build_panel_header("ach.title", "FIELD MEDALS & ACHIEVEMENTS", "SAHA MADALYALARI VE BAŞARIMLAR")
+	_place_close_button()
+	var count_lbl := _label(_panel_root, Rect2(1480.0, 14.0, 300.0, 28.0),
+		"%d / %d %s" % [
+			GameState.unlocked_achievements.size(),
+			GameData.ACHIEVEMENT_ORDER.size(),
+			Loc.t("ach.done"),
+		], 13, GOLD)
+	count_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+
+	for index in GameData.ACHIEVEMENT_ORDER.size():
+		var ach_id: String = GameData.ACHIEVEMENT_ORDER[index]
+		var info: Dictionary = GameData.ACHIEVEMENTS.get(ach_id, {})
+		var unlocked: bool = GameState.has_achievement(ach_id)
+		var col: int = index % 2
+		var row: int = int(index / 2)
+		var rect := Rect2(24.0 + float(col) * 922.0, 74.0 + float(row) * 132.0, 898.0, 120.0)
+
+		var card := Control.new()
+		card.name = "Ach_" + ach_id
+		card.position = rect.position
+		card.size = rect.size
+		card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_panel_root.add_child(card)
+
+		var plate := Plate.new()
+		plate.position = Vector2.ZERO
+		plate.size = rect.size
+		plate.fill = Color(0.14, 0.12, 0.06, 0.98) if unlocked else IRON
+		plate.edge = GOLD if unlocked else IRON_EDGE
+		plate.edge_width = 2.5 if unlocked else 1.5
+		plate.seeds = 1500 + index * 37
+		plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		card.add_child(plate)
+
+		var badge_lbl := _label(card, Rect2(16.0, 18.0, 68.0, 84.0),
+			"★" if unlocked else "◇", 38, GOLD if unlocked else LOCKED_TINT)
+		badge_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		badge_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+
+		var title := _label(card, Rect2(92.0, 16.0, 560.0, 26.0),
+			Loc.t(String(info.get("name_key", ach_id))).to_upper(), 16,
+			GOLD if unlocked else BONE)
+		title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+
+		var desc := _label(card, Rect2(92.0, 44.0, 580.0, 38.0),
+			Loc.t(String(info.get("desc_key", ""))), 11, BONE if unlocked else BONE_DIM)
+		desc.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+
+		var prog_text: String = _achievement_progress_text(ach_id)
+		var prog := _label(card, Rect2(92.0, 86.0, 440.0, 20.0), prog_text, 10,
+			GOOD if unlocked else GOLD_DIM)
+		prog.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+
+		var reward_val: int = int(info.get("reward", 0))
+		var status_text: String = Loc.t("ach.done") if unlocked else Loc.t("ach.locked")
+		var status_lbl := _label(card, Rect2(688.0, 18.0, 192.0, 24.0), status_text, 12,
+			GOOD if unlocked else LOCKED_TINT)
+		status_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+
+		var reward_lbl := _label(card, Rect2(688.0, 50.0, 192.0, 32.0),
+			"+%d %s" % [reward_val, Loc.t("hud.scrap").to_upper()], 15,
+			GOLD if unlocked else GOLD_DIM)
+		reward_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+
+
+func _achievement_progress_text(ach_id: String) -> String:
+	match ach_id:
+		"first_blood":
+			return "%d / 1" % mini(1, GameState.total_kills)
+		"sharpshooter_25":
+			return "%d / 25" % mini(25, GameState.total_headshots)
+		"sharpshooter_100":
+			return "%d / 100" % mini(100, GameState.total_headshots)
+		"combo_king":
+			return "%d / 10" % mini(10, GameState.best_headshot_combo)
+		"flawless_night":
+			return "%d / 1" % mini(1, GameState.flawless_nights)
+		"boss_slayer":
+			return "%d / 1" % mini(1, GameState.total_bosses_killed)
+		"crate_hunter":
+			return "%d / 5" % mini(5, GameState.total_crates_opened)
+		"fortress_max":
+			return "%d / 3" % mini(3, GameState.barricade_tier)
+		"full_squad":
+			var s_count: int = (1 if GameState.has_survivor("dax") else 0) + (1 if GameState.has_survivor("mia") else 0)
+			return "%d / 2" % s_count
+		"arsenal_master":
+			return "%d / 5" % mini(5, GameState.unlocked_weapons.size())
+		_:
+			return ""
+
+
 # ------------------------------------------------------------- panel chrome
 
 func _build_panel_header(key: String, en: String, tr: String) -> void:
@@ -1349,6 +1567,44 @@ func _on_fortify_barricade_pressed() -> void:
 	_play_click()
 	if GameState.upgrade_barricade():
 		_rebuild()
+
+
+func _on_cycle_biome_pressed() -> void:
+	_play_click()
+	var order: Array[String] = ["auto", "camp", "highway", "city"]
+	var idx: int = order.find(GameState.selected_biome)
+	var next_id: String = order[(idx + 1) % order.size()]
+	GameState.set_selected_biome(next_id)
+	_rebuild()
+
+
+func _on_buy_trap_pressed(trap_id: String) -> void:
+	_play_click()
+	if GameState.buy_trap(trap_id):
+		_rebuild()
+
+
+func _on_assign_ally_weapon_pressed() -> void:
+	_play_click()
+	if _survivor != "rex" and GameState.set_ally_weapon(_survivor, _weapon):
+		_rebuild()
+
+
+func _on_ally_priority_pressed(prio: String) -> void:
+	_play_click()
+	if _survivor != "rex" and GameState.set_ally_priority(_survivor, prio):
+		_rebuild()
+
+
+func _on_achievement_unlocked(ach_id: String, reward: int) -> void:
+	var info: Dictionary = GameData.ACHIEVEMENTS.get(ach_id, {})
+	var ach_name: String = Loc.t(String(info.get("name_key", ach_id)))
+	_toast_timer = 3.4
+	if _toast_label != null and is_instance_valid(_toast_label):
+		_toast_label.text = Loc.t("ach.unlocked_toast", [ach_name, reward])
+	if _toast_panel != null and is_instance_valid(_toast_panel):
+		_toast_panel.visible = true
+		_toast_panel.modulate.a = 1.0
 
 
 func _on_buy_ammo_pressed() -> void:

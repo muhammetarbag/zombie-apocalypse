@@ -15,6 +15,9 @@ const RAIN_TRACK := "rain_loop"
 const RAIN_VOLUME_DB := -13.0
 const MENU_TRACK := "menu_ambience"
 const MENU_VOLUME_DB := -5.0
+const BATTLE_TRACK := "battle_music"
+const BOSS_TRACK := "boss_music"
+const BATTLE_VOLUME_DB := -8.0
 const UI_CLICK_TRACK := "ui_click"
 const UI_CLICK_DB := -6.0
 const SETTINGS_PATH := "user://settings.json"
@@ -33,6 +36,9 @@ var _rain_source: AudioStreamWAV = null
 var _menu_player: AudioStreamPlayer = null
 var _menu_source: AudioStreamWAV = null
 var _menu_wanted: bool = false
+var _battle_player: AudioStreamPlayer = null
+var _battle_track_active: String = ""
+var _battle_wanted: bool = false
 var _cache: Dictionary = {}
 var _missing: Dictionary = {}
 var _cursor: int = 0
@@ -125,6 +131,41 @@ func stop_menu_music() -> void:
 
 func is_menu_music_playing() -> bool:
 	return _menu_player != null and _menu_player.playing
+
+
+func start_battle_music(is_boss: bool = false) -> void:
+	if _battle_player == null:
+		return
+	var track: String = BOSS_TRACK if is_boss else BATTLE_TRACK
+	_battle_wanted = true
+	if _battle_player.playing and _battle_track_active == track:
+		_battle_player.volume_db = battle_level_db()
+		_battle_player.stream_paused = muted
+		return
+	var src: AudioStreamWAV = _get_stream(track)
+	if src == null:
+		return
+	var looped := _make_loop(src)
+	if looped == null:
+		return
+	_battle_track_active = track
+	_battle_player.stream = looped
+	_battle_player.volume_db = battle_level_db()
+	_battle_player.play()
+	_battle_player.stream_paused = muted
+
+
+func stop_battle_music() -> void:
+	if _battle_player == null:
+		return
+	_battle_wanted = false
+	_battle_track_active = ""
+	_battle_player.stop()
+	_battle_player.stream = null
+
+
+func battle_level_db() -> float:
+	return _linear_db(master_volume * ambience_volume) + BATTLE_VOLUME_DB
 
 
 func play_ui_click() -> void:
@@ -231,6 +272,9 @@ func _apply_levels() -> void:
 	if _menu_player != null:
 		_menu_player.volume_db = menu_level_db()
 		_menu_player.stream_paused = muted and _menu_wanted
+	if _battle_player != null:
+		_battle_player.volume_db = battle_level_db()
+		_battle_player.stream_paused = muted and _battle_wanted
 
 
 func _linear_db(value: float) -> float:
@@ -255,6 +299,10 @@ func _build_pool() -> void:
 	_menu_player.name = "MenuMusicPlayer"
 	_menu_player.bus = "Master"
 	add_child(_menu_player)
+	_battle_player = AudioStreamPlayer.new()
+	_battle_player.name = "BattleMusicPlayer"
+	_battle_player.bus = "Master"
+	add_child(_battle_player)
 
 
 func _next_player() -> AudioStreamPlayer:

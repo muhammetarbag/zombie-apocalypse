@@ -1121,3 +1121,104 @@ func _verify_wto_p2() -> void:
 			bt.queue_free()
 			await process_frame
 		gs.call("reset_new_game")
+
+	# 7. Phase 4 feature checks: Difficulty, Biomes, Squad Priority/Loadout, Passive Traps, Music & Achievements
+	_check(GameData.DIFFICULTIES.has("hard") and GameData.DIFFICULTIES.has("nightmare"), "wto-p4: hard and nightmare difficulties defined")
+	_check(GameData.get_biome_for_day(1) == "camp" and GameData.get_biome_for_day(6) == "highway" and GameData.get_biome_for_day(11) == "city",
+		"wto-p4: 3 biomes rotate cleanly every 5 nights")
+	_check(GameData.TRAPS.has("landmine") and GameData.TRAPS.has("spike_strip"), "wto-p4: landmine and spike_strip traps defined")
+	_check(GameData.ACHIEVEMENT_ORDER.size() == 10, "wto-p4: 10 achievements defined")
+	if gs != null:
+		gs.call("reset_new_game")
+		gs.call("set_difficulty", "nightmare")
+		var ddata: Dictionary = gs.call("get_difficulty_data")
+		_check(float(ddata.get("hp_mult", 1.0)) > 1.5 and float(ddata.get("scrap_mult", 1.0)) > 1.5,
+			"wto-p4: nightmare difficulty scales HP and scrap")
+		gs.call("set_difficulty", "normal")
+
+		gs.set("day", 1)
+		gs.call("set_selected_biome", "highway")
+		_check(String(gs.call("get_active_biome_id")) == "highway", "wto-p4: manual biome override works")
+		gs.call("set_selected_biome", "auto")
+		gs.set("day", 12)
+		_check(String(gs.call("get_active_biome_id")) == "city", "wto-p4: auto biome picks city on Night 12")
+
+		gs.set("day", 10)
+		gs.set("scrap", 1000)
+		_check(bool(gs.call("buy_weapon", "shotgun")), "wto-p4: unlock shotgun for squad test")
+		_check(bool(gs.call("set_ally_weapon", "dax", "shotgun")), "wto-p4: assign shotgun to Dax")
+		_check(String(gs.call("get_ally_weapon", "dax")) == "shotgun", "wto-p4: Dax weapon persists")
+		_check(bool(gs.call("set_ally_priority", "dax", "strongest")), "wto-p4: set Dax priority to strongest")
+		_check(String(gs.call("get_ally_priority", "dax")) == "strongest", "wto-p4: Dax priority persists")
+
+		# Verify WtoSurvivor._pick_target honors strongest & fastest priorities
+		var surv_p4 := _load_script("res://scripts/wto/wto_survivor.gd")
+		if surv_p4 != null and z_s != null:
+			var ally_s: Node2D = surv_p4.new() as Node2D
+			root.add_child(ally_s)
+			ally_s.call("setup_ally", 0, "Dax", "shotgun")
+			var z_walk: Node2D = z_s.new() as Node2D
+			var z_run: Node2D = z_s.new() as Node2D
+			var z_boss: Node2D = z_s.new() as Node2D
+			root.add_child(z_walk)
+			root.add_child(z_run)
+			root.add_child(z_boss)
+			z_walk.call("setup", "walker", 0.5, 0.5, 1.0)
+			z_run.call("setup", "runner", 0.5, 0.5, 1.0)
+			z_boss.call("setup", "boss", 0.5, 0.5, 1.0)
+			z_walk.position = IsoMath.barricade_point(0.5) + Vector2(60.0, 0.0)
+			z_run.position = IsoMath.barricade_point(0.5) + Vector2(300.0, 0.0)
+			z_boss.position = IsoMath.barricade_point(0.5) + Vector2(400.0, 0.0)
+			ally_s.set("target_priority", "strongest")
+			_check(ally_s.call("_pick_target", [z_walk, z_run, z_boss]) == z_boss,
+				"wto-p4: strongest priority targets Gate Boss over closer Walker")
+			ally_s.set("target_priority", "fastest")
+			_check(ally_s.call("_pick_target", [z_walk, z_run, z_boss]) == z_run,
+				"wto-p4: fastest priority targets Runner over closer Walker")
+			for n in [ally_s, z_walk, z_run, z_boss]:
+				root.remove_child(n)
+				n.queue_free()
+			await process_frame
+
+		# Passive traps purchase, deployment & detonation/slow
+		_check(bool(gs.call("buy_trap", "landmine")), "wto-p4: buy landmine succeeds")
+		_check(bool(gs.call("buy_trap", "spike_strip")), "wto-p4: buy spike_strip succeeds")
+		_check(int(gs.call("get_trap_count", "landmine")) == 1 and int(gs.call("get_trap_count", "spike_strip")) == 1,
+			"wto-p4: owned trap counts updated")
+		var bt_s := _load_script("res://scripts/wto/wto_battle.gd")
+		if bt_s != null and z_s != null:
+			var bt4: Node2D = bt_s.new() as Node2D
+			root.add_child(bt4)
+			bt4.call("start_night", 6)
+			var traps_arr: Array = bt4.get("_traps")
+			_check(traps_arr.size() == 2, "wto-p4: battle deploys landmine + spike_strip")
+			# Test achievement unlock + reward scrap
+			var scrap_before_ach: int = int(gs.get("scrap"))
+			_check(bool(gs.call("unlock_achievement", "first_blood")), "wto-p4: unlock first_blood achievement")
+			_check(int(gs.get("scrap")) == scrap_before_ach + 15, "wto-p4: achievement grants scrap reward")
+			# Test dynamic battle/boss music hooks without errors
+			var am: Node = root.get_node_or_null("AudioManager")
+			if am != null:
+				am.call("start_battle_music", false)
+				am.call("start_battle_music", true)
+				am.call("stop_battle_music")
+			root.remove_child(bt4)
+			bt4.queue_free()
+			await process_frame
+
+		# Verify Camp Hub opens Medals panel cleanly
+		var hub_p4_s := _load_script("res://scripts/wto/wto_camp_hub.gd")
+		if hub_p4_s != null:
+			var hub4: Control = hub_p4_s.new() as Control
+			root.add_child(hub4)
+			await process_frame
+			hub4.call("open_panel", "achievements")
+			await process_frame
+			_check(String(hub4.call("get_active_panel")) == "achievements", "wto-p4: CampHub opens achievements panel")
+			_check(hub4.find_child("BiomeCycleButton", true, false) != null, "wto-p4: CampHub mounts BiomeCycleButton")
+			_check(hub4.find_child("Trap_landmine", true, false) != null, "wto-p4: CampHub mounts Trap_landmine button")
+			root.remove_child(hub4)
+			hub4.queue_free()
+			await process_frame
+
+		gs.call("reset_new_game")

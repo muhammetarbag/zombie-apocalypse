@@ -77,6 +77,14 @@ var _wave_title: Label = null
 var _wave_sub: Label = null
 var _wave_tween: Tween = null
 
+var _combo_panel: PanelContainer = null
+var _combo_label: Label = null
+var _combo_bar: ColorRect = null
+
+var _ach_panel: PanelContainer = null
+var _ach_label: Label = null
+var _ach_tween: Tween = null
+
 var _crosshair: Crosshair = null
 
 var _auto_aim_state: bool = false
@@ -101,6 +109,8 @@ func _ready() -> void:
 	_build_weapon_card()
 	_build_boss_banner()
 	_build_wave_banner()
+	_build_combo_badge()
+	_build_achievement_toast()
 	_build_controls_hint()
 	_build_crosshair()
 	_apply_texts()
@@ -112,6 +122,10 @@ func _ready() -> void:
 		var callback: Callable = Callable(self, "_on_game_state_changed")
 		if not gs.is_connected("state_changed", callback):
 			gs.connect("state_changed", callback)
+	if gs != null and gs.has_signal("achievement_unlocked"):
+		var ach_cb: Callable = Callable(self, "show_achievement_toast")
+		if not gs.is_connected("achievement_unlocked", ach_cb):
+			gs.connect("achievement_unlocked", ach_cb)
 
 
 func _exit_tree() -> void:
@@ -122,6 +136,10 @@ func _exit_tree() -> void:
 		var callback: Callable = Callable(self, "_on_game_state_changed")
 		if gs.is_connected("state_changed", callback):
 			gs.disconnect("state_changed", callback)
+	if gs != null and gs.has_signal("achievement_unlocked"):
+		var ach_cb: Callable = Callable(self, "show_achievement_toast")
+		if gs.is_connected("achievement_unlocked", ach_cb):
+			gs.disconnect("achievement_unlocked", ach_cb)
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 
 
@@ -174,6 +192,38 @@ func update_state(data: Dictionary) -> void:
 	if aim != _auto_aim_state:
 		_auto_aim_state = aim
 		_refresh_auto_aim_button()
+
+	var combo_count: int = int(data.get("combo_count", 0))
+	var combo_mult: float = float(data.get("combo_mult", 1.0))
+	var combo_ratio: float = clampf(float(data.get("combo_ratio", 0.0)), 0.0, 1.0)
+	if _combo_panel != null and is_instance_valid(_combo_panel):
+		_combo_panel.visible = combo_count >= 2
+		if combo_count >= 2:
+			if _combo_label != null:
+				_combo_label.text = Loc.t("combo.badge", [combo_mult, combo_count])
+				_combo_label.add_theme_color_override("font_color",
+					Color(1.0, 0.36, 0.24) if combo_count >= 10 else GOLD)
+			if _combo_bar != null:
+				_combo_bar.anchor_right = combo_ratio
+				_combo_bar.color = Color(1.0, 0.34, 0.22, 0.95) if combo_count >= 10 else GOLD
+
+
+func show_achievement_toast(ach_id: String, reward: int) -> void:
+	if _ach_panel == null or not is_instance_valid(_ach_panel):
+		return
+	var info: Dictionary = GameData.ACHIEVEMENTS.get(ach_id, {})
+	var ach_name: String = Loc.t(String(info.get("name_key", ach_id)))
+	if _ach_label != null:
+		_ach_label.text = Loc.t("ach.unlocked_toast", [ach_name, reward])
+	if _ach_tween != null and _ach_tween.is_valid():
+		_ach_tween.kill()
+	_ach_panel.visible = true
+	_ach_panel.modulate = Color(1.0, 1.0, 1.0, 0.0)
+	_ach_tween = create_tween()
+	_ach_tween.tween_property(_ach_panel, "modulate:a", 1.0, 0.18)
+	_ach_tween.tween_interval(3.0)
+	_ach_tween.tween_property(_ach_panel, "modulate:a", 0.0, 0.45)
+	_ach_tween.tween_callback(_ach_panel.hide)
 
 
 func popup_scrap(amount: int) -> void:
@@ -278,6 +328,99 @@ func get_scrap_counter_pos() -> Vector2:
 	if _scrap_box != null and is_instance_valid(_scrap_box):
 		return _scrap_box.get_global_rect().get_center()
 	return Vector2(96.0, 46.0)
+
+
+func _build_combo_badge() -> void:
+	_combo_panel = PanelContainer.new()
+	_combo_panel.name = "HeadshotComboBadge"
+	_combo_panel.anchor_left = 0.0
+	_combo_panel.anchor_right = 0.0
+	_combo_panel.anchor_top = 0.0
+	_combo_panel.anchor_bottom = 0.0
+	_combo_panel.offset_left = 18.0
+	_combo_panel.offset_top = 104.0
+	_combo_panel.offset_right = 330.0
+	_combo_panel.offset_bottom = 148.0
+	_combo_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_combo_panel.visible = false
+	var st := StyleBoxFlat.new()
+	st.bg_color = Color(0.08, 0.06, 0.03, 0.90)
+	st.border_color = GOLD
+	st.set_border_width_all(2)
+	st.set_corner_radius_all(4)
+	st.content_margin_left = 10.0
+	st.content_margin_right = 10.0
+	st.content_margin_top = 4.0
+	st.content_margin_bottom = 4.0
+	_combo_panel.add_theme_stylebox_override("panel", st)
+	_root.add_child(_combo_panel)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 4)
+	vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_combo_panel.add_child(vbox)
+
+	_combo_label = Label.new()
+	_combo_label.text = ""
+	_combo_label.add_theme_font_size_override("font_size", 14)
+	_combo_label.add_theme_color_override("font_color", GOLD)
+	_combo_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vbox.add_child(_combo_label)
+
+	var track := Control.new()
+	track.custom_minimum_size = Vector2(280.0, 5.0)
+	track.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vbox.add_child(track)
+
+	var bg := ColorRect.new()
+	bg.color = Color(0.18, 0.16, 0.14, 0.9)
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	track.add_child(bg)
+
+	_combo_bar = ColorRect.new()
+	_combo_bar.color = GOLD
+	_combo_bar.anchor_left = 0.0
+	_combo_bar.anchor_top = 0.0
+	_combo_bar.anchor_bottom = 1.0
+	_combo_bar.anchor_right = 1.0
+	_combo_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	track.add_child(_combo_bar)
+
+
+func _build_achievement_toast() -> void:
+	_ach_panel = PanelContainer.new()
+	_ach_panel.name = "AchievementToast"
+	_ach_panel.anchor_left = 0.5
+	_ach_panel.anchor_right = 0.5
+	_ach_panel.anchor_top = 0.0
+	_ach_panel.anchor_bottom = 0.0
+	_ach_panel.offset_left = -330.0
+	_ach_panel.offset_right = 330.0
+	_ach_panel.offset_top = 14.0
+	_ach_panel.offset_bottom = 58.0
+	_ach_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ach_panel.visible = false
+	var st := StyleBoxFlat.new()
+	st.bg_color = Color(0.14, 0.10, 0.03, 0.96)
+	st.border_color = GOLD
+	st.set_border_width_all(2)
+	st.set_corner_radius_all(5)
+	st.content_margin_left = 14.0
+	st.content_margin_right = 14.0
+	st.content_margin_top = 6.0
+	st.content_margin_bottom = 6.0
+	_ach_panel.add_theme_stylebox_override("panel", st)
+	_root.add_child(_ach_panel)
+
+	_ach_label = Label.new()
+	_ach_label.text = ""
+	_ach_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_ach_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_ach_label.add_theme_font_size_override("font_size", 14)
+	_ach_label.add_theme_color_override("font_color", GOLD)
+	_ach_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ach_panel.add_child(_ach_label)
 
 
 # -------------------------------------------------------------------- builders

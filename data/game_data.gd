@@ -22,6 +22,112 @@ const MAX_ALLIES := 4
 ## Wipe Them Out! nights are split into three escalating horde waves.
 const WAVES_PER_NIGHT := 3
 
+const DIFFICULTY_ORDER: Array[String] = ["normal", "hard", "nightmare"]
+const DIFFICULTIES: Dictionary = {
+	"normal": {
+		"id": "normal",
+		"name_key": "diff.normal.name",
+		"desc_key": "diff.normal.desc",
+		"hp_mult": 1.0,
+		"speed_mult": 1.0,
+		"damage_mult": 1.0,
+		"scrap_mult": 1.0,
+	},
+	"hard": {
+		"id": "hard",
+		"name_key": "diff.hard.name",
+		"desc_key": "diff.hard.desc",
+		"hp_mult": 1.35,
+		"speed_mult": 1.15,
+		"damage_mult": 1.25,
+		"scrap_mult": 1.30,
+	},
+	"nightmare": {
+		"id": "nightmare",
+		"name_key": "diff.nightmare.name",
+		"desc_key": "diff.nightmare.desc",
+		"hp_mult": 1.75,
+		"speed_mult": 1.30,
+		"damage_mult": 1.50,
+		"scrap_mult": 1.65,
+	},
+}
+
+const BIOME_ORDER: Array[String] = ["camp", "highway", "city"]
+const BIOMES: Dictionary = {
+	"camp": {
+		"id": "camp",
+		"name_key": "biome.camp.name",
+		"stage_path": "res://assets/wto/diorama_battle_hd.jpg",
+	},
+	"highway": {
+		"id": "highway",
+		"name_key": "biome.highway.name",
+		"stage_path": "res://assets/wto/diorama_battle_highway.jpg",
+	},
+	"city": {
+		"id": "city",
+		"name_key": "biome.city.name",
+		"stage_path": "res://assets/wto/diorama_battle_city.jpg",
+	},
+}
+
+const TRAP_ORDER: Array[String] = ["landmine", "spike_strip"]
+const TRAPS: Dictionary = {
+	"landmine": {
+		"id": "landmine",
+		"name_key": "trap.landmine.name",
+		"desc_key": "trap.landmine.desc",
+		"icon_path": "res://assets/wto/icon_landmine.png",
+		"cost": 25,
+		"max_owned": 4,
+		"damage": 135.0,
+		"radius": 138.0,
+	},
+	"spike_strip": {
+		"id": "spike_strip",
+		"name_key": "trap.spike_strip.name",
+		"desc_key": "trap.spike_strip.desc",
+		"icon_path": "res://assets/wto/icon_spikes.png",
+		"cost": 30,
+		"max_owned": 3,
+		"slow_mult": 0.48,
+		"slow_duration": 2.2,
+		"tick_damage": 10.0,
+	},
+}
+
+const ACHIEVEMENT_ORDER: Array[String] = [
+	"first_blood",
+	"sharpshooter_25",
+	"sharpshooter_100",
+	"combo_king",
+	"flawless_night",
+	"boss_slayer",
+	"crate_hunter",
+	"fortress_max",
+	"full_squad",
+	"arsenal_master",
+]
+const ACHIEVEMENTS: Dictionary = {
+	"first_blood": {"id": "first_blood", "name_key": "ach.first_blood.name", "desc_key": "ach.first_blood.desc", "reward": 15},
+	"sharpshooter_25": {"id": "sharpshooter_25", "name_key": "ach.sharpshooter_25.name", "desc_key": "ach.sharpshooter_25.desc", "reward": 35},
+	"sharpshooter_100": {"id": "sharpshooter_100", "name_key": "ach.sharpshooter_100.name", "desc_key": "ach.sharpshooter_100.desc", "reward": 90},
+	"combo_king": {"id": "combo_king", "name_key": "ach.combo_king.name", "desc_key": "ach.combo_king.desc", "reward": 50},
+	"flawless_night": {"id": "flawless_night", "name_key": "ach.flawless_night.name", "desc_key": "ach.flawless_night.desc", "reward": 45},
+	"boss_slayer": {"id": "boss_slayer", "name_key": "ach.boss_slayer.name", "desc_key": "ach.boss_slayer.desc", "reward": 60},
+	"crate_hunter": {"id": "crate_hunter", "name_key": "ach.crate_hunter.name", "desc_key": "ach.crate_hunter.desc", "reward": 40},
+	"fortress_max": {"id": "fortress_max", "name_key": "ach.fortress_max.name", "desc_key": "ach.fortress_max.desc", "reward": 75},
+	"full_squad": {"id": "full_squad", "name_key": "ach.full_squad.name", "desc_key": "ach.full_squad.desc", "reward": 60},
+	"arsenal_master": {"id": "arsenal_master", "name_key": "ach.arsenal_master.name", "desc_key": "ach.arsenal_master.desc", "reward": 80},
+}
+
+
+static func get_biome_for_day(day: int) -> String:
+	var d := maxi(1, day)
+	var idx: int = int((d - 1) / 5) % BIOME_ORDER.size()
+	return BIOME_ORDER[idx]
+
 const WEAPON_ORDER: Array[String] = [
 	"pistol",
 	"shotgun",

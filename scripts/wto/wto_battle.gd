@@ -82,6 +82,16 @@ var _allies: Array[WtoSurvivor] = []
 var _turret: WtoSurvivor = null
 var _zombies: Array[WtoZombie] = []
 var _crates: Array[Node2D] = []
+var _traps: Array[Node2D] = []
+
+const COMBO_WINDOW := 4.8
+var _hs_combo: int = 0
+var _hs_combo_timer: float = 0.0
+var _diff_hp_mult: float = 1.0
+var _diff_speed_mult: float = 1.0
+var _diff_dmg_mult: float = 1.0
+var _diff_scrap_mult: float = 1.0
+var _boss_music_active: bool = false
 
 var _day: int = 1
 var _wave_sizes: Array[int] = []
@@ -155,9 +165,14 @@ func _process(delta: float) -> void:
 			pass
 
 	_tick_barricade_regen(delta)
+	if _hs_combo_timer > 0.0:
+		_hs_combo_timer = maxf(0.0, _hs_combo_timer - delta)
+		if _hs_combo_timer <= 0.0:
+			_hs_combo = 0
 	_update_player(delta)
 	_update_allies(delta)
 	_update_zombies(delta)
+	_update_traps(delta)
 	_update_crates(delta)
 	_update_visual_extras()
 	_update_hud(delta)
@@ -194,6 +209,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _exit_tree() -> void:
+	_stop_battle_music()
 	if Loc.language_changed.is_connected(_on_language_changed):
 		Loc.language_changed.disconnect(_on_language_changed)
 	if get_tree() != null:
@@ -209,6 +225,16 @@ func start_night(day_number: int) -> void:
 	_refresh_combat_modifiers()
 	_reset_round()
 	_load_intel_seen()
+	_apply_biome_stage()
+
+	var diff: Dictionary = GameState.get_difficulty_data()
+	_diff_hp_mult = float(diff.get("hp_mult", 1.0))
+	_diff_speed_mult = float(diff.get("speed_mult", 1.0))
+	_diff_dmg_mult = float(diff.get("damage_mult", 1.0))
+	_diff_scrap_mult = float(diff.get("scrap_mult", 1.0))
+	_sync_ally_loadouts()
+	_deploy_traps()
+	_set_battle_music(false)
 
 	var config: Dictionary = GameData.get_wave_config(_day)
 	_spawn_interval = float(config.get("spawn_interval", 1.2))
@@ -409,6 +435,10 @@ func _reset_round() -> void:
 		if crate != null and is_instance_valid(crate):
 			crate.queue_free()
 	_crates.clear()
+	for trap in _traps:
+		if trap != null and is_instance_valid(trap):
+			trap.queue_free()
+	_traps.clear()
 	if _summary_panel != null and is_instance_valid(_summary_panel):
 		_summary_panel.queue_free()
 	_summary_panel = null
@@ -423,6 +453,9 @@ func _reset_round() -> void:
 	_crates_opened = 0
 	_barricade_took_damage = false
 	_hit_stop_timer = 0.0
+	_hs_combo = 0
+	_hs_combo_timer = 0.0
+	_boss_music_active = false
 	_kills = 0
 	_headshots = 0
 	_scrap_earned = 0
@@ -538,17 +571,33 @@ func _spawn_allies() -> void:
 	var count: int = mini(names.size(), ALLY_SLOTS.size())
 	for index in count:
 		var ally_name: String = names[index]
-		var weapon_id: String = String(ALLY_WEAPONS.get(ally_name, "rifle"))
+		var key: String = ally_name.to_lower()
+		var weapon_id: String = GameState.get_ally_weapon(key) if (key == "dax" or key == "mia") \
+			else String(ALLY_WEAPONS.get(ally_name, "rifle"))
 		var ally := WtoSurvivor.new()
 		ally.name = "Ally_" + ally_name
 		ally.position = IsoMath.survivor_point(ALLY_SLOTS[index])
 		_world.add_child(ally)
 		ally.setup_ally(index, ally_name, weapon_id)
+		ally.target_priority = GameState.get_ally_priority(key) if (key == "dax" or key == "mia") else "closest"
 		ally.lane_t = ALLY_SLOTS[index]
 		ally.position = IsoMath.survivor_point(ALLY_SLOTS[index])
 		_connect_survivor(ally)
 		_apply_mods_to_survivor(ally)
 		_allies.append(ally)
+
+
+func _sync_ally_loadouts() -> void:
+	for ally in _allies:
+		if ally == null or not is_instance_valid(ally):
+			continue
+		var key: String = ally.survivor_name.to_lower()
+		if key == "dax" or key == "mia":
+			ally.target_priority = GameState.get_ally_priority(key)
+			var wanted_wpn: String = GameState.get_ally_weapon(key)
+			if ally.weapon_id != wanted_wpn:
+				ally.weapon_id = wanted_wpn
+				ally.refresh_weapon()
 
 
 func _spawn_turret() -> void:
@@ -769,6 +818,9 @@ func _build_hud_state() -> Dictionary:
 		"auto_aim": _auto_aim,
 		"allies_count": _allies.size(),
 		"turret_active": _turret != null and is_instance_valid(_turret),
+		"combo_count": _hs_combo,
+		"combo_mult": _combo_scrap_mult(),
+		"combo_ratio": clampf(_hs_combo_timer / COMBO_WINDOW, 0.0, 1.0),
 	}
 
 
@@ -850,11 +902,14 @@ func _tick_ending(delta: float) -> void:
 func _open_night_summary() -> void:
 	if _summary_panel != null and is_instance_valid(_summary_panel):
 		return
+	_stop_battle_music()
 	var flawless_bonus: int = 0
 	if not _barricade_took_damage and GameState.barricade_hp >= GameState.barricade_max_hp - 0.5:
 		flawless_bonus = 25 + _day * 8
 		_scrap_earned += flawless_bonus
 		GameState.add_scrap(flawless_bonus, false)
+		GameState.flawless_nights += 1
+	GameState.check_achievements()
 	var ratio: float = clampf(float(GameState.barricade_hp) / maxf(1.0, float(GameState.barricade_max_hp)), 0.0, 1.0)
 	var summary := WtoBattleExtras.NightSummaryOverlay.new()
 	summary.name = "NightSummaryOverlay"
@@ -914,7 +969,7 @@ func _spawn_zombie(zombie_type: String) -> void:
 	zombie.name = "Zombie_%s_%d" % [zombie_type, _zombies.size()]
 	zombie.position = IsoMath.spawn_point(lane_t)
 	_world.add_child(zombie)
-	zombie.setup(zombie_type, lane_t, target_t, _hp_scale)
+	zombie.setup(zombie_type, lane_t, target_t, _hp_scale * _diff_hp_mult, _diff_speed_mult, _diff_dmg_mult)
 	zombie.died.connect(_on_zombie_died)
 	zombie.attacked.connect(_on_zombie_attacked)
 	zombie.spit_fired.connect(_on_zombie_spit)
@@ -933,7 +988,7 @@ func _spawn_boss() -> void:
 	boss.name = "GateBoss_" + btype
 	boss.position = IsoMath.spawn_point(lane_t)
 	_world.add_child(boss)
-	boss.setup(btype, lane_t, target_t, maxf(1.0, _hp_scale * 0.85))
+	boss.setup(btype, lane_t, target_t, maxf(1.0, _hp_scale * 0.85) * _diff_hp_mult, _diff_speed_mult, _diff_dmg_mult)
 	boss.died.connect(_on_zombie_died)
 	boss.attacked.connect(_on_zombie_attacked)
 	boss.spit_fired.connect(_on_zombie_spit)
@@ -944,7 +999,56 @@ func _spawn_boss() -> void:
 	_shake(0.45)
 	_hud.show_boss_banner(Loc.t("zombie.%s.name" % btype))
 	_play_sfx("brute_roar")
+	_set_battle_music(true)
 	_request_intel(btype)
+
+
+func _deploy_traps() -> void:
+	if _world == null or not is_instance_valid(_world):
+		return
+	var mines: int = GameState.get_trap_count("landmine")
+	for i in mines:
+		var lane_t: float = (float(i) + 0.5) / float(maxi(1, mines))
+		lane_t = lerpf(0.14, 0.86, lane_t)
+		var pos: Vector2 = IsoMath.barricade_point(lane_t).lerp(IsoMath.spawn_point(lane_t), 0.24)
+		var trap := WtoBattleExtras.FieldTrap.new()
+		trap.name = "Landmine_%d" % i
+		_world.add_child(trap)
+		trap.setup(pos, "landmine")
+		trap.triggered.connect(_on_trap_triggered)
+		_traps.append(trap)
+
+	var spikes: int = GameState.get_trap_count("spike_strip")
+	for i in spikes:
+		var lane_t: float = (float(i) + 0.5) / float(maxi(1, spikes))
+		lane_t = lerpf(0.18, 0.82, lane_t)
+		var pos: Vector2 = IsoMath.barricade_point(lane_t).lerp(IsoMath.spawn_point(lane_t), 0.13)
+		var trap := WtoBattleExtras.FieldTrap.new()
+		trap.name = "SpikeStrip_%d" % i
+		_world.add_child(trap)
+		trap.setup(pos, "spike_strip")
+		trap.triggered.connect(_on_trap_triggered)
+		_traps.append(trap)
+
+
+func _update_traps(delta: float) -> void:
+	for trap in _traps.duplicate():
+		if trap == null or not is_instance_valid(trap):
+			_traps.erase(trap)
+			continue
+		if trap.has_method("tick_trap"):
+			trap.call("tick_trap", delta, _zombies)
+
+
+func _on_trap_triggered(trap: Node2D, world_pos: Vector2, trap_type: String) -> void:
+	if trap_type == "landmine":
+		_traps.erase(trap)
+		GameState.consume_trap("landmine")
+		var info: Dictionary = GameData.TRAPS.get("landmine", {})
+		_apply_splash(world_pos, float(info.get("radius", 138.0)), float(info.get("damage", 135.0)))
+	else:
+		if _vfx != null and is_instance_valid(_vfx):
+			_vfx.spawn_blood(world_pos, Vector2.UP, false)
 
 
 func spawn_supply_crate(preferred_pos: Vector2 = Vector2.ZERO) -> Node2D:
@@ -981,6 +1085,8 @@ func _update_crates(delta: float) -> void:
 func _on_crate_broken(crate: Node2D, world_pos: Vector2, reward_kind: String) -> void:
 	_crates.erase(crate)
 	_crates_opened += 1
+	GameState.total_crates_opened += 1
+	GameState.check_achievements()
 	_play_sfx("crate_open")
 	_shake(0.10)
 	if _vfx != null and is_instance_valid(_vfx):
@@ -1129,6 +1235,10 @@ func _resolve_shot(origin: Vector2, dir: Vector2, damage: float, pierce: int, bl
 			zombie.apply_burn(burn_dps, burn_dur)
 		if is_head:
 			_play_sfx("headshot")
+			_hs_combo += 1
+			_hs_combo_timer = COMBO_WINDOW
+			if _hs_combo > GameState.best_headshot_combo:
+				GameState.best_headshot_combo = _hs_combo
 			if was_alive and not zombie.is_alive:
 				_hit_stop_timer = maxf(_hit_stop_timer, 0.024)
 		GameState.record_combat_stat(amount)
@@ -1356,14 +1466,24 @@ func _on_zombie_died(zombie: WtoZombie, was_headshot: bool, scrap_reward: int) -
 	_vfx.spawn_blood(body_pos, Vector2.UP, true)
 	var reward: int = 0
 	if scrap_reward > 0:
-		reward = int(round(float(scrap_reward) * _mod_float("scrap_mult", 1.0)))
+		var total_mult: float = _mod_float("scrap_mult", 1.0) * _diff_scrap_mult * _combo_scrap_mult()
+		reward = int(round(float(scrap_reward) * total_mult))
 	if reward > 0:
 		_scrap_earned += reward
 		GameState.add_scrap(reward)
 	_vfx.spawn_scrap_pickup(body_pos, reward, Callable(self, "_popup_scrap_visual").bind(reward))
 	if is_boss:
+		GameState.total_bosses_killed += 1
 		_shake(0.55)
-		_hud.show_wave_banner(Loc.t("wto.boss_defeated"), Loc.t("zombie.boss.name"), CRIMSON)
+		_hud.show_wave_banner(Loc.t("wto.boss_defeated"), Loc.t("zombie.%s.name" % zombie.zombie_type), CRIMSON)
+		var any_boss_left: bool = false
+		for z in _zombies:
+			if z != null and is_instance_valid(z) and z.is_alive and z.is_boss:
+				any_boss_left = true
+				break
+		if not any_boss_left and _boss_music_active:
+			_set_battle_music(false)
+	GameState.check_achievements()
 	# WtoZombie plays its 0.45s collapse animation and calls queue_free() itself.
 
 
@@ -1387,6 +1507,7 @@ func _damage_barricade(amount: float) -> void:
 func _trigger_defeat() -> void:
 	_phase = "defeat"
 	_running = false
+	_stop_battle_music()
 	_shake(0.9)
 	if _hud != null and is_instance_valid(_hud):
 		_hud.set_crosshair_pos(Vector2.ZERO, 9.0, false, false)
@@ -1708,12 +1829,52 @@ func _restart_night() -> void:
 
 
 func _go_to_title() -> void:
+	_stop_battle_music()
 	if get_tree() != null:
 		get_tree().paused = false
 	_running = false
 	_pause_menu_open = false
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 	return_to_title.emit()
+
+
+func _apply_biome_stage() -> void:
+	if _stage == null or not is_instance_valid(_stage):
+		return
+	var biome_id: String = GameState.get_active_biome_id()
+	var info: Dictionary = GameData.BIOMES.get(biome_id, {})
+	var path: String = String(info.get("stage_path", STAGE_PATH))
+	var texture: Texture2D = _load_texture(path)
+	if texture == null:
+		texture = _load_texture(STAGE_PATH)
+	if texture != null:
+		_stage.texture = texture
+		_stage.scale = Vector2(GameData.ARENA_W / float(maxi(1, texture.get_width())),
+			GameData.ARENA_H / float(maxi(1, texture.get_height())))
+
+
+func _combo_scrap_mult() -> float:
+	if _hs_combo >= 10:
+		return 2.0
+	if _hs_combo >= 6:
+		return 1.5
+	if _hs_combo >= 3:
+		return 1.25
+	return 1.0
+
+
+func _set_battle_music(is_boss: bool) -> void:
+	_boss_music_active = is_boss
+	var audio: Node = get_node_or_null("/root/AudioManager")
+	if audio != null and audio.has_method("start_battle_music"):
+		audio.call("start_battle_music", is_boss)
+
+
+func _stop_battle_music() -> void:
+	_boss_music_active = false
+	var audio: Node = get_node_or_null("/root/AudioManager")
+	if audio != null and audio.has_method("stop_battle_music"):
+		audio.call("stop_battle_music")
 
 
 func _on_language_changed(_lang: String) -> void:

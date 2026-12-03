@@ -505,3 +505,87 @@ class NightSummaryOverlay extends Control:
 		if audio != null and audio.has_method("play_ui_click"):
 			audio.call("play_ui_click")
 		confirmed.emit()
+
+
+class FieldTrap extends Node2D:
+	signal triggered(trap: Node2D, world_pos: Vector2, trap_type: String)
+
+	const LANDMINE_TEX := "res://assets/wto/icon_landmine.png"
+	const SPIKES_TEX := "res://assets/wto/icon_spikes.png"
+
+	var trap_type: String = "landmine"
+	var is_active: bool = true
+	var _time: float = 0.0
+	var _tick_cd: float = 0.0
+	var _tex: Texture2D = null
+
+	func setup(world_pos: Vector2, p_type: String) -> void:
+		position = world_pos
+		trap_type = p_type
+		is_active = true
+		_time = randf() * TAU
+		_tick_cd = 0.0
+		var path: String = SPIKES_TEX if trap_type == "spike_strip" else LANDMINE_TEX
+		if ResourceLoader.exists(path):
+			_tex = ResourceLoader.load(path) as Texture2D
+		elif FileAccess.file_exists(path):
+			var img: Image = Image.load_from_file(ProjectSettings.globalize_path(path))
+			if img != null and not img.is_empty():
+				_tex = ImageTexture.create_from_image(img)
+		queue_redraw()
+
+	func tick_trap(delta: float, zombies: Array) -> void:
+		if not is_active:
+			return
+		_time += delta
+		if trap_type == "landmine":
+			queue_redraw()
+			for z in zombies:
+				if z == null or not is_instance_valid(z) or not z.is_alive:
+					continue
+				if position.distance_to(z.position) <= 46.0:
+					is_active = false
+					triggered.emit(self, position, "landmine")
+					queue_free()
+					return
+		else:
+			_tick_cd -= delta
+			if _tick_cd <= 0.0:
+				var hit_any: bool = false
+				var info: Dictionary = GameData.TRAPS.get("spike_strip", {})
+				var slow_mult: float = float(info.get("slow_mult", 0.48))
+				var slow_dur: float = float(info.get("slow_duration", 2.2))
+				var tick_dmg: float = float(info.get("tick_damage", 10.0))
+				for z in zombies:
+					if z == null or not is_instance_valid(z) or not z.is_alive:
+						continue
+					if position.distance_to(z.position) <= 58.0:
+						if z.has_method("apply_slow"):
+							z.apply_slow(slow_mult, slow_dur)
+						z.take_damage(tick_dmg, false, 0.0, false)
+						hit_any = true
+				if hit_any:
+					_tick_cd = 0.65
+					triggered.emit(self, position, "spike_strip")
+					queue_redraw()
+
+	func _draw() -> void:
+		if trap_type == "landmine":
+			draw_set_transform(Vector2(0.0, 2.0), 0.0, Vector2(1.0, 0.55))
+			draw_circle(Vector2.ZERO, 20.0, Color(0.0, 0.0, 0.0, 0.36))
+			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+			if _tex != null:
+				draw_texture_rect(_tex, Rect2(-22.0, -22.0, 44.0, 44.0), false)
+			else:
+				draw_circle(Vector2.ZERO, 14.0, Color(0.28, 0.34, 0.24))
+			var pulse: float = 0.45 + 0.55 * sin(_time * 7.5)
+			draw_circle(Vector2(0.0, -3.0), 4.0, Color(1.0, 0.18, 0.14, pulse))
+			draw_circle(Vector2(0.0, -3.0), 9.0, Color(1.0, 0.18, 0.14, pulse * 0.28))
+		else:
+			draw_set_transform(Vector2(0.0, 4.0), -0.35, Vector2(1.0, 0.5))
+			draw_rect(Rect2(-34.0, -14.0, 68.0, 28.0), Color(0.0, 0.0, 0.0, 0.32))
+			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+			if _tex != null:
+				draw_texture_rect(_tex, Rect2(-36.0, -24.0, 72.0, 48.0), false)
+			else:
+				draw_rect(Rect2(-32.0, -8.0, 64.0, 16.0), Color(0.45, 0.48, 0.52))

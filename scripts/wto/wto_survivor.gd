@@ -113,6 +113,7 @@ var input_enabled: bool = true
 var aim_pos: Vector2 = Vector2.ZERO
 
 var ally_index: int = -1
+var target_priority: String = "closest"
 var auto_reload: bool = true
 var accuracy: float = 0.78
 var sprite_height: float = PLAYER_HEIGHT
@@ -969,11 +970,20 @@ func _pick_target(zombies: Array) -> Node2D:
 		if body == Vector2.ZERO:
 			continue
 		var distance: float = global_position.distance_to(body)
-		var hp_value: Variant = zombie.get("hp")
-		var hp_weight: float = 0.0
-		if hp_value is float or hp_value is int:
-			hp_weight = float(hp_value) * 0.28
-		var score: float = distance + hp_weight
+		var hp_val: float = float(zombie.get("hp")) if zombie.get("hp") != null else 70.0
+		var is_boss_val: bool = bool(zombie.get("is_boss")) if zombie.get("is_boss") != null else false
+		var ztype: String = String(zombie.get("zombie_type")) if zombie.get("zombie_type") != null else ""
+		var score: float = distance
+		match target_priority:
+			"strongest":
+				# Prioritize Bosses, Brutes, Bloaters, and high-HP targets first
+				score = -hp_val * 2.2 - (1200.0 if is_boss_val else 0.0) + distance * 0.25
+			"fastest":
+				# Prioritize Runners & Spitters racing toward the barricade
+				var fast_bonus: float = 900.0 if ztype == "runner" else (420.0 if ztype == "spitter" else 0.0)
+				score = distance - fast_bonus
+			_:
+				score = distance + hp_val * 0.12
 		if score < best_score:
 			best_score = score
 			best = zombie
