@@ -63,7 +63,7 @@ const GAIT_PROFILES := {
 		"knee_lift": 0.62, "knee_push": -0.26,
 		"arm_swing": 0.62, "arm_reach": 0.0, "elbow_flex": 0.40,
 		"torso_lean": -0.11, "torso_rock": 0.10,
-		"head_nod": 0.14, "hop_px": 14.0, "pelvis_sway": 6.0,
+		"head_nod": 0.14, "hop_px": 9.0, "pelvis_sway": 5.5,
 	},
 	"brute": {
 		"freq": 3.9,
@@ -108,8 +108,6 @@ const GAIT_PROFILES := {
 }
 
 const DEATH_DURATION := 0.52
-const MESH_SEGMENTS := 7
-const MESH_COLS := 3
 
 static var _rig_meta_cache: Dictionary = {}
 static var _tex_cache: Dictionary = {}
@@ -133,12 +131,12 @@ var _head_pivot: Node2D = null
 var _arm_back_pivot: Node2D = null
 var _arm_front_pivot: Node2D = null
 var _leg_back_pivot: Node2D = null
+var _knee_back_pivot: Node2D = null
 var _leg_front_pivot: Node2D = null
+var _knee_front_pivot: Node2D = null
 var _fallback_sprite: Sprite2D = null
 var _using_rig: bool = false
 
-## Bendable 2-bone mesh descriptors: {node, rest_pts, weights, joint_local, last_bend}
-var _limb_meshes: Dictionary = {}
 var _rig_scale: float = 0.38
 var _pelvis_rest: Vector2 = Vector2.ZERO
 
@@ -175,9 +173,10 @@ func setup(p_type: String, p_lane_t: float, p_target_t: float, hp_scale: float =
 	_arm_back_pivot = null
 	_arm_front_pivot = null
 	_leg_back_pivot = null
+	_knee_back_pivot = null
 	_leg_front_pivot = null
+	_knee_front_pivot = null
 	_fallback_sprite = null
-	_limb_meshes.clear()
 	_using_rig = false
 
 	zombie_type = p_type if GameData.ZOMBIES.has(p_type) else "walker"
@@ -237,8 +236,10 @@ func _process(delta: float) -> void:
 				_arm_front_pivot.rotation = lerpf(_arm_front_pivot.rotation, 0.75, delta * 10.0)
 			if _head_pivot != null:
 				_head_pivot.rotation = lerpf(_head_pivot.rotation, 0.55, delta * 10.0)
-			_bend_limb("leg_back", 0.75 * ease_t)
-			_bend_limb("leg_front", 0.65 * ease_t)
+			if _knee_back_pivot != null:
+				_knee_back_pivot.rotation = 0.72 * ease_t
+			if _knee_front_pivot != null:
+				_knee_front_pivot.rotation = 0.62 * ease_t
 		elif _fallback_sprite != null and is_instance_valid(_fallback_sprite):
 			_fallback_sprite.rotation = lerpf(0.0, 1.38, ease_t)
 			_fallback_sprite.position = Vector2(24.0 * ease_t, 18.0 * ease_t)
@@ -262,7 +263,7 @@ func _build_articulated_rig(meta: Dictionary) -> bool:
 		return false
 	var parts_dict: Dictionary = parts_meta as Dictionary
 	var part_textures: Dictionary = {}
-	for pname in ["arm_back", "leg_back", "leg_front", "torso", "head", "arm_front"]:
+	for pname in ["arm_back", "thigh_back", "shin_back", "thigh_front", "shin_front", "torso", "head", "arm_front"]:
 		var tex: Texture2D = _load_tex(RIG_PART_PATTERN % [zombie_type, pname])
 		if tex == null or not parts_dict.has(pname):
 			return false
@@ -287,39 +288,43 @@ func _build_articulated_rig(meta: Dictionary) -> bool:
 
 	var hip_back_px: Vector2 = _vec2(meta.get("hip_back", pelvis_px))
 	var knee_back_px: Vector2 = _vec2(meta.get("knee_back", hip_back_px + Vector2(-10.0, 60.0)))
-	var ankle_back_px: Vector2 = _vec2(meta.get("ankle_back", knee_back_px + Vector2(0.0, 60.0)))
-
 	var hip_front_px: Vector2 = _vec2(meta.get("hip_front", pelvis_px))
 	var knee_front_px: Vector2 = _vec2(meta.get("knee_front", hip_front_px + Vector2(18.0, 60.0)))
-	var ankle_front_px: Vector2 = _vec2(meta.get("ankle_front", knee_front_px + Vector2(36.0, 60.0)))
-
 	var neck_px: Vector2 = _vec2(meta.get("neck", pelvis_px + Vector2(-10.0, -110.0)))
 	var sh_back_px: Vector2 = _vec2(meta.get("shoulder_back", pelvis_px + Vector2(-35.0, -100.0)))
-	var el_back_px: Vector2 = _vec2(meta.get("elbow_back", sh_back_px + Vector2(-45.0, 30.0)))
-	var ha_back_px: Vector2 = _vec2(meta.get("hand_back", el_back_px + Vector2(-40.0, 30.0)))
-
 	var sh_front_px: Vector2 = _vec2(meta.get("shoulder_front", pelvis_px + Vector2(20.0, -100.0)))
-	var el_front_px: Vector2 = _vec2(meta.get("elbow_front", sh_front_px + Vector2(20.0, 45.0)))
-	var ha_front_px: Vector2 = _vec2(meta.get("hand_front", el_front_px + Vector2(15.0, 45.0)))
 
-	# 1) Legs parented to Pelvis (z = 1 back, z = 2 front)
+	# 1) Back leg: HipPivot -> ThighSprite + KneePivot -> ShinSprite (pure Sprite2D, zero WebGL warnings!)
 	_leg_back_pivot = Node2D.new()
 	_leg_back_pivot.name = "LegBackPivot"
 	_leg_back_pivot.position = hip_back_px - pelvis_px
 	_leg_back_pivot.z_index = 1
 	_pelvis.add_child(_leg_back_pivot)
-	_attach_bendable_limb("leg_back", _leg_back_pivot, part_textures["leg_back"],
-		parts_dict["leg_back"] as Dictionary, hip_back_px, knee_back_px, ankle_back_px)
+	_attach_part_sprite(_leg_back_pivot, "ThighBackSprite", part_textures["thigh_back"],
+		parts_dict["thigh_back"] as Dictionary, hip_back_px, 1)
+	_knee_back_pivot = Node2D.new()
+	_knee_back_pivot.name = "KneeBackPivot"
+	_knee_back_pivot.position = knee_back_px - hip_back_px
+	_leg_back_pivot.add_child(_knee_back_pivot)
+	_attach_part_sprite(_knee_back_pivot, "ShinBackSprite", part_textures["shin_back"],
+		parts_dict["shin_back"] as Dictionary, knee_back_px, 0)
 
+	# 2) Front leg: HipPivot -> ThighSprite + KneePivot -> ShinSprite
 	_leg_front_pivot = Node2D.new()
 	_leg_front_pivot.name = "LegFrontPivot"
 	_leg_front_pivot.position = hip_front_px - pelvis_px
 	_leg_front_pivot.z_index = 2
 	_pelvis.add_child(_leg_front_pivot)
-	_attach_bendable_limb("leg_front", _leg_front_pivot, part_textures["leg_front"],
-		parts_dict["leg_front"] as Dictionary, hip_front_px, knee_front_px, ankle_front_px)
+	_attach_part_sprite(_leg_front_pivot, "ThighFrontSprite", part_textures["thigh_front"],
+		parts_dict["thigh_front"] as Dictionary, hip_front_px, 1)
+	_knee_front_pivot = Node2D.new()
+	_knee_front_pivot.name = "KneeFrontPivot"
+	_knee_front_pivot.position = knee_front_px - hip_front_px
+	_leg_front_pivot.add_child(_knee_front_pivot)
+	_attach_part_sprite(_knee_front_pivot, "ShinFrontSprite", part_textures["shin_front"],
+		parts_dict["shin_front"] as Dictionary, knee_front_px, 0)
 
-	# 2) Torso parented to Pelvis (z = 3, jacket/belt/belly cleanly covers hip joints)
+	# 3) Torso parented to Pelvis (z = 3, jacket/belt/belly cleanly covers hip joints)
 	_torso_pivot = Node2D.new()
 	_torso_pivot.name = "TorsoPivot"
 	_torso_pivot.position = Vector2.ZERO
@@ -328,16 +333,16 @@ func _build_articulated_rig(meta: Dictionary) -> bool:
 	_attach_part_sprite(_torso_pivot, "TorsoSprite", part_textures["torso"],
 		parts_dict["torso"] as Dictionary, pelvis_px, 0)
 
-	# 3) Back arm parented to TorsoPivot with negative z_index so it stays locked to shoulder behind body
+	# 4) Back arm parented to TorsoPivot behind torso
 	_arm_back_pivot = Node2D.new()
 	_arm_back_pivot.name = "ArmBackPivot"
 	_arm_back_pivot.position = sh_back_px - pelvis_px
 	_arm_back_pivot.z_index = -3
 	_torso_pivot.add_child(_arm_back_pivot)
-	_attach_bendable_limb("arm_back", _arm_back_pivot, part_textures["arm_back"],
-		parts_dict["arm_back"] as Dictionary, sh_back_px, el_back_px, ha_back_px)
+	_attach_part_sprite(_arm_back_pivot, "ArmBackSprite", part_textures["arm_back"],
+		parts_dict["arm_back"] as Dictionary, sh_back_px, 0)
 
-	# 4) Head parented to TorsoPivot (z = +1 relative -> 4)
+	# 5) Head parented to TorsoPivot
 	_head_pivot = Node2D.new()
 	_head_pivot.name = "HeadPivot"
 	_head_pivot.position = neck_px - pelvis_px
@@ -346,14 +351,14 @@ func _build_articulated_rig(meta: Dictionary) -> bool:
 	_attach_part_sprite(_head_pivot, "HeadSprite", part_textures["head"],
 		parts_dict["head"] as Dictionary, neck_px, 0)
 
-	# 5) Front arm parented to TorsoPivot (z = +2 relative -> 5)
+	# 6) Front arm parented to TorsoPivot
 	_arm_front_pivot = Node2D.new()
 	_arm_front_pivot.name = "ArmFrontPivot"
 	_arm_front_pivot.position = sh_front_px - pelvis_px
 	_arm_front_pivot.z_index = 2
 	_torso_pivot.add_child(_arm_front_pivot)
-	_attach_bendable_limb("arm_front", _arm_front_pivot, part_textures["arm_front"],
-		parts_dict["arm_front"] as Dictionary, sh_front_px, el_front_px, ha_front_px)
+	_attach_part_sprite(_arm_front_pivot, "ArmFrontSprite", part_textures["arm_front"],
+		parts_dict["arm_front"] as Dictionary, sh_front_px, 0)
 
 	return true
 
@@ -368,92 +373,6 @@ func _attach_part_sprite(parent: Node2D, node_name: String, tex: Texture2D,
 	sp.position = Vector2(float(pmeta.get("ox", 0.0)), float(pmeta.get("oy", 0.0))) - pivot_px
 	sp.z_index = z_idx
 	parent.add_child(sp)
-
-
-func _attach_bendable_limb(limb_key: String, parent: Node2D, tex: Texture2D,
-		pmeta: Dictionary, root_px: Vector2, mid_px: Vector2, tip_px: Vector2) -> void:
-	var ox: float = float(pmeta.get("ox", 0.0))
-	var oy: float = float(pmeta.get("oy", 0.0))
-	var pw: float = maxf(2.0, float(pmeta.get("w", tex.get_width())))
-	var ph: float = maxf(2.0, float(pmeta.get("h", tex.get_height())))
-	var origin_local: Vector2 = Vector2(ox, oy) - root_px
-	var mid_local: Vector2 = mid_px - root_px
-	var tip_local: Vector2 = tip_px - root_px
-
-	# Build a lightweight MESH_COLS x (MESH_SEGMENTS+1) quad grid covering the part texture.
-	var axis: Vector2 = tip_local
-	var axis_len: float = maxf(8.0, axis.length())
-	var axis_dir: Vector2 = axis / axis_len
-	var mid_t: float = clampf(mid_local.dot(axis_dir) / axis_len, 0.22, 0.72)
-
-	var uv_pts := PackedVector2Array()
-	var rest_pts := PackedVector2Array()
-	var weights := PackedFloat32Array()
-	for r in range(MESH_SEGMENTS + 1):
-		var v_frac: float = float(r) / float(MESH_SEGMENTS)
-		for c in range(MESH_COLS):
-			var u_frac: float = float(c) / float(MESH_COLS - 1)
-			var uv := Vector2(u_frac * pw, v_frac * ph)
-			var local_pt: Vector2 = origin_local + uv
-			var proj_t: float = local_pt.dot(axis_dir) / axis_len
-			# Smooth weight across the knee/elbow hinge so fabric/outlines bend without creases.
-			var w: float = smoothstep(mid_t - 0.16, mid_t + 0.18, proj_t)
-			uv_pts.append(uv)
-			rest_pts.append(local_pt)
-			weights.append(w)
-
-	var polygons: Array = []
-	for r in range(MESH_SEGMENTS):
-		for c in range(MESH_COLS - 1):
-			var i0: int = r * MESH_COLS + c
-			var i1: int = i0 + 1
-			var i2: int = (r + 1) * MESH_COLS + c
-			var i3: int = i2 + 1
-			polygons.append(PackedInt32Array([i0, i1, i3]))
-			polygons.append(PackedInt32Array([i0, i3, i2]))
-
-	var mesh := Polygon2D.new()
-	mesh.name = limb_key + "_mesh"
-	mesh.texture = tex
-	mesh.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-	mesh.uv = uv_pts
-	mesh.polygon = rest_pts.duplicate()
-	mesh.polygons = polygons
-	parent.add_child(mesh)
-
-	_limb_meshes[limb_key] = {
-		"node": mesh,
-		"rest_pts": rest_pts,
-		"weights": weights,
-		"joint_local": mid_local,
-		"last_bend": 999.0,
-	}
-
-
-func _bend_limb(limb_key: String, bend_rad: float) -> void:
-	if not _limb_meshes.has(limb_key):
-		return
-	var entry: Dictionary = _limb_meshes[limb_key]
-	var last_bend: float = float(entry.get("last_bend", 999.0))
-	if absf(bend_rad - last_bend) < 0.004:
-		return
-	entry["last_bend"] = bend_rad
-	var mesh: Polygon2D = entry["node"] as Polygon2D
-	if mesh == null or not is_instance_valid(mesh):
-		return
-	var rest_pts: PackedVector2Array = entry["rest_pts"]
-	var weights: PackedFloat32Array = entry["weights"]
-	var joint: Vector2 = entry["joint_local"]
-	var deformed := PackedVector2Array()
-	deformed.resize(rest_pts.size())
-	for i in range(rest_pts.size()):
-		var w: float = weights[i]
-		if w <= 0.0001:
-			deformed[i] = rest_pts[i]
-		else:
-			var rel: Vector2 = rest_pts[i] - joint
-			deformed[i] = joint + rel.rotated(bend_rad * w)
-	mesh.polygon = deformed
 
 
 func _build_fallback_sprite() -> void:
@@ -580,8 +499,10 @@ func _animate_rig(_delta: float) -> void:
 		_leg_back_pivot.rotation = leg_back_rot
 	if _leg_front_pivot != null:
 		_leg_front_pivot.rotation = leg_front_rot
-	_bend_limb("leg_back", lb_knee)
-	_bend_limb("leg_front", lf_knee)
+	if _knee_back_pivot != null:
+		_knee_back_pivot.rotation = lb_knee
+	if _knee_front_pivot != null:
+		_knee_front_pivot.rotation = lf_knee
 
 	# 2) Pelvis vertical bounce (double frequency: rises on passing phase, drops on foot strike)
 	var hop_px: float = float(g.get("hop_px", 7.5))
@@ -643,8 +564,6 @@ func _animate_rig(_delta: float) -> void:
 		_arm_back_pivot.rotation = ab_rot
 	if _arm_front_pivot != null:
 		_arm_front_pivot.rotation = af_rot
-	_bend_limb("arm_back", (-c * elbow_flex * move_amt) - atk_arm * 0.35)
-	_bend_limb("arm_front", (c * elbow_flex * move_amt) - atk_arm * 0.42)
 
 	# 7) Root lunge displacement & flash/electric tint
 	var lunge_dir: Vector2 = IsoMath.approach_dir()

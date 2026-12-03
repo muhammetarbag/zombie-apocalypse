@@ -256,6 +256,45 @@ def save_cropped_part(rgba: np.ndarray, out_path: Path, pad: int = 4) -> dict[st
     return {"ox": x0, "oy": y0, "w": int(crop.shape[1]), "h": int(crop.shape[0])}
 
 
+def split_leg_at_knee(
+    leg_alpha: np.ndarray,
+    hip: list[int],
+    knee: list[int],
+    ankle: list[int],
+    knee_radius: float,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Split a leg alpha mask cleanly into thigh (hip->knee) and shin (knee->ankle)
+    with a rounded circular knee overlap so bending never creates a gap."""
+    h, w = leg_alpha.shape
+    yy, xx = np.mgrid[0:h, 0:w]
+    hx, hy = float(hip[0]), float(hip[1])
+    kx, ky = float(knee[0]), float(knee[1])
+    ax, ay = float(ankle[0]), float(ankle[1])
+
+    # Axis vector from hip to ankle; split plane passes through knee perpendicular to local limb direction
+    v1x, v1y = kx - hx, ky - hy
+    v2x, v2y = ax - kx, ay - ky
+    l1 = max(1.0, math.hypot(v1x, v1y))
+    l2 = max(1.0, math.hypot(v2x, v2y))
+    dx = v1x / l1 + v2x / l2
+    dy = v1y / l1 + v2y / l2
+    dl = max(1.0, math.hypot(dx, dy))
+    dx /= dl
+    dy /= dl
+
+    # Signed distance along limb axis from knee: < 0 is thigh side, > 0 is shin side
+    signed = (xx - kx) * dx + (yy - ky) * dy
+    dist_knee = np.hypot(xx - kx, yy - ky)
+    knee_cap = np.clip((knee_radius - dist_knee) / 2.0 + 0.5, 0.0, 1.0).astype(np.float32)
+
+    thigh_half = np.clip((-signed) / 2.5 + 0.5, 0.0, 1.0).astype(np.float32)
+    shin_half = np.clip((signed) / 2.5 + 0.5, 0.0, 1.0).astype(np.float32)
+
+    thigh_alpha = np.clip(np.maximum(thigh_half, knee_cap), 0.0, 1.0) * leg_alpha
+    shin_alpha = np.clip(np.maximum(shin_half, knee_cap), 0.0, 1.0) * leg_alpha
+    return thigh_alpha, shin_alpha
+
+
 def build_rig(name: str, spec: dict[str, Any]) -> dict[str, Any]:
     src = Image.open(WTO_DIR / f"zombie_{name}.png").convert("RGBA")
     arr = np.asarray(src, dtype=np.uint8)
@@ -276,19 +315,24 @@ def build_rig(name: str, spec: dict[str, Any]) -> dict[str, Any]:
     for pname in ["head", "arm_back", "arm_front", "leg_back", "leg_front"]:
         pm = poly_mask((w, h), polys[pname], feather=1.0)
         jm = circle_mask((w, h), joint_centers[pname], jr, feather=2.0)
-        # Keep limb pixels inside polygon OR inside rounded joint cap (clipped to character silhouette)
         part_masks[pname] = np.clip(np.maximum(pm, jm), 0.0, 1.0) * src_alpha
 
     # Prevent legs from bleeding into each other at crotch
     leg_overlap = np.minimum(part_masks["leg_back"], part_masks["leg_front"])
     if np.any(leg_overlap > 0.1):
-        # Assign disputed crotch pixels to leg_front (which draws above leg_back) and soften edge
         part_masks["leg_back"] = np.clip(part_masks["leg_back"] - part_masks["leg_front"] * 0.35, 0.0, 1.0)
 
-    # Torso mask: everything inside torso_keep_poly minus exterior limb extents,
-    # while keeping jacket/belt/belly hem cleanly overlapping hip joints!
+    # Split both legs cleanly into thigh + shin around knee joint
+    knee_r = jr * 0.92
+    part_masks["thigh_back"], part_masks["shin_back"] = split_leg_at_knee(
+        part_masks["leg_back"], spec["hip_back"], spec["knee_back"], spec["ankle_back"], knee_r
+    )
+    part_masks["thigh_front"], part_masks["shin_front"] = split_leg_at_knee(
+        part_masks["leg_front"], spec["hip_front"], spec["knee_front"], spec["ankle_front"], knee_r
+    )
+
+    # Torso mask: everything inside torso_keep_poly minus head/arms (0% ghost alpha)
     torso_keep = poly_mask((w, h), spec["torso_keep_poly"], feather=1.0)
-    # Subtract head and arms cleanly (0% ghost alpha; limbs carry their own joint caps)
     non_torso = np.zeros((h, w), dtype=np.float32)
     for pname in ["head", "arm_back", "arm_front"]:
         non_torso = np.maximum(non_torso, poly_mask((w, h), polys[pname], feather=0.6))
@@ -296,7 +340,6 @@ def build_rig(name: str, spec: dict[str, Any]) -> dict[str, Any]:
 
     torso_rgb = arr[:, :, :3].copy()
     if spec.get("inpaint_arm_front_on_torso", False):
-        # Fill the strip of torso obscured by Walker's forward-reaching arm_front using only opaque torso pixels
         arm_on_torso = (poly_mask((w, h), polys["arm_front"], feather=0.0) > 0.5) & (torso_keep > 0.5) & (src_alpha > 0.5)
         valid_torso = (torso_alpha > 0.75) & (~arm_on_torso)
         torso_rgb = diffuse_inpaint(torso_rgb, valid_torso, arm_on_torso, steps=45)
@@ -306,10 +349,16 @@ def build_rig(name: str, spec: dict[str, Any]) -> dict[str, Any]:
 
     part_dir = OUT_DIR / name
     meta_parts: dict[str, Any] = {}
-    for pname in ["arm_back", "leg_back", "leg_front", "head", "arm_front"]:
+    for pname in ["arm_back", "thigh_back", "shin_back", "thigh_front", "shin_front", "head", "arm_front"]:
         rgba = arr.copy()
         rgba[:, :, 3] = np.clip(part_masks[pname] * 255.0, 0, 255).astype(np.uint8)
         meta_parts[pname] = save_cropped_part(rgba, part_dir / f"{pname}.png")
+
+    # Remove superseded single-piece leg PNGs so the rig directory stays clean
+    for old_leg in ["leg_back.png", "leg_front.png", "leg_back.png.import", "leg_front.png.import"]:
+        old_p = part_dir / old_leg
+        if old_p.exists():
+            old_p.unlink()
 
     torso_rgba = np.zeros((h, w, 4), dtype=np.uint8)
     torso_rgba[:, :, :3] = torso_rgb
@@ -342,7 +391,7 @@ def render_preview(all_meta: dict[str, Any]) -> None:
     """Render an exploded-parts inspection sheet + 6-frame walk cycle preview."""
     # 1) Parts inspection sheet for all 6 zombies
     row_h = 260
-    part_order = ["arm_back", "leg_back", "leg_front", "torso", "head", "arm_front"]
+    part_order = ["arm_back", "thigh_back", "shin_back", "thigh_front", "shin_front", "torso", "head", "arm_front"]
     sheet = Image.new("RGBA", (len(part_order) * 200 + 260, len(SPECS) * row_h + 40), (26, 28, 32, 255))
     draw = ImageDraw.Draw(sheet)
     for r, name in enumerate(SPECS.keys()):
