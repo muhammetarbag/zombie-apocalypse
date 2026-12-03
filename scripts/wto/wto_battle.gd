@@ -57,6 +57,7 @@ var _blood_root: Node2D = null
 var _barricade_visual: WtoBattleExtras.BarricadeVisual = null
 var _world: Node2D = null
 var _vfx_layer: Node2D = null
+var _laser_layer: WtoBattleExtras.LaserSightLayer = null
 var _fog_layer: CanvasLayer = null
 var _atmosphere: WtoBattleExtras.AtmosphereOverlay = null
 var _camera: Camera2D = null
@@ -358,7 +359,12 @@ func _build_stage() -> void:
 
 	_vfx_layer = Node2D.new()
 	_vfx_layer.name = "VfxLayer"
+	_vfx_layer.z_index = 4
 	add_child(_vfx_layer)
+
+	_laser_layer = WtoBattleExtras.LaserSightLayer.new()
+	_laser_layer.name = "LaserSightLayer"
+	_vfx_layer.add_child(_laser_layer)
 
 	_fog_layer = CanvasLayer.new()
 	_fog_layer.name = "IsoFogLayer"
@@ -1172,6 +1178,63 @@ func _update_visual_extras() -> void:
 			break
 	if _atmosphere != null and is_instance_valid(_atmosphere):
 		_atmosphere.set_combat_mood(boss_alive, hp_ratio)
+	_update_laser_beams()
+
+
+func _update_laser_beams() -> void:
+	if _laser_layer == null or not is_instance_valid(_laser_layer):
+		return
+	var beams: Array[Dictionary] = []
+	var can_show: bool = _running and (_phase == "wave" or _phase == "breather") and not _overlay_open()
+	if not can_show:
+		_laser_layer.set_beams(beams)
+		return
+
+	var shooters: Array[WtoSurvivor] = []
+	if _player != null and is_instance_valid(_player):
+		shooters.append(_player)
+	for ally in _allies:
+		if ally != null and is_instance_valid(ally):
+			shooters.append(ally)
+
+	for s in shooters:
+		if not s.has_laser_sight() or s.is_reloading:
+			continue
+		var origin: Vector2 = s.get_laser_origin()
+		var dir: Vector2
+		if s == _player and not _auto_aim:
+			var to_mouse: Vector2 = _aim_pos - origin
+			dir = to_mouse.normalized() if to_mouse.length_squared() > 16.0 else s.get_laser_dir()
+		else:
+			dir = s.get_laser_dir()
+		if dir.length_squared() < 0.0001:
+			continue
+		var best_dist: float = 1350.0
+		var end_pt: Vector2 = origin + dir * best_dist
+		var hit_any: bool = false
+		for crate in _crates:
+			if crate == null or not is_instance_valid(crate) or not bool(crate.get("is_alive")):
+				continue
+			var cres: Dictionary = crate.call("check_ray_hit", origin, dir, best_dist)
+			if bool(cres.get("hit", false)):
+				var cpos: Vector2 = cres.get("pos", crate.global_position)
+				var d: float = origin.distance_to(cpos)
+				if d < best_dist:
+					best_dist = d
+					end_pt = cpos
+					hit_any = true
+		for z in _zombies:
+			if z == null or not is_instance_valid(z) or not z.is_alive:
+				continue
+			var zres: Dictionary = z.check_ray_hit(origin, dir, best_dist, 2.0)
+			if bool(zres.get("hit", false)):
+				var zdist: float = float(zres.get("dist", best_dist))
+				if zdist < best_dist:
+					best_dist = zdist
+					end_pt = zres.get("pos", z.get_body_pos())
+					hit_any = true
+		beams.append({"origin": origin, "end": end_pt, "hit": hit_any})
+	_laser_layer.set_beams(beams)
 
 
 func _on_thunder_triggered() -> void:
@@ -1218,10 +1281,12 @@ func _on_survivor_fired(shooter: Node2D, weapon_id: String, muzzle_pos: Vector2,
 		base_dir = IsoMath.fire_dir()
 
 	_play_sfx(sfx)
+	var has_flash_hider: bool = bool(stats.get("has_flash_hider", false))
 	if is_flame:
 		_vfx.spawn_flame_jet(origin, base_dir)
 	else:
-		_vfx.spawn_muzzle_flash(origin, base_dir, 1.35 if (weapon_id == "rpg" or weapon_id == "sniper") else 1.0)
+		if not has_flash_hider:
+			_vfx.spawn_muzzle_flash(origin, base_dir, 1.35 if (weapon_id == "rpg" or weapon_id == "sniper") else 1.0)
 		_vfx.spawn_shell_casing(origin)
 	_shake(0.22 if weapon_id == "rpg" else (0.16 if weapon_id == "sniper" else (0.12 if weapon_id == "shotgun" else (0.03 if is_flame else 0.06))))
 

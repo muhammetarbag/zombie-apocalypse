@@ -19,6 +19,7 @@ ARMS_DIR = RIG_DIR / "arms"
 UI_WEAPONS_DIR = ROOT / "assets" / "ui" / "weapons"
 RIG_META_PATH = RIG_DIR / "rig_meta.json"
 OUT_META_PATH = RIG_DIR / "weapon_arms_meta.json"
+UI_MOUNTS_PATH = RIG_DIR / "weapon_ui_mounts.json"
 SHEET_PATH = Path("/home/muhammet/.gemini/antigravity-cli/brain/d24dce3c-9d3a-49b7-854b-85a472ad5654/scratch/weapon_arms_sheet.png")
 
 INK = (20, 16, 15, 255)
@@ -81,6 +82,106 @@ NATIVE_EXACT = {
 }
 
 WEAPONS = ["pistol", "smg", "shotgun", "rifle", "assault_rifle", "sniper", "flamethrower", "rpg"]
+
+# Exact 2x horizontal mount anchors for every weapon in draw_weapon_horizontal()
+# coordinates (W=520, H=220, cy=110).
+HORIZONTAL_MOUNTS = {
+    "pistol": {
+        "red_dot": (256, 88),
+        "laser": (294, 124),
+        "flash_hider": (332, 100),
+        "extended_mag": (214, 164),
+        "heavy_barrel": (318, 100),
+    },
+    "smg": {
+        "red_dot": (244, 90),
+        "laser": (324, 124),
+        "flash_hider": (378, 107),
+        "extended_mag": (274, 188),
+        "heavy_barrel": (360, 107),
+    },
+    "shotgun": {
+        "red_dot": (228, 92),
+        "laser": (392, 124),
+        "flash_hider": (448, 102),
+        "extended_mag": (412, 116),
+        "heavy_barrel": (418, 102),
+    },
+    "rifle": {
+        "red_dot": (236, 66),
+        "laser": (340, 122),
+        "flash_hider": (458, 99),
+        "extended_mag": (242, 144),
+        "heavy_barrel": (412, 99),
+    },
+    "assault_rifle": {
+        "red_dot": (244, 88),
+        "laser": (336, 124),
+        "flash_hider": (448, 105),
+        "extended_mag": (268, 174),
+        "heavy_barrel": (406, 105),
+    },
+    "sniper": {
+        "red_dot": (238, 60),
+        "laser": (338, 128),
+        "flash_hider": (500, 104),
+        "extended_mag": (248, 166),
+        "heavy_barrel": (428, 104),
+    },
+    "flamethrower": {
+        "red_dot": (260, 86),
+        "laser": (364, 128),
+        "flash_hider": (462, 108),
+        "extended_mag": (290, 172),
+        "heavy_barrel": (420, 108),
+    },
+    "rpg": {
+        "red_dot": (256, 90),
+        "laser": (332, 124),
+        "flash_hider": (490, 110),
+        "extended_mag": (224, 164),
+        "heavy_barrel": (424, 110),
+    },
+}
+
+# Measured 1x pixel mount anchors on the 5 preserved native hand-drawn character arms
+NATIVE_MOUNTS = {
+    "rex_pistol": {
+        "red_dot": [182.0, 86.0],
+        "laser": [194.0, 105.0],
+        "flash_hider": [206.0, 98.0],
+        "extended_mag": [174.0, 122.0],
+        "heavy_barrel": [200.0, 96.0],
+    },
+    "rex_rifle": {
+        "red_dot": [146.0, 94.0],
+        "laser": [192.0, 128.0],
+        "flash_hider": [232.0, 136.0],
+        "extended_mag": [146.0, 152.0],
+        "heavy_barrel": [214.0, 130.0],
+    },
+    "rex_rpg": {
+        "red_dot": [158.0, 86.0],
+        "laser": [194.0, 114.0],
+        "flash_hider": [254.0, 134.0],
+        "extended_mag": [168.0, 124.0],
+        "heavy_barrel": [226.0, 124.0],
+    },
+    "dax_smg": {
+        "red_dot": [126.0, 98.0],
+        "laser": [162.0, 130.0],
+        "flash_hider": [184.0, 136.0],
+        "extended_mag": [144.0, 168.0],
+        "heavy_barrel": [174.0, 133.0],
+    },
+    "mia_rifle": {
+        "red_dot": [134.0, 84.0],
+        "laser": [182.0, 128.0],
+        "flash_hider": [242.0, 148.0],
+        "extended_mag": [134.0, 132.0],
+        "heavy_barrel": [210.0, 136.0],
+    },
+}
 
 
 def poly(d: ImageDraw.ImageDraw, pts, fill, outline=INK, width=5):
@@ -417,6 +518,11 @@ def draw_character_arm_with_weapon(char_id: str, weapon_id: str) -> tuple[Image.
     fore_c = (paste_x + fore_r[0], paste_y + fore_r[1])
     muz_c = (paste_x + muz_r[0], paste_y + muz_r[1])
 
+    mounts_1x = {}
+    for m_key, m_pt in HORIZONTAL_MOUNTS[weapon_id].items():
+        mr = map_pt(m_pt)
+        mounts_1x[m_key] = [round((paste_x + mr[0]) / 2.0, 1), round((paste_y + mr[1]) / 2.0, 1)]
+
     # 3. Back / Support arm reaching across chest to forend grip (drawn BEHIND weapon)
     far_sh = (sh_x + 68, sh_y + 16)
     if weapon_id != "pistol":
@@ -481,6 +587,7 @@ def draw_character_arm_with_weapon(char_id: str, weapon_id: str) -> tuple[Image.
         "h": y2 - oy,
         "muzzle": [round(muz_c[0] / 2.0, 1), round(muz_c[1] / 2.0, 1)],
         "barrel_deg": barrel_deg,
+        "mounts": mounts_1x,
     }
     return cropped, meta
 
@@ -505,8 +612,10 @@ def clean_mia_body_stock():
 
 
 def build_ui_weapon_icons():
-    """Exports matching crisp comic 2D icons for all 8 weapons in assets/ui/weapons/."""
+    """Exports matching crisp comic 2D icons for all 8 weapons in assets/ui/weapons/
+    and records normalized [0..1] attachment mount points in weapon_ui_mounts.json."""
     UI_WEAPONS_DIR.mkdir(parents=True, exist_ok=True)
+    ui_mounts = {}
     for wid in WEAPONS:
         wpn, _, _, _ = draw_weapon_horizontal(wid)
         bbox = wpn.getbbox()
@@ -520,6 +629,7 @@ def build_ui_weapon_icons():
             )
             crop = wpn.crop(box)
         else:
+            box = (0, 0, wpn.width, wpn.height)
             crop = wpn
         # Fit neatly centered onto 320x180 transparent canvas
         out = Image.new("RGBA", (320, 180), (0, 0, 0, 0))
@@ -527,8 +637,19 @@ def build_ui_weapon_icons():
         rw = max(1, int(round(crop.width * scale)))
         rh = max(1, int(round(crop.height * scale)))
         rs = crop.resize((rw, rh), Image.Resampling.LANCZOS)
-        out.alpha_composite(rs, ((320 - rw) // 2, (180 - rh) // 2))
+        off_x = (320 - rw) // 2
+        off_y = (180 - rh) // 2
+        out.alpha_composite(rs, (off_x, off_y))
         out.save(UI_WEAPONS_DIR / f"{wid}.png")
+
+        # Map each horizontal mount point into normalized [0..1, 0..1] of the 320x180 UI texture
+        w_m = {"scale": round(scale, 4)}
+        for m_key, m_pt in HORIZONTAL_MOUNTS[wid].items():
+            ux = (off_x + (m_pt[0] - box[0]) * scale) / 320.0
+            uy = (off_y + (m_pt[1] - box[1]) * scale) / 180.0
+            w_m[m_key] = [round(ux, 4), round(uy, 4)]
+        ui_mounts[wid] = w_m
+    UI_MOUNTS_PATH.write_text(json.dumps(ui_mounts, indent=2), encoding="utf-8")
 
 
 def build_clean_bodies(rig_meta: dict):
@@ -623,6 +744,7 @@ def main():
                     "h": wp["h"],
                     "muzzle": nm["muzzle"],
                     "barrel_deg": nm["barrel_deg"],
+                    "mounts": NATIVE_MOUNTS[native_key],
                 }
             else:
                 img, meta = draw_character_arm_with_weapon(cid, wid)

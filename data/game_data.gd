@@ -147,6 +147,39 @@ const ATTACHMENT_ORDER: Array[String] = [
 	"heavy_barrel",
 ]
 
+## Realistic per-weapon attachment compatibility:
+## - No flash hider on shotgun, pistol, flamethrower, or RPG
+## - No red dot on already-scoped marksman rifle or .50 sniper
+## - No laser/red_dot/flash_hider on flamethrower (only larger tank + heavy nozzle)
+## - RPG only accepts reinforced heavy warhead/barrel (no red dot, mag, laser, flash hider)
+const WEAPON_COMPATIBLE_ATTACHMENTS: Dictionary = {
+	"pistol": ["laser", "red_dot", "extended_mag", "heavy_barrel"],
+	"smg": ["laser", "red_dot", "flash_hider", "extended_mag", "heavy_barrel"],
+	"shotgun": ["laser", "red_dot", "extended_mag", "heavy_barrel"],
+	"rifle": ["flash_hider", "extended_mag", "heavy_barrel"],
+	"assault_rifle": ["laser", "red_dot", "flash_hider", "extended_mag", "heavy_barrel"],
+	"sniper": ["flash_hider", "extended_mag", "heavy_barrel"],
+	"flamethrower": ["extended_mag", "heavy_barrel"],
+	"rpg": ["heavy_barrel"],
+}
+
+
+static func get_compatible_attachments(weapon_id: String) -> Array[String]:
+	var out: Array[String] = []
+	var raw: Variant = WEAPON_COMPATIBLE_ATTACHMENTS.get(weapon_id, ATTACHMENT_ORDER)
+	if raw is Array:
+		for entry in (raw as Array):
+			var aid: String = String(entry)
+			if ATTACHMENTS.has(aid) and not out.has(aid):
+				out.append(aid)
+	return out
+
+
+static func is_attachment_compatible(weapon_id: String, att_id: String) -> bool:
+	if not WEAPONS.has(weapon_id) or not ATTACHMENTS.has(att_id):
+		return false
+	return get_compatible_attachments(weapon_id).has(att_id)
+
 const WEAPONS: Dictionary = {
 	"pistol": {
 		"id": "pistol",

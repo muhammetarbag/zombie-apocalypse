@@ -11,7 +11,29 @@
       206,
       98
     ],
-    "barrel_deg": 15.0
+    "barrel_deg": 15.0,
+    "mounts": {
+      "red_dot": [
+        182.0,
+        86.0
+      ],
+      "laser": [
+        194.0,
+        105.0
+      ],
+      "flash_hider": [
+        206.0,
+        98.0
+      ],
+      "extended_mag": [
+        174.0,
+        122.0
+      ],
+      "heavy_barrel": [
+        200.0,
+        96.0
+      ]
+    }
   },
   "rex_smg": {
     "base_rig": "rex_pistol",
@@ -25,6 +47,28 @@
       122.7
     ],
     "barrel_deg": 14.0,
+    "mounts": {
+      "red_dot": [
+        138.7,
+        101.1
+      ],
+      "laser": [
+        169.3,
+        124.2
+      ],
+      "flash_hider": [
+        194.1,
+        122.7
+      ],
+      "extended_mag": [
+        141.1,
+        146.2
+      ],
+      "heavy_barrel": [
+        186.4,
+        120.7
+      ]
+    },
     "body_path": "res://assets/wto/survivor_rig/bodies/rex_body.png"
   },
   "rex_shotgun": {
@@ -39,6 +83,28 @@
       134.4
     ],
     "barrel_deg": 14.0,
+    "mounts": {
+      "red_dot": [
+        142.0,
+        104.2
+      ],
+      "laser": [
+        214.6,
+        138.2
+      ],
+      "flash_hider": [
+        243.3,
+        134.4
+      ],
+      "extended_mag": [
+        224.9,
+        136.8
+      ],
+      "heavy_barrel": [
+        229.3,
+        130.9
+      ]
+    },
     "body_path": "res://assets/wto/survivor_rig/bodies/rex_body.png"
   },
   "rex_rifle": {
@@ -53,6 +119,28 @@
       134.6
     ],
     "barrel_deg": 14.0,
+    "mounts": {
+      "red_dot": [
+        149.2,
+        92.6
+      ],
+      "laser": [
+        192.0,
+        131.6
+      ],
+      "flash_hider": [
+        250.9,
+        134.6
+      ],
+      "extended_mag": [
+        142.8,
+        130.4
+      ],
+      "heavy_barrel": [
+        229.0,
+        129.2
+      ]
+    },
     "body_path": "res://assets/wto/survivor_rig/bodies/rex_body.png"
   },
   "rex_assault_rifle": {
@@ -67,7 +155,29 @@
       232,
       136
     ],
-    "barrel_deg": 19.0
+    "barrel_deg": 19.0,
+    "mounts": {
+      "red_dot": [
+        146.0,
+        94.0
+      ],
+      "laser": [
+        192.0,
+        128.0
+      ],
+      "flash_hider": [
+        232.0,
+        136.0
+      ],
+      "extended_mag": [
+        146.0,
+        152.0
+      ],
+      "heavy_barrel": [
+        214.0,
+        130.0
+      ]
+    }
   },
   "rex_sniper": {
     "base_rig": "rex_pistol",
@@ -81,6 +191,28 @@
       138.6
     ],
     "barrel_deg": 14.0,
+    "mounts": {
+      "red_dot": [
+        153.4,
+        85.6
+      ],
+      "laser": [
+        193.7,
+        130.7
+      ],
+      "flash_hider": [
+        275.2,
+        138.6
+      ],
+      "extended_mag": [
+        145.4,
+        138.2
+      ],
+      "heavy_barrel": [
+        240.2,
+        129.9
+      ]
+    },
     "body_path": "res://assets/wto/survivor_rig/bodies/rex_body.png"
   },
   "rex_flamethrower": {
@@ -95,6 +227,28 @@
       133.7
     ],
     "barrel_deg": 14.0,
+    "mounts": {
+      "red_dot": [
+        157.4,
+        100.7
+      ],
+      "laser": [
+        200.1,
+        131.7
+      ],
+      "flash_hider": [
+        247.1,
+        133.7
+      ],
+      "extended_mag": [
+        161.3,
+        143.4
+      ],
+      "heavy_barrel": [
+        227.9,
+        129.0
+      ]
+    },
     "body_path": "res://assets/wto/survivor_rig/bodies/rex_body.png"
   },
   "rex_rpg": {
@@ -109,7 +263,29 @@
       254,
       134
     ],
-    "barrel_deg": 20.0
+    "barrel_deg": 20.0,
+    "mounts": {
+      "red_dot": [
+        158.0,
+        86.0
+      ],
+      "laser": [
+        194.0,
+        114.0
+      ],
+      "flash_hider": [
+        254.0,
+        134.0
+      ],
+      "extended_mag": [
+        168.0,
+        124.0
+      ],
+      "heavy_barrel": [
+        226.0,
+        124.0
+      ]
+    }
   },
   "dax_pistol": {
     "base_rig": "dax_smg",
@@ -123,6 +299,28 @@
       101.9
     ],
     "barrel_deg": 14.0,
+    "mounts": {
+      "red_dot": [
+        145.6,
+        91.1
+      ],
+      "laser": [
+        155.7,
+        107.0
+      ],
+      "flash_hider": [
+        171.1,
+        101.9
+      ],
+      "extended_mag": [
+        124.3,
+        114.0
+      ],
+      "heavy_barrel": [
+        166.2,
+        100.7
+      ]
+    },
     "body_path": "res://assets/wto/survivor_rig/bodies/dax_body.png"
   },
   "dax_smg": {
@@ -137,7 +335,29 @@
       184,
       136
     ],
-    "barrel_deg": 20.0
+    "barrel_deg": 20.0,
+    "mounts": {
+      "red_dot": [
+        126.0,
+        98.0
+      ],
+      "laser": [
+        162.0,
+        130.0
+      ],
+      "flash_hider": [
+        184.0,
+        136.0
+      ],
+      "extended_mag": [
+        144.0,
+        168.0
+      ],
+      "heavy_barrel": [
+        174.0,
+        133.0
+      ]
+    }
   },
   "dax_shotgun": {
     "base_rig": "dax_smg",
@@ -151,6 +371,28 @@
       134.4
     ],
     "barrel_deg": 14.0,
+    "mounts": {
+      "red_dot": [
+        122.0,
+        104.2
+      ],
+      "laser": [
+        194.6,
+        138.2
+      ],
+      "flash_hider": [
+        223.3,
+        134.4
+      ],
+      "extended_mag": [
+        204.9,
+        136.8
+      ],
+      "heavy_barrel": [
+        209.3,
+        130.9
+      ]
+    },
     "body_path": "res://assets/wto/survivor_rig/bodies/dax_body.png"
   },
   "dax_rifle": {
@@ -165,6 +407,28 @@
       134.6
     ],
     "barrel_deg": 14.0,
+    "mounts": {
+      "red_dot": [
+        129.2,
+        92.6
+      ],
+      "laser": [
+        172.0,
+        131.6
+      ],
+      "flash_hider": [
+        230.9,
+        134.6
+      ],
+      "extended_mag": [
+        122.8,
+        130.4
+      ],
+      "heavy_barrel": [
+        209.0,
+        129.2
+      ]
+    },
     "body_path": "res://assets/wto/survivor_rig/bodies/dax_body.png"
   },
   "dax_assault_rifle": {
@@ -179,6 +443,28 @@
       130.8
     ],
     "barrel_deg": 14.0,
+    "mounts": {
+      "red_dot": [
+        126.9,
+        99.2
+      ],
+      "laser": [
+        165.6,
+        126.7
+      ],
+      "flash_hider": [
+        219.9,
+        130.8
+      ],
+      "extended_mag": [
+        128.1,
+        142.0
+      ],
+      "heavy_barrel": [
+        200.4,
+        125.9
+      ]
+    },
     "body_path": "res://assets/wto/survivor_rig/bodies/dax_body.png"
   },
   "dax_sniper": {
@@ -193,6 +479,28 @@
       138.6
     ],
     "barrel_deg": 14.0,
+    "mounts": {
+      "red_dot": [
+        133.4,
+        85.6
+      ],
+      "laser": [
+        173.7,
+        130.7
+      ],
+      "flash_hider": [
+        255.2,
+        138.6
+      ],
+      "extended_mag": [
+        125.4,
+        138.2
+      ],
+      "heavy_barrel": [
+        220.2,
+        129.9
+      ]
+    },
     "body_path": "res://assets/wto/survivor_rig/bodies/dax_body.png"
   },
   "dax_flamethrower": {
@@ -207,6 +515,28 @@
       133.7
     ],
     "barrel_deg": 14.0,
+    "mounts": {
+      "red_dot": [
+        137.4,
+        100.7
+      ],
+      "laser": [
+        180.1,
+        131.7
+      ],
+      "flash_hider": [
+        227.1,
+        133.7
+      ],
+      "extended_mag": [
+        141.3,
+        143.4
+      ],
+      "heavy_barrel": [
+        207.9,
+        129.0
+      ]
+    },
     "body_path": "res://assets/wto/survivor_rig/bodies/dax_body.png"
   },
   "dax_rpg": {
@@ -221,6 +551,28 @@
       116.2
     ],
     "barrel_deg": 16.0,
+    "mounts": {
+      "red_dot": [
+        123.1,
+        72.6
+      ],
+      "laser": [
+        156.2,
+        100.5
+      ],
+      "flash_hider": [
+        237.2,
+        116.2
+      ],
+      "extended_mag": [
+        96.5,
+        105.0
+      ],
+      "heavy_barrel": [
+        204.2,
+        106.7
+      ]
+    },
     "body_path": "res://assets/wto/survivor_rig/bodies/dax_body.png"
   },
   "mia_pistol": {
@@ -235,6 +587,28 @@
       103.9
     ],
     "barrel_deg": 14.0,
+    "mounts": {
+      "red_dot": [
+        145.6,
+        93.1
+      ],
+      "laser": [
+        155.7,
+        109.0
+      ],
+      "flash_hider": [
+        171.1,
+        103.9
+      ],
+      "extended_mag": [
+        124.3,
+        116.0
+      ],
+      "heavy_barrel": [
+        166.2,
+        102.7
+      ]
+    },
     "body_path": "res://assets/wto/survivor_rig/bodies/mia_body.png"
   },
   "mia_smg": {
@@ -249,6 +623,28 @@
       124.7
     ],
     "barrel_deg": 14.0,
+    "mounts": {
+      "red_dot": [
+        118.7,
+        103.1
+      ],
+      "laser": [
+        149.3,
+        126.2
+      ],
+      "flash_hider": [
+        174.1,
+        124.7
+      ],
+      "extended_mag": [
+        121.1,
+        148.2
+      ],
+      "heavy_barrel": [
+        166.4,
+        122.7
+      ]
+    },
     "body_path": "res://assets/wto/survivor_rig/bodies/mia_body.png"
   },
   "mia_shotgun": {
@@ -263,6 +659,28 @@
       136.4
     ],
     "barrel_deg": 14.0,
+    "mounts": {
+      "red_dot": [
+        122.0,
+        106.2
+      ],
+      "laser": [
+        194.6,
+        140.2
+      ],
+      "flash_hider": [
+        223.3,
+        136.4
+      ],
+      "extended_mag": [
+        204.9,
+        138.8
+      ],
+      "heavy_barrel": [
+        209.3,
+        132.9
+      ]
+    },
     "body_path": "res://assets/wto/survivor_rig/bodies/mia_body.png"
   },
   "mia_rifle": {
@@ -277,7 +695,29 @@
       242,
       148
     ],
-    "barrel_deg": 22.0
+    "barrel_deg": 22.0,
+    "mounts": {
+      "red_dot": [
+        134.0,
+        84.0
+      ],
+      "laser": [
+        182.0,
+        128.0
+      ],
+      "flash_hider": [
+        242.0,
+        148.0
+      ],
+      "extended_mag": [
+        134.0,
+        132.0
+      ],
+      "heavy_barrel": [
+        210.0,
+        136.0
+      ]
+    }
   },
   "mia_assault_rifle": {
     "base_rig": "mia_rifle",
@@ -291,6 +731,28 @@
       132.8
     ],
     "barrel_deg": 14.0,
+    "mounts": {
+      "red_dot": [
+        126.9,
+        101.2
+      ],
+      "laser": [
+        165.6,
+        128.7
+      ],
+      "flash_hider": [
+        219.9,
+        132.8
+      ],
+      "extended_mag": [
+        128.1,
+        144.0
+      ],
+      "heavy_barrel": [
+        200.4,
+        127.9
+      ]
+    },
     "body_path": "res://assets/wto/survivor_rig/bodies/mia_body.png"
   },
   "mia_sniper": {
@@ -305,6 +767,28 @@
       140.6
     ],
     "barrel_deg": 14.0,
+    "mounts": {
+      "red_dot": [
+        133.4,
+        87.6
+      ],
+      "laser": [
+        173.7,
+        132.7
+      ],
+      "flash_hider": [
+        255.2,
+        140.6
+      ],
+      "extended_mag": [
+        125.4,
+        140.2
+      ],
+      "heavy_barrel": [
+        220.2,
+        131.9
+      ]
+    },
     "body_path": "res://assets/wto/survivor_rig/bodies/mia_body.png"
   },
   "mia_flamethrower": {
@@ -319,6 +803,28 @@
       135.7
     ],
     "barrel_deg": 14.0,
+    "mounts": {
+      "red_dot": [
+        137.4,
+        102.7
+      ],
+      "laser": [
+        180.1,
+        133.7
+      ],
+      "flash_hider": [
+        227.1,
+        135.7
+      ],
+      "extended_mag": [
+        141.3,
+        145.4
+      ],
+      "heavy_barrel": [
+        207.9,
+        131.0
+      ]
+    },
     "body_path": "res://assets/wto/survivor_rig/bodies/mia_body.png"
   },
   "mia_rpg": {
@@ -333,6 +839,28 @@
       118.2
     ],
     "barrel_deg": 16.0,
+    "mounts": {
+      "red_dot": [
+        123.1,
+        74.6
+      ],
+      "laser": [
+        156.2,
+        102.5
+      ],
+      "flash_hider": [
+        237.2,
+        118.2
+      ],
+      "extended_mag": [
+        96.5,
+        107.0
+      ],
+      "heavy_barrel": [
+        204.2,
+        108.7
+      ]
+    },
     "body_path": "res://assets/wto/survivor_rig/bodies/mia_body.png"
   }
 }

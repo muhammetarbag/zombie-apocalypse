@@ -1305,4 +1305,48 @@ func _verify_wto_p2() -> void:
 			_check(arm_textures_seen.get("mia_sniper") != arm_textures_seen.get("mia_rifle"),
 				"wto-models: Mia sniper model differs from Mia rifle")
 
+		# 9. Realistic per-weapon attachment compatibility + visible mounted attachments + live laser sight
+		gs.call("reset_new_game")
+		gs.set("day", 12)
+		gs.set("scrap", 3000)
+		_check(not GameData.is_attachment_compatible("shotgun", "flash_hider"),
+			"wto-att: shotgun cannot mount flash_hider")
+		_check(GameData.is_attachment_compatible("shotgun", "red_dot") and GameData.is_attachment_compatible("shotgun", "laser"),
+			"wto-att: shotgun accepts red_dot and laser")
+		_check(not GameData.is_attachment_compatible("rpg", "red_dot") and not GameData.is_attachment_compatible("rpg", "extended_mag")
+			and not GameData.is_attachment_compatible("rpg", "laser") and not GameData.is_attachment_compatible("rpg", "flash_hider"),
+			"wto-att: rpg rejects red_dot, extended_mag, laser, flash_hider")
+		_check(GameData.is_attachment_compatible("rpg", "heavy_barrel"),
+			"wto-att: rpg accepts heavy_barrel")
+		_check(not GameData.is_attachment_compatible("flamethrower", "flash_hider") and not GameData.is_attachment_compatible("flamethrower", "red_dot"),
+			"wto-att: flamethrower rejects flash_hider and red_dot")
+		_check(not GameData.is_attachment_compatible("sniper", "red_dot") and GameData.is_attachment_compatible("sniper", "flash_hider"),
+			"wto-att: sniper rejects red_dot (already scoped) and accepts flash_hider")
+		gs.call("buy_weapon", "shotgun")
+		gs.call("buy_weapon", "rpg")
+		gs.call("buy_weapon", "assault_rifle")
+		_check(not bool(gs.call("buy_attachment", "shotgun", "flash_hider")),
+			"wto-att: GameState blocks buying flash_hider on shotgun")
+		_check(not bool(gs.call("buy_attachment", "rpg", "extended_mag")),
+			"wto-att: GameState blocks buying extended_mag on rpg")
+		_check(bool(gs.call("buy_attachment", "assault_rifle", "laser")), "wto-att: buy laser on AR")
+		_check(bool(gs.call("buy_attachment", "assault_rifle", "red_dot")), "wto-att: buy red_dot on AR")
+		_check(bool(gs.call("buy_attachment", "assault_rifle", "flash_hider")), "wto-att: buy flash_hider on AR")
+		gs.call("equip_weapon", 0, "assault_rifle")
+		gs.set("active_slot", 0)
+		if bt_s != null:
+			var bt_att: Node2D = bt_s.new() as Node2D
+			root.add_child(bt_att)
+			bt_att.call("start_night", 8)
+			var p_att: Node2D = bt_att.call("get_player") as Node2D
+			_check(p_att != null and bool(p_att.call("has_laser_sight")), "wto-att: player AR reports live laser sight active")
+			_check(p_att != null and bool(p_att.call("has_flash_hider")), "wto-att: player AR reports flash hider active")
+			_check(p_att != null and p_att.find_child("WeaponAttachLayer", true, false) != null,
+				"wto-att: WeaponAttachLayer mounted on survivor rig")
+			_check(bt_att.find_child("LaserSightLayer", true, false) != null,
+				"wto-att: LaserSightLayer mounted in battle")
+			root.remove_child(bt_att)
+			bt_att.queue_free()
+			await process_frame
+
 		gs.call("reset_new_game")

@@ -526,7 +526,7 @@ func equip_weapon(slot_index: int, weapon_id: String) -> bool:
 
 
 func buy_attachment(weapon_id: String, att_id: String) -> bool:
-	if not GameData.ATTACHMENTS.has(att_id):
+	if not GameData.is_attachment_compatible(weapon_id, att_id):
 		return false
 	if not unlocked_weapons.has(weapon_id):
 		return false
@@ -1014,7 +1014,7 @@ func load_game(custom_path: String = "") -> bool:
 		var installed: Array[String] = []
 		if raw_attachments is Dictionary and raw_attachments.has(key):
 			for att_id in _to_string_array(raw_attachments[key]):
-				if GameData.ATTACHMENTS.has(att_id) and not installed.has(att_id):
+				if GameData.is_attachment_compatible(key, att_id) and not installed.has(att_id):
 					installed.append(att_id)
 		weapon_attachments[key] = installed
 

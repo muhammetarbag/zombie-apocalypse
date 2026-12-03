@@ -101,6 +101,143 @@ class MuzzleFlash extends Node2D:
 		draw_circle(Vector2.ZERO, 13.0 * s, Color(1.0, 0.85, 0.42, 0.30 * s))
 
 
+class WeaponAttachLayer extends Node2D:
+	var weapon_id: String = "pistol"
+	var installed: Dictionary = {}
+	var mounts: Dictionary = {}
+	var barrel_rad: float = 0.24
+	var unit_scale: float = 1.0
+
+	func configure(p_wid: String, p_installed: Dictionary, p_mounts: Dictionary, p_barrel_rad: float, p_scale: float) -> void:
+		weapon_id = p_wid
+		installed = p_installed.duplicate()
+		mounts = p_mounts.duplicate(true)
+		barrel_rad = p_barrel_rad
+		unit_scale = p_scale
+		queue_redraw()
+
+	func _draw() -> void:
+		WtoSurvivor.draw_weapon_attachments(self, weapon_id, installed, mounts, barrel_rad, unit_scale, false)
+
+
+static func draw_weapon_attachments(ci: CanvasItem, p_weapon_id: String, installed: Dictionary,
+		mounts: Dictionary, barrel_rad: float, s: float, show_preview_laser: bool = false) -> void:
+	var ink := Color(0.08, 0.06, 0.06, 1.0)
+	var metal_dark := Color(0.16, 0.18, 0.21, 1.0)
+	var metal_mid := Color(0.32, 0.36, 0.41, 1.0)
+	var metal_hi := Color(0.58, 0.63, 0.69, 1.0)
+	var axis := Vector2(cos(barrel_rad), sin(barrel_rad))
+	var perp := Vector2(-axis.y, axis.x) # downward relative to barrel (+Y when barrel_rad == 0)
+
+	# 1. Heavy Barrel (reinforced fluted barrel sleeve / RPG warhead band / flamethrower pressure collar)
+	if bool(installed.get("heavy_barrel", false)) and mounts.has("heavy_barrel"):
+		var bp: Vector2 = mounts["heavy_barrel"]
+		ci.draw_set_transform(bp, barrel_rad, Vector2.ONE)
+		if p_weapon_id == "rpg":
+			# Reinforced high-explosive warhead jacket + gold band
+			var box := Rect2(-10.0 * s, -9.0 * s, 20.0 * s, 18.0 * s)
+			ci.draw_rect(box, Color(0.28, 0.34, 0.20, 1.0))
+			ci.draw_rect(Rect2(-4.0 * s, -8.5 * s, 8.0 * s, 17.0 * s), Color(0.92, 0.68, 0.18, 1.0))
+			ci.draw_rect(box, ink, false, maxf(1.4, 2.0 * s))
+		else:
+			var blen: float = (18.0 if p_weapon_id == "pistol" else 28.0) * s
+			var bh: float = (6.5 if p_weapon_id == "pistol" else 8.0) * s
+			var brect := Rect2(-blen * 0.5, -bh * 0.5, blen, bh)
+			ci.draw_rect(brect, metal_dark)
+			ci.draw_line(Vector2(-blen * 0.44, -bh * 0.22), Vector2(blen * 0.44, -bh * 0.22), metal_hi, maxf(1.2, 1.6 * s))
+			ci.draw_rect(brect, ink, false, maxf(1.3, 1.8 * s))
+			# Ribbed cooling bands
+			for rx in [-0.25, 0.0, 0.25]:
+				ci.draw_line(Vector2(blen * rx, -bh * 0.45), Vector2(blen * rx, bh * 0.45), ink, maxf(1.1, 1.5 * s))
+		ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+	# 2. Flash Hider (slotted tactical muzzle brake / flash suppressor at barrel tip)
+	if bool(installed.get("flash_hider", false)) and mounts.has("flash_hider"):
+		var mp: Vector2 = mounts["flash_hider"]
+		ci.draw_set_transform(mp, barrel_rad, Vector2.ONE)
+		var fh_rect := Rect2(-2.0 * s, -4.6 * s, 15.0 * s, 9.2 * s)
+		ci.draw_rect(fh_rect, metal_dark)
+		ci.draw_rect(Rect2(1.0 * s, -2.6 * s, 4.0 * s, 5.2 * s), metal_hi)
+		ci.draw_rect(Rect2(7.0 * s, -2.6 * s, 4.0 * s, 5.2 * s), metal_hi)
+		ci.draw_rect(fh_rect, ink, false, maxf(1.3, 1.8 * s))
+		ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+	# 3. Extended Magazine / Extended Shotgun Shell Tube / Twin Flamethrower Tank
+	if bool(installed.get("extended_mag", false)) and mounts.has("extended_mag"):
+		var egp: Vector2 = mounts["extended_mag"]
+		ci.draw_set_transform(egp, barrel_rad, Vector2.ONE)
+		if p_weapon_id == "shotgun":
+			# Extended under-barrel shell tube extending forward
+			var tube := Rect2(-4.0 * s, -3.5 * s, 26.0 * s, 7.0 * s)
+			ci.draw_rect(tube, metal_mid)
+			ci.draw_line(Vector2(-2.0 * s, -1.5 * s), Vector2(20.0 * s, -1.5 * s), metal_hi, maxf(1.1, 1.4 * s))
+			ci.draw_rect(tube, ink, false, maxf(1.3, 1.8 * s))
+		elif p_weapon_id == "flamethrower":
+			# Oversized pressurized twin auxiliary fuel canister underneath
+			var tank := Rect2(-22.0 * s, -4.0 * s, 44.0 * s, 14.0 * s)
+			ci.draw_rect(tank, Color(0.76, 0.28, 0.12, 1.0))
+			ci.draw_line(Vector2(-16.0 * s, -1.0 * s), Vector2(16.0 * s, -1.0 * s), Color(0.95, 0.56, 0.24, 1.0), maxf(1.5, 2.2 * s))
+			for tx in [-10.0, 0.0, 10.0]:
+				ci.draw_line(Vector2(tx * s, -3.5 * s), Vector2((tx - 3.0) * s, 9.5 * s), Color(0.96, 0.80, 0.22, 1.0), maxf(1.4, 2.0 * s))
+			ci.draw_rect(tank, ink, false, maxf(1.4, 2.0 * s))
+		else:
+			# Extended tactical magazine / drum baseplate protruding downward
+			var mag_w: float = (7.5 if p_weapon_id == "pistol" else 11.0) * s
+			var mag_h: float = (13.0 if p_weapon_id == "pistol" else 18.0) * s
+			var mag_poly := PackedVector2Array([
+				Vector2(-mag_w * 0.5, -2.0 * s),
+				Vector2(mag_w * 0.5, -2.0 * s),
+				Vector2(mag_w * 0.65, mag_h),
+				Vector2(-mag_w * 0.35, mag_h),
+			])
+			ci.draw_colored_polygon(mag_poly, metal_mid)
+			ci.draw_polyline(PackedVector2Array([mag_poly[0], mag_poly[1], mag_poly[2], mag_poly[3], mag_poly[0]]), ink, maxf(1.3, 1.8 * s), true)
+			# Polymer basepad accent
+			ci.draw_line(mag_poly[3] + Vector2(0.0, -2.0 * s), mag_poly[2] + Vector2(0.0, -2.0 * s), Color(0.86, 0.64, 0.24, 1.0), maxf(1.4, 2.2 * s))
+		ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+	# 4. Red Dot Optic (reflex sight housing on top rail with glowing crimson LED dot!)
+	if bool(installed.get("red_dot", false)) and mounts.has("red_dot"):
+		var rp: Vector2 = mounts["red_dot"]
+		ci.draw_set_transform(rp, barrel_rad, Vector2.ONE)
+		var rw: float = (13.0 if p_weapon_id == "pistol" else 19.0) * s
+		var rh: float = (9.0 if p_weapon_id == "pistol" else 12.0) * s
+		# Rail mount base
+		var base_r := Rect2(-rw * 0.5, -3.5 * s, rw, 4.0 * s)
+		ci.draw_rect(base_r, metal_dark)
+		ci.draw_rect(base_r, ink, false, maxf(1.2, 1.6 * s))
+		# Reflex optic hood
+		var hood_r := Rect2(-rw * 0.44, -rh, rw * 0.88, rh - 2.5 * s)
+		ci.draw_rect(hood_r, Color(0.14, 0.16, 0.19, 0.96))
+		ci.draw_rect(Rect2(-rw * 0.30, -rh + 2.0 * s, rw * 0.60, rh - 5.5 * s), Color(0.24, 0.44, 0.54, 0.55))
+		ci.draw_rect(hood_r, ink, false, maxf(1.3, 1.8 * s))
+		# Glowing red LED reticle dot inside the lens!
+		var dot_pos := Vector2(0.0, -rh * 0.55)
+		ci.draw_circle(dot_pos, maxf(1.6, 2.2 * s), Color(1.0, 0.14, 0.10, 0.96))
+		ci.draw_circle(dot_pos, maxf(3.0, 4.4 * s), Color(1.0, 0.18, 0.12, 0.32))
+		ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+	# 5. Underbarrel Tactical Laser Sight Module (with glowing red emitter lens)
+	if bool(installed.get("laser", false)) and mounts.has("laser"):
+		var lp: Vector2 = mounts["laser"]
+		ci.draw_set_transform(lp, barrel_rad, Vector2.ONE)
+		var lw: float = (13.0 if p_weapon_id == "pistol" else 18.0) * s
+		var lh: float = (6.5 if p_weapon_id == "pistol" else 7.5) * s
+		var lrect := Rect2(-lw * 0.5, -lh * 0.35, lw, lh)
+		ci.draw_rect(lrect, metal_dark)
+		ci.draw_line(Vector2(-lw * 0.38, -lh * 0.1), Vector2(lw * 0.25, -lh * 0.1), metal_hi, maxf(1.1, 1.4 * s))
+		ci.draw_rect(lrect, ink, false, maxf(1.3, 1.8 * s))
+		# Emitter diode lens at front tip
+		var emit_p := Vector2(lw * 0.52, lh * 0.15)
+		ci.draw_circle(emit_p, maxf(1.6, 2.1 * s), Color(1.0, 0.16, 0.12, 1.0))
+		ci.draw_circle(emit_p, maxf(3.4, 4.6 * s), Color(1.0, 0.12, 0.08, 0.34))
+		if show_preview_laser:
+			var beam_len: float = 175.0 * s
+			ci.draw_line(emit_p, emit_p + Vector2(beam_len, 0.0), Color(1.0, 0.12, 0.08, 0.24), maxf(3.2, 4.2 * s), true)
+			ci.draw_line(emit_p, emit_p + Vector2(beam_len, 0.0), Color(1.0, 0.26, 0.20, 0.85), maxf(1.2, 1.5 * s), true)
+		ci.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
 var role: String = "player"
 var survivor_name: String = "Rex"
 var weapon_id: String = "pistol"
@@ -135,6 +272,9 @@ var _knee_back_pivot: Node2D = null
 var _leg_front_pivot: Node2D = null
 var _knee_front_pivot: Node2D = null
 var _muzzle_marker: Node2D = null
+var _laser_marker: Node2D = null
+var _attach_visual: WeaponAttachLayer = null
+var _rig_mounts_local: Dictionary = {}
 var _using_rig: bool = false
 var _rig_key: String = ""
 var _rig_scale: float = 0.45
@@ -297,6 +437,32 @@ func get_muzzle_pos() -> Vector2:
 	if _rig == null or not is_instance_valid(_rig):
 		return global_position + Vector2(0.0, -sprite_height * 0.6)
 	return _rig.to_global(_muzzle_local)
+
+
+func has_laser_sight() -> bool:
+	return bool(stats.get("has_laser", false))
+
+
+func has_flash_hider() -> bool:
+	return bool(stats.get("has_flash_hider", false))
+
+
+func get_laser_origin() -> Vector2:
+	_ensure_nodes()
+	if _using_rig and _laser_marker != null and is_instance_valid(_laser_marker):
+		return _laser_marker.global_position
+	return get_muzzle_pos() + Vector2(0.0, 4.0)
+
+
+func get_laser_dir() -> Vector2:
+	if _using_rig and _arm_pivot != null and is_instance_valid(_arm_pivot):
+		var local_v := Vector2(cos(deg_to_rad(_rig_barrel_base_deg)), sin(deg_to_rad(_rig_barrel_base_deg)))
+		var p0: Vector2 = _arm_pivot.to_global(Vector2.ZERO)
+		var p1: Vector2 = _arm_pivot.to_global(local_v * 40.0)
+		var d: Vector2 = p1 - p0
+		if d.length_squared() > 0.01:
+			return d.normalized()
+	return _aim_dir.normalized() if _aim_dir.length_squared() > 0.01 else IsoMath.fire_dir()
 
 
 func try_fire(target_pos: Vector2) -> bool:
@@ -500,7 +666,7 @@ func _after_setup() -> void:
 
 
 func _build_stats() -> Dictionary:
-	if role == "player":
+	if role == "player" or role == "ally":
 		var game_state: Node = _get_game_state()
 		if game_state != null and game_state.has_method("get_weapon_stats"):
 			var live_stats: Variant = game_state.call("get_weapon_stats", weapon_id)
@@ -701,7 +867,10 @@ func _update_flash_layer() -> void:
 	else:
 		_flash_layer.position = _muzzle_local
 	_flash_layer.visible = _flash_timer > 0.0
-	_flash_layer.strength = clampf(_flash_timer / 0.07, 0.0, 1.0)
+	var flash_strength: float = clampf(_flash_timer / 0.07, 0.0, 1.0)
+	if has_flash_hider():
+		flash_strength *= 0.22
+	_flash_layer.strength = flash_strength
 	_flash_layer.flash_dir = _flash_dir
 	_flash_layer.flash_seed = _flash_seed
 	if _flash_timer > 0.0:
@@ -757,6 +926,7 @@ func _apply_sprite() -> void:
 
 func _try_build_articulated_rig(key: String) -> bool:
 	if _using_rig and _rig_key == key and _rig_parts_root != null and is_instance_valid(_rig_parts_root):
+		_refresh_attachment_visuals()
 		return true
 	var all_meta: Dictionary = _load_surv_rig_meta()
 	var arms_meta: Dictionary = _load_weapon_arms_meta()
@@ -867,9 +1037,44 @@ func _try_build_articulated_rig(key: String) -> bool:
 	_muzzle_marker.position = muzzle_px - shoulder_px
 	_arm_pivot.add_child(_muzzle_marker)
 
+	_rig_mounts_local.clear()
+	var raw_mounts: Variant = arm_entry.get("mounts", null)
+	if raw_mounts is Dictionary:
+		for mkey in (raw_mounts as Dictionary).keys():
+			_rig_mounts_local[String(mkey)] = _rig_vec2((raw_mounts as Dictionary)[mkey]) - shoulder_px
+	if not _rig_mounts_local.has("flash_hider"):
+		_rig_mounts_local["flash_hider"] = muzzle_px - shoulder_px
+
+	var barrel_rad: float = deg_to_rad(_rig_barrel_base_deg)
+	var laser_base: Vector2 = _rig_mounts_local.get("laser", muzzle_px - shoulder_px)
+	var emitter_fwd: float = 7.0 if weapon_id == "pistol" else 9.5
+	_laser_marker = Node2D.new()
+	_laser_marker.name = "LaserMarker"
+	_laser_marker.position = laser_base + Vector2(cos(barrel_rad), sin(barrel_rad)) * emitter_fwd
+	_arm_pivot.add_child(_laser_marker)
+
+	_attach_visual = WeaponAttachLayer.new()
+	_attach_visual.name = "WeaponAttachLayer"
+	_attach_visual.z_index = 2
+	_arm_pivot.add_child(_attach_visual)
+
 	_using_rig = true
 	_rig_key = key
+	_refresh_attachment_visuals()
 	return true
+
+
+func _refresh_attachment_visuals() -> void:
+	if _attach_visual == null or not is_instance_valid(_attach_visual):
+		return
+	var installed: Dictionary = {
+		"laser": bool(stats.get("has_laser", false)),
+		"red_dot": bool(stats.get("has_red_dot", false)),
+		"flash_hider": bool(stats.get("has_flash_hider", false)),
+		"extended_mag": bool(stats.get("has_extended_mag", false)),
+		"heavy_barrel": bool(stats.get("has_heavy_barrel", false)),
+	}
+	_attach_visual.configure(weapon_id, installed, _rig_mounts_local, deg_to_rad(_rig_barrel_base_deg), 1.0)
 
 
 func _clear_articulated_rig() -> void:
@@ -885,6 +1090,9 @@ func _clear_articulated_rig() -> void:
 	_leg_front_pivot = null
 	_knee_front_pivot = null
 	_muzzle_marker = null
+	_laser_marker = null
+	_attach_visual = null
+	_rig_mounts_local.clear()
 	_using_rig = false
 	_rig_key = ""
 

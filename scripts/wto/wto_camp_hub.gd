@@ -846,8 +846,9 @@ func _build_weapon_list() -> void:
 	var attach_caption := _label(_panel_root, Rect2(24.0, 440.0, 396.0, 18.0),
 		_loc("workshop.attachments", "ATTACHMENTS", "EKLENTİLER").to_upper(), 10, GOLD_DIM)
 	attach_caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	for index in GameData.ATTACHMENT_ORDER.size():
-		var att_id: String = String(GameData.ATTACHMENT_ORDER[index])
+	var compat_atts: Array[String] = GameData.get_compatible_attachments(_weapon)
+	for index in compat_atts.size():
+		var att_id: String = compat_atts[index]
 		var att: Dictionary = GameData.ATTACHMENTS.get(att_id, {})
 		var installed: bool = GameState.has_attachment(_weapon, att_id)
 		var row_rect := Rect2(24.0, 464.0 + float(index) * 50.0, 396.0, 46.0)
@@ -897,6 +898,14 @@ func _build_inventory() -> void:
 	render.size = Vector2(784.0, 242.0)
 	render.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_panel_root.add_child(render)
+
+	var att_preview := WeaponAttachPreview.new()
+	att_preview.name = "WeaponAttachPreview"
+	att_preview.position = render.position
+	att_preview.size = render.size
+	att_preview.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	att_preview.configure(_weapon, true)
+	_panel_root.add_child(att_preview)
 
 	var title := _label(_panel_root, Rect2(456.0, 352.0, 700.0, 30.0),
 		_weapon_name(_weapon).to_upper(), 20, BONE)
@@ -1078,8 +1087,9 @@ func _build_craft_panel() -> void:
 		"%s · %s" % [_loc("workshop.attachments", "ATTACHMENTS", "EKLENTİLER").to_upper(),
 		_weapon_name(_weapon).to_upper()], 11, GOLD_DIM)
 	caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	for index in GameData.ATTACHMENT_ORDER.size():
-		var att_id: String = String(GameData.ATTACHMENT_ORDER[index])
+	var compat_craft: Array[String] = GameData.get_compatible_attachments(_weapon)
+	for index in compat_craft.size():
+		var att_id: String = compat_craft[index]
 		var cell := Rect2(20.0 + float(index) * 367.0, 552.0, 357.0, 188.0)
 		_build_attachment_cell(cell, att_id)
 
@@ -1122,6 +1132,13 @@ func _build_weapon_cell(rect: Rect2, weapon_id: String) -> void:
 
 	_icon(cell, Rect2(10.0, 14.0, 134.0, 82.0), String(data.get("icon_path", "")),
 		Color(1.0, 1.0, 1.0, 1.0) if owned else LOCKED_TINT)
+	if owned:
+		var cell_att := WeaponAttachPreview.new()
+		cell_att.position = Vector2(10.0, 14.0)
+		cell_att.size = Vector2(134.0, 82.0)
+		cell_att.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		cell_att.configure(weapon_id, false)
+		cell.add_child(cell_att)
 	var name_label := _label(cell, Rect2(152.0, 8.0, 286.0, 26.0), _weapon_name(weapon_id), 14,
 		BONE if owned else LOCKED_TINT)
 	name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -2799,3 +2816,61 @@ class TreeCanvas:
 			hovered_id = ""
 			node_hovered.emit("")
 			queue_redraw()
+
+
+class WeaponAttachPreview extends Control:
+	const UI_MOUNTS_PATH := "res://assets/wto/survivor_rig/weapon_ui_mounts.json"
+	static var _ui_mounts_cache: Dictionary = {}
+
+	var weapon_id: String = "pistol"
+	var show_laser_beam: bool = false
+
+	func configure(p_weapon_id: String, p_show_beam: bool) -> void:
+		weapon_id = p_weapon_id
+		show_laser_beam = p_show_beam
+		queue_redraw()
+
+	static func _load_ui_mounts() -> Dictionary:
+		if not _ui_mounts_cache.is_empty():
+			return _ui_mounts_cache
+		if not FileAccess.file_exists(UI_MOUNTS_PATH):
+			return {}
+		var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(UI_MOUNTS_PATH))
+		if parsed is Dictionary:
+			_ui_mounts_cache = parsed as Dictionary
+		return _ui_mounts_cache
+
+	func _draw() -> void:
+		var installed: Dictionary = {
+			"laser": GameState.has_attachment(weapon_id, "laser"),
+			"red_dot": GameState.has_attachment(weapon_id, "red_dot"),
+			"flash_hider": GameState.has_attachment(weapon_id, "flash_hider"),
+			"extended_mag": GameState.has_attachment(weapon_id, "extended_mag"),
+			"heavy_barrel": GameState.has_attachment(weapon_id, "heavy_barrel"),
+		}
+		var any_on: bool = false
+		for v in installed.values():
+			if bool(v):
+				any_on = true
+				break
+		if not any_on:
+			return
+		var all_mounts: Dictionary = _load_ui_mounts()
+		if not all_mounts.has(weapon_id) or not (all_mounts[weapon_id] is Dictionary):
+			return
+		var raw: Dictionary = all_mounts[weapon_id] as Dictionary
+		# Match TextureRect STRETCH_KEEP_ASPECT_CENTERED for 320x180 weapon icon inside self.size
+		var aspect: float = 320.0 / 180.0
+		var draw_w: float = size.x
+		var draw_h: float = draw_w / aspect
+		if draw_h > size.y:
+			draw_h = size.y
+			draw_w = draw_h * aspect
+		var off := Vector2((size.x - draw_w) * 0.5, (size.y - draw_h) * 0.5)
+		var mounts_px: Dictionary = {}
+		for mkey in ["red_dot", "laser", "flash_hider", "extended_mag", "heavy_barrel"]:
+			var pt: Variant = raw.get(mkey, null)
+			if pt is Array and (pt as Array).size() >= 2:
+				mounts_px[mkey] = off + Vector2(float((pt as Array)[0]) * draw_w, float((pt as Array)[1]) * draw_h)
+		var unit_s: float = draw_w / 220.0
+		WtoSurvivor.draw_weapon_attachments(self, weapon_id, installed, mounts_px, 0.0, unit_s, show_laser_beam)

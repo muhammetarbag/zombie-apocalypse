@@ -590,3 +590,33 @@ class FieldTrap extends Node2D:
 				draw_texture_rect(_tex, Rect2(-36.0, -24.0, 72.0, 48.0), false)
 			else:
 				draw_rect(Rect2(-32.0, -8.0, 64.0, 16.0), Color(0.45, 0.48, 0.52))
+
+
+class LaserSightLayer extends Node2D:
+	var _beams: Array[Dictionary] = []
+
+	func set_beams(beams: Array[Dictionary]) -> void:
+		_beams = beams
+		queue_redraw()
+
+	func _draw() -> void:
+		for b in _beams:
+			var p0: Vector2 = b.get("origin", Vector2.ZERO)
+			var p1: Vector2 = b.get("end", Vector2.ZERO)
+			var hit: bool = bool(b.get("hit", false))
+			if p0.distance_squared_to(p1) < 4.0:
+				continue
+			# Soft crimson atmospheric glow
+			draw_line(p0, p1, Color(1.0, 0.08, 0.06, 0.18), 5.0, true)
+			# Crisp laser beam core
+			draw_line(p0, p1, Color(1.0, 0.22, 0.18, 0.80), 1.5, true)
+			# Emitter glint at underbarrel diode
+			draw_circle(p0, 2.8, Color(1.0, 0.25, 0.20, 0.92))
+			# Bright glowing red laser dot at impact point (brighter on zombie/crate hit!)
+			if hit:
+				draw_circle(p1, 8.0, Color(1.0, 0.10, 0.08, 0.26))
+				draw_circle(p1, 4.0, Color(1.0, 0.20, 0.16, 0.92))
+				draw_circle(p1, 1.8, Color(1.0, 0.88, 0.84, 0.98))
+			else:
+				draw_circle(p1, 4.5, Color(1.0, 0.12, 0.10, 0.22))
+				draw_circle(p1, 2.2, Color(1.0, 0.25, 0.20, 0.72))
