@@ -989,6 +989,13 @@ func _verify_wto_p2() -> void:
 			"wto-ux: duplicate building tabs omitted from top bar")
 		_check(hub.find_child("TopBackButton", true, false) == null,
 			"wto-ux: TopBackButton hidden on camp overview")
+		var decor_layer: Control = hub.find_child("CampDecor", true, false) as Control
+		_check(decor_layer != null and int(decor_layer.call("_hit", Vector2(720.0, 790.0))) == 2,
+			"wto-ux: clicking JENERATOR/YUKSELTMELER label strap hits upgrades hotspot")
+		_check(decor_layer != null and int(decor_layer.call("_hit", Vector2(570.0, 240.0))) == 1,
+			"wto-ux: clicking CADIR/URETIM label strap hits craft hotspot")
+		_check(decor_layer != null and int(decor_layer.call("_hit", Vector2(1308.0, 406.0))) == 0,
+			"wto-ux: clicking RV/HAYATTA KALANLAR label strap hits survivors hotspot")
 		hub.call("open_panel", "survivors")
 		await process_frame
 		_check(String(hub.call("get_active_panel")) == "survivors", "wto-p2: CampHub opens survivors notebook")

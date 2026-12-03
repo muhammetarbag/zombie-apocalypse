@@ -2651,6 +2651,7 @@ class CampLayer:
 		if event is InputEventMouseMotion:
 			var motion := event as InputEventMouseMotion
 			var hovered: int = _hit(motion.position)
+			mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if hovered >= 0 else Control.CURSOR_ARROW
 			if hovered != hover_index:
 				hover_index = hovered
 				hotspot_hovered.emit(hovered)
@@ -2665,6 +2666,9 @@ class CampLayer:
 					accept_event()
 
 	func _hit(point: Vector2) -> int:
+		for index in straps.size():
+			if (straps[index] as Rect2).grow(4.0).has_point(point):
+				return index
 		for index in hotspots.size():
 			if (hotspots[index] as Rect2).has_point(point):
 				return index
