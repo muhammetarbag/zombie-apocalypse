@@ -297,9 +297,13 @@ func _build_shell() -> void:
 	_flag_buttons.clear()
 	_build_camp()
 	_overlay_host = _stage_control("OverlayHost")
+	_overlay_host.z_index = 20
 	_build_top_bar()
+	_top_root.z_index = 30
 	_build_bottom_bar()
+	_bottom_root.z_index = 30
 	_build_toast_overlay()
+	_toast_panel.z_index = 40
 
 
 func _build_toast_overlay() -> void:
