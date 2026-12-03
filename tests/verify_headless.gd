@@ -1111,6 +1111,8 @@ func _verify_wto_p2() -> void:
 			var crate: Node2D = bt.call("spawn_supply_crate", Vector2(960.0, 560.0)) as Node2D
 			_check(crate != null, "wto-p3: SupplyCrate spawns cleanly")
 			if crate != null:
+				crate.set("_drop_alt", 0.0)
+				_check(bt.call("_pick_auto_crate_target") == crate, "wto-p4: auto-aim targets SupplyCrate without disabling auto-aim")
 				crate.call("take_damage", 99.0)
 				_check(int(bt.get("_crates_opened")) == 1, "wto-p3: breaking SupplyCrate increments crates_opened")
 			var scrap_before_sum: int = int(gs.get("scrap"))

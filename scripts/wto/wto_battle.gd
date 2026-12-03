@@ -728,14 +728,46 @@ func _update_player(delta: float) -> void:
 	_player.set_aim_pos(_aim_pos)
 
 	var can_fire: bool = (_phase == "wave" or _phase == "breather")
-	if _auto_aim:
-		if can_fire:
-			_player.tick_ai(delta, _zombies)
+	if not can_fire:
 		return
-	if _pointer_over_ui() or not can_fire:
-		return
-	if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+	var manual_fire: bool = not _pointer_over_ui() and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
+	if manual_fire:
+		_player.set_aim_pos(_aim_pos)
 		_player.try_fire(_aim_pos)
+		return
+	if _auto_aim:
+		var crate_target: Node2D = _pick_auto_crate_target()
+		if crate_target != null:
+			var cpos: Vector2 = crate_target.call("get_center_pos")
+			_player.set_aim_pos(cpos)
+			_player.try_fire(cpos)
+			return
+		_player.tick_ai(delta, _zombies)
+
+
+func _pick_auto_crate_target() -> Node2D:
+	if _crates.is_empty():
+		return null
+	# Don't ignore a zombie chewing right on the barricade.
+	for z in _zombies:
+		if z != null and is_instance_valid(z) and z.is_alive:
+			if IsoMath.dist_to_barricade(z.position) < 95.0:
+				return null
+	for crate in _crates:
+		if crate != null and is_instance_valid(crate) and bool(crate.get("is_alive")):
+			if float(crate.get("_drop_alt")) <= 240.0:
+				return crate
+	return null
+
+
+func _crate_at(point: Vector2) -> Node2D:
+	for crate in _crates:
+		if crate == null or not is_instance_valid(crate) or not bool(crate.get("is_alive")):
+			continue
+		var cpos: Vector2 = crate.call("get_center_pos")
+		if point.distance_to(cpos) <= 44.0:
+			return crate
+	return null
 
 
 func _update_allies(delta: float) -> void:
@@ -763,7 +795,7 @@ func _update_hud(delta: float) -> void:
 	if _player != null and is_instance_valid(_player):
 		spread_px += float(_player.stats.get("spread_deg", 2.0)) * 2.4
 	_hud.set_crosshair_pos(get_viewport().get_mouse_position(), spread_px,
-		_zombie_at(_aim_pos) != null, not overlay and _running)
+		_zombie_at(_aim_pos) != null or _crate_at(_aim_pos) != null, not overlay and _running)
 	if _hud_timer > 0.0:
 		return
 	_hud_timer = HUD_REFRESH
