@@ -66,10 +66,10 @@ const HOTSPOT_GENERATOR := Rect2(595.0, 535.0, 280.0, 220.0)
 const HOTSPOT_PANELS: Array[String] = ["survivors", "craft", "upgrades"]
 
 ## Survivor standing anchors on the vista (feet position) and label straps.
-const SURVIVOR_REX := Vector2(1035.0, 535.0)
-const SURVIVOR_DAX := Vector2(1155.0, 465.0)
-const SURVIVOR_MIA := Vector2(935.0, 585.0)
-const SURVIVOR_SIZE := Vector2(128.0, 180.0)
+const SURVIVOR_REX := Vector2(1018.0, 525.0)
+const SURVIVOR_DAX := Vector2(1148.0, 462.0)
+const SURVIVOR_MIA := Vector2(905.0, 575.0)
+const SURVIVOR_SIZE := Vector2(116.0, 164.0)
 
 const LABEL_RV := Rect2(1210.0, 380.0, 196.0, 52.0)
 const LABEL_TENT := Rect2(472.0, 214.0, 196.0, 52.0)
@@ -587,6 +587,7 @@ func _add_flag_button(parent: Control, lang: String, path: String, rect: Rect2) 
 	button.text = ""
 	button.focus_mode = Control.FOCUS_NONE
 	button.mouse_filter = Control.MOUSE_FILTER_STOP
+	button.clip_contents = true
 	button.add_theme_stylebox_override("normal", _style(Color(0.10, 0.09, 0.08, 0.98),
 		CRIMSON_BRIGHT if active else IRON_EDGE, 3, 2 if active else 1))
 	button.add_theme_stylebox_override("hover", _style(Color(0.16, 0.13, 0.10, 0.98),
@@ -603,8 +604,9 @@ func _add_flag_button(parent: Control, lang: String, path: String, rect: Rect2) 
 	flag.texture = _texture(path)
 	flag.position = Vector2(4.0, 4.0)
 	flag.size = rect.size - Vector2(8.0, 8.0)
+	flag.custom_minimum_size = rect.size - Vector2(8.0, 8.0)
 	flag.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	flag.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	flag.stretch_mode = TextureRect.STRETCH_SCALE
 	flag.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	flag.modulate = Color(1.0, 1.0, 1.0, 1.0) if active else Color(0.62, 0.60, 0.58, 1.0)
 	button.add_child(flag)
@@ -1420,7 +1422,7 @@ func _stage_control(node_name: String) -> Control:
 	control.name = node_name
 	control.position = Vector2.ZERO
 	control.size = DESIGN
-	control.mouse_filter = Control.MOUSE_FILTER_PASS
+	control.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_design.add_child(control)
 	return control
 
@@ -2148,7 +2150,6 @@ class CampLayer:
 			LAYER_EDGE:
 				_draw_edges()
 			LAYER_FENCE:
-				_draw_fence()
 				_draw_hotspots()
 				_draw_straps()
 
