@@ -527,11 +527,7 @@ func _spawn_turret() -> void:
 
 
 func _turret_unlocked() -> bool:
-	if _mod_bool("turret_unlocked", false):
-		return true
-	var tier: int = int(GameState.barricade_tier)
-	var fortification: int = _skill_level("fortification")
-	return tier >= 1 or fortification >= 1
+	return _mod_bool("turret_unlocked", false)
 
 
 func _skill_level(skill_id: String) -> int:
@@ -946,11 +942,8 @@ func _resolve_shot(origin: Vector2, dir: Vector2, damage: float, pierce: int, bl
 			amount *= _crit_mult()
 		zombie.take_damage(amount, is_head, knockback, crit)
 		GameState.record_combat_stat(amount)
-		_vfx.spawn_damage_number(hit_pos, int(round(amount)), crit, crit)
+		_vfx.spawn_damage_number(hit_pos, int(round(amount)), crit, false)
 		_vfx.spawn_blood(hit_pos, dir, is_head or crit)
-		if crit and not _electric_enabled():
-			# Legacy crit arc still fires until the tree takes over chaining.
-			_chain_lightning(zombie, amount * 0.45, 1 + _skill_level("marksmanship") / 2)
 		if _roll_explosive():
 			var blast_radius: float = _mod_float("explosive_radius", 72.0)
 			var blast_damage: float = amount * _mod_float("explosive_dmg_mult", 1.0) * 0.75
@@ -980,7 +973,7 @@ func _spread_dir(dir: Vector2, half_angle_deg: float) -> Vector2:
 
 
 func _crit_chance() -> float:
-	var tree_chance: float = _mod_float("crit_chance", 0.10)
+	var tree_chance: float = _mod_float("crit_chance", 0.0)
 	var skill_chance: float = 0.02 * float(_skill_level("marksmanship"))
 	return clampf(tree_chance + skill_chance, 0.0, 0.95)
 
@@ -1164,8 +1157,10 @@ func _on_zombie_died(zombie: WtoZombie, was_headshot: bool, scrap_reward: int) -
 	_zombies.erase(zombie)
 	_wave_alive = maxi(0, _wave_alive - 1)
 	_kills += 1
+	GameState.total_kills += 1
 	if was_headshot:
 		_headshots += 1
+		GameState.total_headshots += 1
 
 	_vfx.spawn_blood(body_pos, Vector2.UP, true)
 	var reward: int = 0
@@ -1178,8 +1173,6 @@ func _on_zombie_died(zombie: WtoZombie, was_headshot: bool, scrap_reward: int) -
 	if is_boss:
 		_shake(0.55)
 		_hud.show_wave_banner(Loc.t("wto.boss_defeated"), Loc.t("zombie.boss.name"), CRIMSON)
-	elif not was_headshot and randf() < 0.07 + 0.02 * float(_skill_level("fortification")):
-		_apply_splash(body_pos, 96.0, 26.0)
 	# WtoZombie plays its 0.45s collapse animation and calls queue_free() itself.
 
 
@@ -1219,10 +1212,11 @@ func _trigger_defeat() -> void:
 # ------------------------------------------------------------------ intel/UI
 
 func _request_intel(zombie_type: String) -> void:
-	if _intel_seen.has(zombie_type):
+	if zombie_type.is_empty():
 		return
-	_intel_seen[zombie_type] = true
-	GameState.set_meta("wto_intel_seen", _intel_seen)
+	if GameState.has_seen_zombie(zombie_type):
+		return
+	GameState.mark_zombie_seen(zombie_type)
 	if _intel_panel != null and is_instance_valid(_intel_panel):
 		if not _intel_queue.has(zombie_type):
 			_intel_queue.append(zombie_type)
@@ -1259,15 +1253,6 @@ func _on_intel_dismissed(panel: Control) -> void:
 func _load_intel_seen() -> void:
 	_intel_seen.clear()
 	_intel_queue.clear()
-	var fresh_run: bool = _day <= 1 and int(GameState.total_kills) <= 0
-	if fresh_run:
-		GameState.set_meta("wto_intel_seen", {})
-		return
-	if not GameState.has_meta("wto_intel_seen"):
-		return
-	var stored: Variant = GameState.get_meta("wto_intel_seen")
-	if stored is Dictionary:
-		_intel_seen = (stored as Dictionary).duplicate(true)
 
 
 func _on_settings_requested() -> void:

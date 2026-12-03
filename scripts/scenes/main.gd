@@ -116,6 +116,7 @@ func _continue_game() -> void:
 
 func _start_battle() -> void:
 	_view = "battle"
+	GameState.take_night_snapshot()
 	_call_audio("stop_menu_music")
 	_clear_screen()
 	var battle := WtoBattle.new()

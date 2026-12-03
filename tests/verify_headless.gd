@@ -999,3 +999,66 @@ func _verify_wto_p2() -> void:
 		hub.queue_free()
 		await process_frame
 		_check(true, "wto-p2: WtoCampHub teardown clean with zero dangling signals")
+
+	# 4. Playtest regression checks (un-upgraded perks off, persistent zombie intel, auto-fire stance & aim alignment)
+	if gs != null:
+		gs.call("reset_new_game")
+		var base_mods: Dictionary = gs.call("get_combat_modifiers") as Dictionary
+		_check(is_zero_approx(float(base_mods.get("crit_chance", -1.0))), "wto-fix: un-upgraded crit_chance == 0")
+		_check(is_zero_approx(float(base_mods.get("electric_chance", -1.0))), "wto-fix: un-upgraded electric_chance == 0")
+		_check(is_zero_approx(float(base_mods.get("explosive_chance", -1.0))), "wto-fix: un-upgraded explosive_chance == 0")
+		_check(not bool(base_mods.get("turret_unlocked", true)), "wto-fix: un-upgraded turret_unlocked == false")
+		_check(is_zero_approx(float(base_mods.get("wall_regen_per_sec", -1.0))), "wto-fix: un-upgraded wall_regen_per_sec == 0")
+		_check(is_zero_approx(float(base_mods.get("thorns_bonus", -1.0))), "wto-fix: un-upgraded thorns_bonus == 0")
+
+		# Persistent first-encounter intel across consecutive nights
+		var battle_s := _load_script("res://scripts/wto/wto_battle.gd")
+		if battle_s != null:
+			var b1: Node2D = battle_s.new() as Node2D
+			root.add_child(b1)
+			b1.call("start_night", 1)
+			b1.call("_request_intel", "walker")
+			_check(bool(gs.call("has_seen_zombie", "walker")), "wto-fix: walker marked seen on Night 1")
+			_check(b1.get("_intel_panel") != null, "wto-fix: intel panel opens on first walker encounter")
+			root.remove_child(b1)
+			b1.queue_free()
+			await process_frame
+
+			var b2: Node2D = battle_s.new() as Node2D
+			root.add_child(b2)
+			b2.call("start_night", 2)
+			b2.call("_request_intel", "walker")
+			_check(b2.get("_intel_panel") == null, "wto-fix: walker intel does NOT re-open on Night 2")
+			root.remove_child(b2)
+			b2.queue_free()
+			await process_frame
+
+		# Automatic rifle stays shouldered across sustained rapid fire & tracks aim direction
+		var surv_s := _load_script("res://scripts/wto/wto_survivor.gd")
+		if surv_s != null:
+			gs.call("reset_new_game")
+			gs.set("day", 10)
+			gs.set("scrap", 2000)
+			_check(bool(gs.call("buy_weapon", "assault_rifle")), "wto-fix: buy assault_rifle succeeds")
+			_check(bool(gs.call("equip_weapon", 0, "assault_rifle")), "wto-fix: equip assault_rifle in slot 0")
+			gs.set("active_slot", 0)
+			var surv: Node2D = surv_s.new() as Node2D
+			root.add_child(surv)
+			surv.call("setup_player")
+			_check(String(surv.get("weapon_id")) == "assault_rifle", "wto-fix: survivor armed with assault_rifle")
+			var target_right: Vector2 = surv.global_position + Vector2(420.0, 120.0)
+			_check(bool(surv.call("try_fire", target_right)), "wto-fix: AR fires first round")
+			_check(String(surv.get("_sprite_path")).ends_with("rex_rifle_1.png"), "wto-fix: AR enters shouldered stance")
+			# Advance past flash timer (0.07s) while inside burst hold window -> must stay shouldered!
+			surv.call("_process", 0.09)
+			surv.call("_process", 0.09)
+			_check(String(surv.get("_sprite_path")).ends_with("rex_rifle_1.png"), "wto-fix: AR stays shouldered between automatic rounds")
+			# Aiming behind/left flips facing so barrel aligns with left-side target
+			var target_left: Vector2 = surv.global_position + Vector2(-380.0, 200.0)
+			surv.call("set_aim_pos", target_left)
+			surv.call("_process", 0.05)
+			_check(float(surv.get("_facing")) < 0.0, "wto-fix: survivor flips facing when aiming left")
+			root.remove_child(surv)
+			surv.queue_free()
+			await process_frame
+		gs.call("reset_new_game")

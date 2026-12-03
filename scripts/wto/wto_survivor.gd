@@ -15,7 +15,8 @@ signal dry_fired()
 
 const PLAYER_HEIGHT := 152.0
 const TURRET_HEIGHT := 114.0
-const MAX_LEAN_DEG := 11.0
+const MAX_LEAN_DEG := 28.0
+const AIM_HOLD_DURATION := 0.55
 const MELEE_RADIUS := 78.0
 const MELEE_COOLDOWN := 0.85
 const MELEE_DAMAGE := 26.0
@@ -43,12 +44,30 @@ const SPRITE_PATHS: Dictionary = {
 ## Muzzle anchor as a fraction of the rendered sprite height, measured from the
 ## feet anchor. Tuned per hand-drawn sprite so the flash sits on the barrel.
 const MUZZLE_FRACTIONS: Dictionary = {
-	"rex_pistol": Vector2(0.31, -0.66),
-	"rex_rifle": Vector2(0.38, -0.665),
-	"rex_rpg": Vector2(0.43, -0.615),
-	"dax_smg": Vector2(0.33, -0.655),
-	"mia_rifle": Vector2(0.38, -0.665),
-	"turret": Vector2(0.42, -0.575),
+	"rex_pistol": Vector2(0.291, -0.713),
+	"rex_rifle": Vector2(0.324, -0.596),
+	"rex_rifle_0": Vector2(0.303, -0.512),
+	"rex_rifle_1": Vector2(0.357, -0.717),
+	"rex_rifle_2": Vector2(0.303, -0.533),
+	"rex_rifle_3": Vector2(0.294, -0.403),
+	"rex_rpg": Vector2(0.356, -0.603),
+	"dax_smg": Vector2(0.258, -0.601),
+	"mia_rifle": Vector2(0.339, -0.568),
+	"turret": Vector2(0.500, -0.568),
+}
+
+## Natural drawn barrel angle (degrees clockwise from +X) for each sprite.
+const BARREL_BASE_ANGLE_DEG: Dictionary = {
+	"rex_pistol": 15.0,
+	"rex_rifle": 19.0,
+	"rex_rifle_0": 24.0,
+	"rex_rifle_1": 7.0,
+	"rex_rifle_2": 24.0,
+	"rex_rifle_3": 36.0,
+	"rex_rpg": 12.0,
+	"dax_smg": 8.0,
+	"mia_rifle": 21.0,
+	"turret": 6.0,
 }
 
 const ELLIPSE_Y_SCALE := 0.34
@@ -101,12 +120,14 @@ var _texture: Texture2D = null
 var _sprite_path: String = ""
 var _muzzle_local: Vector2 = Vector2(24.0, -66.0)
 var _aim_dir: Vector2 = IsoMath.fire_dir()
+var _facing: float = 1.0
 var _has_aim: bool = false
 var _fire_cooldown: float = 0.0
 var _fire_rate_mult: float = 1.0
 var _reload_timer: float = 0.0
 var _reload_duration: float = 1.2
 var _recoil_kick: float = 0.0
+var _aim_hold_timer: float = 0.0
 var _flash_timer: float = 0.0
 var _flash_dir: Vector2 = IsoMath.fire_dir()
 var _flash_seed: int = 0
@@ -136,7 +157,8 @@ func _process(delta: float) -> void:
 	_melee_cooldown = maxf(0.0, _melee_cooldown - dt)
 	_melee_timer = maxf(0.0, _melee_timer - dt)
 	_flash_timer = maxf(0.0, _flash_timer - dt)
-	_recoil_kick = maxf(0.0, _recoil_kick - dt * 12.0)
+	_aim_hold_timer = maxf(0.0, _aim_hold_timer - dt)
+	_recoil_kick = maxf(0.0, _recoil_kick - dt * 14.0)
 	_walk_impulse = maxf(0.0, _walk_impulse - dt * 2.2)
 	_update_reload(dt)
 	_sync_lane()
@@ -231,9 +253,14 @@ func refresh_weapon() -> void:
 func set_aim_pos(pos: Vector2) -> void:
 	aim_pos = pos
 	_has_aim = true
-	var to_pos: Vector2 = pos - global_position
+	var shoulder: Vector2 = global_position + Vector2(0.0, -sprite_height * 0.64)
+	var to_pos: Vector2 = pos - shoulder
 	if to_pos.length_squared() > 4.0:
 		_aim_dir = to_pos.normalized()
+	if to_pos.x < -24.0:
+		_facing = -1.0
+	elif to_pos.x > 24.0:
+		_facing = 1.0
 
 
 func get_muzzle_pos() -> Vector2:
@@ -259,17 +286,22 @@ func try_fire(target_pos: Vector2) -> bool:
 	mag = maxi(0, mag - 1)
 	var rate: float = maxf(0.05, _stat_float("fire_rate", 2.0) * _fire_rate_mult)
 	_fire_cooldown = 1.0 / rate
+	_aim_hold_timer = AIM_HOLD_DURATION
+	_flash_timer = 0.07
+	_flash_seed = int(_anim_time * 1000.0) + randi() % 997
+	_recoil_kick = clampf(_stat_float("recoil", 2.0) * 0.22, 0.32, 1.35)
 	set_aim_pos(target_pos)
+	_sync_rifle_frame(0.0)
+	_update_lean(0.25)
+	if _rig != null and is_instance_valid(_rig):
+		_rig.scale.x = _facing * absf(_rig.scale.x) if absf(_rig.scale.x) > 0.01 else _facing
+		_rig.rotation = deg_to_rad(aim_lean) * _facing
 	var muzzle: Vector2 = get_muzzle_pos()
 	var shot_dir: Vector2 = target_pos - muzzle
 	if shot_dir.length_squared() > 1.0:
 		_flash_dir = shot_dir.normalized()
 	else:
 		_flash_dir = IsoMath.fire_dir()
-	_flash_timer = 0.07
-	_flash_seed = int(_anim_time * 1000.0) + randi() % 997
-	_recoil_kick = clampf(_stat_float("recoil", 2.0) * 0.30, 0.55, 3.0)
-	_walk_impulse = maxf(_walk_impulse, 0.12)
 	fired.emit(self, weapon_id, muzzle, target_pos, stats)
 	_sync_ammo_to_state()
 	if mag <= 0 and auto_reload:
@@ -504,11 +536,39 @@ func _sync_lane() -> void:
 func _update_lean(dt: float) -> void:
 	var desired: float = 0.0
 	if _has_aim:
-		var base_dir: Vector2 = IsoMath.fire_dir()
-		var to_aim: Vector2 = aim_pos - global_position
+		var shoulder: Vector2 = global_position + Vector2(0.0, -sprite_height * 0.64)
+		var to_aim: Vector2 = aim_pos - shoulder
 		if to_aim.length_squared() > 25.0:
-			desired = clampf(rad_to_deg(base_dir.angle_to(to_aim.normalized())), -MAX_LEAN_DEG, MAX_LEAN_DEG)
-	aim_lean = lerpf(aim_lean, desired, clampf(dt * 7.5, 0.0, 1.0))
+			var local_aim: Vector2 = Vector2(to_aim.x * _facing, to_aim.y)
+			var aim_deg: float = rad_to_deg(local_aim.angle())
+			var base_deg: float = _barrel_base_angle_deg(_sprite_path)
+			var delta_deg: float = wrapf(aim_deg - base_deg, -180.0, 180.0)
+			desired = clampf(delta_deg, -MAX_LEAN_DEG, MAX_LEAN_DEG)
+	aim_lean = lerpf(aim_lean, desired, clampf(dt * 16.0, 0.0, 1.0))
+
+
+func _sync_rifle_frame(moving: float) -> void:
+	if role != "player" or weapon_id == "pistol" or weapon_id == "rpg":
+		return
+	var frame_idx: int = 0
+	if is_reloading:
+		frame_idx = 3
+	elif _aim_hold_timer > 0.0 or _flash_timer > 0.0:
+		# Keep the rifle braced at the shoulder across automatic bursts.
+		frame_idx = 1
+	elif moving > 0.15:
+		frame_idx = 2 if sin(_walk_phase) >= 0.0 else 0
+	var target_path: String = REX_RIFLE_FRAMES[frame_idx]
+	if target_path != _sprite_path and ResourceLoader.exists(target_path):
+		_sprite_path = target_path
+		_texture = _load_texture(target_path)
+		if _sprite != null and _texture != null:
+			_sprite.texture = _texture
+			var tsz: Vector2 = _texture.get_size()
+			var usc: float = sprite_height / maxf(1.0, tsz.y)
+			_sprite.offset = Vector2(-tsz.x * 0.5, -tsz.y)
+			_sprite.scale = Vector2(usc, usc)
+		_muzzle_local = _muzzle_fraction(target_path) * sprite_height
 
 
 func _update_animation(dt: float) -> void:
@@ -518,35 +578,16 @@ func _update_animation(dt: float) -> void:
 	if role == "turret":
 		moving = 0.0
 	_walk_phase += dt * (6.0 + 5.5 * moving)
-	# Drive Rex's true multi-frame animation for rifle/shotgun/smg/ar stances:
-	# frame 3 = reload, frame 1 = recoil shot, frame 2/0 = walking stride, frame 0 = aim.
-	if role == "player" and weapon_id != "pistol" and weapon_id != "rpg":
-		var frame_idx: int = 0
-		if is_reloading:
-			frame_idx = 3
-		elif _flash_timer > 0.0 or _recoil_kick > 0.35:
-			frame_idx = 1
-		elif moving > 0.15:
-			frame_idx = 2 if sin(_walk_phase) >= 0.0 else 0
-		var target_path: String = REX_RIFLE_FRAMES[frame_idx]
-		if target_path != _sprite_path and ResourceLoader.exists(target_path):
-			_sprite_path = target_path
-			_texture = _load_texture(target_path)
-			if _sprite != null and _texture != null:
-				_sprite.texture = _texture
-				var tsz: Vector2 = _texture.get_size()
-				var usc: float = sprite_height / maxf(1.0, tsz.y)
-				_sprite.offset = Vector2(-tsz.x * 0.5, -tsz.y)
-				_sprite.scale = Vector2(usc, usc)
+	_sync_rifle_frame(moving)
 	var bob: float = -absf(sin(_walk_phase)) * 4.8 * moving
 	var step_tilt: float = sin(_walk_phase) * 0.045 * moving
-	var breath: float = sin(_breath_phase) * 0.012
+	var breath: float = sin(_breath_phase) * 0.010
 	var squash: float = 1.0 + sin(_walk_phase * 2.0) * 0.018 * moving
-	var recoil_offset: Vector2 = -_aim_dir * _recoil_kick * 3.8
-	var recoil_tilt: float = _recoil_kick * 0.042
+	var recoil_offset: Vector2 = -_aim_dir * _recoil_kick * 2.6
+	var recoil_tilt: float = -_recoil_kick * 0.024 * _facing
 	_rig.position = Vector2(sin(_walk_phase * 0.5) * 1.6 * moving, bob) + recoil_offset
-	_rig.scale = Vector2(1.0 / maxf(0.2, squash + breath * 0.4), squash + breath)
-	_rig.rotation = deg_to_rad(aim_lean) + step_tilt + recoil_tilt
+	_rig.scale = Vector2(_facing / maxf(0.2, squash + breath * 0.4), squash + breath)
+	_rig.rotation = deg_to_rad(aim_lean) * _facing + step_tilt + recoil_tilt
 
 
 func _update_flash_layer() -> void:
@@ -588,6 +629,11 @@ func _muzzle_fraction(path: String) -> Vector2:
 	var key: String = path.get_file().get_basename()
 	var fraction: Vector2 = MUZZLE_FRACTIONS.get(key, Vector2(0.31, -0.66))
 	return fraction
+
+
+func _barrel_base_angle_deg(path: String) -> float:
+	var key: String = path.get_file().get_basename()
+	return float(BARREL_BASE_ANGLE_DEG.get(key, 15.0))
 
 
 func _load_texture(path: String) -> Texture2D:

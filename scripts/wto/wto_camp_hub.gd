@@ -66,10 +66,11 @@ const HOTSPOT_GENERATOR := Rect2(595.0, 535.0, 280.0, 220.0)
 const HOTSPOT_PANELS: Array[String] = ["survivors", "craft", "upgrades"]
 
 ## Survivor standing anchors on the vista (feet position) and label straps.
-const SURVIVOR_REX := Vector2(1018.0, 525.0)
-const SURVIVOR_DAX := Vector2(1148.0, 462.0)
-const SURVIVOR_MIA := Vector2(905.0, 575.0)
-const SURVIVOR_SIZE := Vector2(116.0, 164.0)
+## Placed squarely on the open dirt courtyard well behind the wooden fence.
+const SURVIVOR_REX := Vector2(935.0, 565.0)
+const SURVIVOR_DAX := Vector2(1015.0, 505.0)
+const SURVIVOR_MIA := Vector2(845.0, 520.0)
+const SURVIVOR_SIZE := Vector2(104.0, 148.0)
 
 const LABEL_RV := Rect2(1210.0, 380.0, 196.0, 52.0)
 const LABEL_TENT := Rect2(472.0, 214.0, 196.0, 52.0)
@@ -424,11 +425,11 @@ func _build_survivors(parent: Control) -> void:
 func _survivor_shadow_points() -> Array[Dictionary]:
 	var points: Array[Dictionary] = []
 	if GameState.has_survivor("rex"):
-		points.append({"pos": SURVIVOR_REX, "width": 74.0})
+		points.append({"pos": SURVIVOR_REX, "width": 64.0})
 	if GameState.has_survivor("dax"):
-		points.append({"pos": SURVIVOR_DAX, "width": 70.0})
+		points.append({"pos": SURVIVOR_DAX, "width": 60.0})
 	if GameState.has_survivor("mia"):
-		points.append({"pos": SURVIVOR_MIA, "width": 68.0})
+		points.append({"pos": SURVIVOR_MIA, "width": 58.0})
 	return points
 
 

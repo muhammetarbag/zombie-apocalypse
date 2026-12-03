@@ -22,7 +22,7 @@ const RATING_RELOAD_MIN := 0.55
 const RATING_RELOAD_REF := 2.75
 
 # --- Phase 2 tuning: branching upgrade tree ---
-const TREE_CRIT_BASE_CHANCE := 0.10
+const TREE_CRIT_BASE_CHANCE := 0.0
 const TREE_CRIT_PER_LEVEL := 0.08
 const CRIT_BASE_MULT := 1.6
 const CRIT_MULT_PER_LEVEL := 0.20
