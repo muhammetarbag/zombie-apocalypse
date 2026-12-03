@@ -1115,7 +1115,12 @@ func _verify_wto_p2() -> void:
 				_check(int(bt.get("_crates_opened")) == 1, "wto-p3: breaking SupplyCrate increments crates_opened")
 			var scrap_before_sum: int = int(gs.get("scrap"))
 			bt.call("_open_night_summary")
-			_check(bt.get("_summary_panel") != null, "wto-p3: NightSummaryOverlay opens at night end")
+			var sum_ctrl: Control = bt.get("_summary_panel") as Control
+			_check(sum_ctrl != null, "wto-p3: NightSummaryOverlay opens at night end")
+			if sum_ctrl != null:
+				_check(is_equal_approx(sum_ctrl.anchor_right, 1.0) and is_equal_approx(sum_ctrl.offset_right, 0.0)
+					and is_equal_approx(sum_ctrl.anchor_bottom, 1.0) and is_equal_approx(sum_ctrl.offset_bottom, 0.0),
+					"wto-p4: NightSummaryOverlay fills full viewport so card centers properly")
 			_check(int(gs.get("scrap")) > scrap_before_sum, "wto-p3: flawless defense bonus grants extra scrap")
 			root.remove_child(bt)
 			bt.queue_free()

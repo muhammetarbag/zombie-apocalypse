@@ -375,18 +375,18 @@ class NightSummaryOverlay extends Control:
 		process_mode = Node.PROCESS_MODE_ALWAYS
 
 	func setup(data: Dictionary) -> void:
-		set_anchors_preset(Control.PRESET_FULL_RECT)
+		set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		mouse_filter = Control.MOUSE_FILTER_STOP
 		Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 
 		var veil := ColorRect.new()
-		veil.set_anchors_preset(Control.PRESET_FULL_RECT)
+		veil.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		veil.color = Color(0.02, 0.022, 0.028, 0.78)
 		veil.mouse_filter = Control.MOUSE_FILTER_STOP
 		add_child(veil)
 
 		var center := CenterContainer.new()
-		center.set_anchors_preset(Control.PRESET_FULL_RECT)
+		center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		add_child(center)
 
 		var card := PanelContainer.new()
