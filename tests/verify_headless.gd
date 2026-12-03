@@ -985,8 +985,15 @@ func _verify_wto_p2() -> void:
 		var camp_rex: Control = hub.find_child("Survivor_rex", true, false) as Control
 		_check(camp_rex != null and camp_rex.size.y <= 156.0 and (camp_rex.position.y + camp_rex.size.y) <= 580.0,
 			"wto-fix: CampHub Rex sprite fits SURVIVOR_SIZE and stands on dirt courtyard well behind fence")
+		_check(hub.find_child("Tab_survivors", true, false) == null and hub.find_child("Tab_craft", true, false) == null and hub.find_child("Tab_upgrades", true, false) == null,
+			"wto-ux: duplicate building tabs omitted from top bar")
+		_check(hub.find_child("TopBackButton", true, false) == null,
+			"wto-ux: TopBackButton hidden on camp overview")
 		hub.call("open_panel", "survivors")
+		await process_frame
 		_check(String(hub.call("get_active_panel")) == "survivors", "wto-p2: CampHub opens survivors notebook")
+		_check(hub.find_child("TopBackButton", true, false) != null,
+			"wto-ux: TopBackButton visible while inside an overlay menu")
 		hub.call("select_survivor", "rex")
 		hub.call("open_panel", "craft")
 		_check(String(hub.call("get_active_panel")) == "craft", "wto-p2: CampHub opens craft bench")

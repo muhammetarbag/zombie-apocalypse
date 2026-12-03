@@ -621,47 +621,47 @@ func _build_barricade_plate(parent: Control) -> void:
 
 
 func _build_tabs(parent: Control) -> void:
+	# Buildings on the camp diorama already carry diegetic labels for
+	# Survivors (RV), Craft (Tent), and Upgrades (Generator), so we avoid
+	# repeating them in the top bar. Show a clean Back-to-Camp button only
+	# when an overlay menu is open, plus the Achievements tab (no building).
+	if not _panel.is_empty():
+		var back_btn := _button(parent, Rect2(810.0, 28.0, 240.0, TAB_HEIGHT),
+			_loc("camp.back_to_camp", "< BACK TO CAMP", "< KAMPA DÖN"), "crimson",
+			_on_back_pressed, 14)
+		back_btn.name = "TopBackButton"
+
 	var unclaimed: int = GameState.get_unclaimed_achievement_count()
 	var ach_count: String = "%s %d/%d" % [
 		Loc.t("ach.tab"), GameState.unlocked_achievements.size(), GameData.ACHIEVEMENT_ORDER.size()
 	]
-	var specs: Array[Dictionary] = [
-		{"id": "survivors", "text": _loc("camp.tab_survivors", "SURVIVORS", "HAYATTA KALANLAR")},
-		{"id": "craft", "text": _loc("camp.tab_craft", "CRAFT", "ÜRETİM")},
-		{"id": "upgrades", "text": _loc("camp.tab_upgrades", "UPGRADES", "YÜKSELTMELER")},
-		{"id": "achievements", "text": ach_count},
-	]
-	var total: float = float(specs.size()) * TAB_WIDTH + float(specs.size() - 1) * TAB_GAP
-	var start_x: float = (DESIGN.x - total) * 0.5
-	for index in specs.size():
-		var spec: Dictionary = specs[index]
-		var panel_id: String = String(spec.get("id", ""))
-		var active: bool = _panel == panel_id
-		var tab_x: float = start_x + float(index) * (TAB_WIDTH + TAB_GAP)
-		var kind: String = "tab_active" if active else ("gold" if (panel_id == "achievements" and unclaimed > 0) else "tab")
-		var button := _button(parent, Rect2(tab_x, 28.0, TAB_WIDTH, TAB_HEIGHT),
-			String(spec.get("text", "")), kind, _on_tab_pressed.bind(panel_id), 13)
-		button.name = "Tab_" + panel_id
-		_tab_buttons[panel_id] = button
+	var ach_w: float = 208.0
+	var ach_x: float = 1236.0
+	var active: bool = _panel == "achievements"
+	var kind: String = "tab_active" if active else ("gold" if unclaimed > 0 else "tab")
+	var button := _button(parent, Rect2(ach_x, 28.0, ach_w, TAB_HEIGHT),
+		ach_count, kind, _on_tab_pressed.bind("achievements"), 13)
+	button.name = "Tab_achievements"
+	_tab_buttons["achievements"] = button
 
-		if panel_id == "achievements" and unclaimed > 0:
-			var pill := Label.new()
-			pill.name = "AchNotifBadge"
-			pill.text = str(unclaimed)
-			pill.position = Vector2(tab_x + TAB_WIDTH - 22.0, 15.0)
-			pill.size = Vector2(30.0, 26.0)
-			pill.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-			pill.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-			pill.add_theme_font_size_override("font_size", 14)
-			pill.add_theme_color_override("font_color", Color(1.0, 0.96, 0.88))
-			var pill_style := StyleBoxFlat.new()
-			pill_style.bg_color = Color(0.84, 0.14, 0.11, 1.0)
-			pill_style.border_color = GOLD
-			pill_style.set_border_width_all(2)
-			pill_style.set_corner_radius_all(12)
-			pill.add_theme_stylebox_override("normal", pill_style)
-			pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			parent.add_child(pill)
+	if unclaimed > 0:
+		var pill := Label.new()
+		pill.name = "AchNotifBadge"
+		pill.text = str(unclaimed)
+		pill.position = Vector2(ach_x + ach_w - 22.0, 15.0)
+		pill.size = Vector2(30.0, 26.0)
+		pill.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		pill.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		pill.add_theme_font_size_override("font_size", 14)
+		pill.add_theme_color_override("font_color", Color(1.0, 0.96, 0.88))
+		var pill_style := StyleBoxFlat.new()
+		pill_style.bg_color = Color(0.84, 0.14, 0.11, 1.0)
+		pill_style.border_color = GOLD
+		pill_style.set_border_width_all(2)
+		pill_style.set_corner_radius_all(12)
+		pill.add_theme_stylebox_override("normal", pill_style)
+		pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		parent.add_child(pill)
 
 
 func _build_top_right(parent: Control) -> void:
