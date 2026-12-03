@@ -1065,3 +1065,28 @@ func _verify_wto_p2() -> void:
 			surv.queue_free()
 			await process_frame
 		gs.call("reset_new_game")
+
+	# 5. Articulated 60 FPS zombie rig checks across all 6 archetypes
+	var z_s := _load_script("res://scripts/wto/wto_zombie.gd")
+	if z_s != null:
+		for ztype in ["walker", "runner", "brute", "spitter", "bloater", "boss"]:
+			var z: Node2D = z_s.new() as Node2D
+			root.add_child(z)
+			z.call("setup", ztype, 0.5, 0.5, 1.0)
+			_check(bool(z.get("_using_rig")), "wto-rig: %s builds articulated 6-part rig" % ztype)
+			var lb: Node2D = z.find_child("LegBackPivot", true, false) as Node2D
+			var lf: Node2D = z.find_child("LegFrontPivot", true, false) as Node2D
+			_check(lb != null and lf != null, "wto-rig: %s has leg pivots" % ztype)
+			z.set("_walk_phase", PI * 0.5)
+			z.call("_animate_rig", 0.016)
+			var lb_a: float = lb.rotation if lb != null else 0.0
+			var lf_a: float = lf.rotation if lf != null else 0.0
+			z.set("_walk_phase", -PI * 0.5)
+			z.call("_animate_rig", 0.016)
+			var lb_b: float = lb.rotation if lb != null else 0.0
+			var lf_b: float = lf.rotation if lf != null else 0.0
+			_check(absf(lb_b - lb_a) > 0.35 and absf(lf_b - lf_a) > 0.35,
+				"wto-rig: %s alternates both legs cleanly across stride" % ztype)
+			root.remove_child(z)
+			z.queue_free()
+		await process_frame
