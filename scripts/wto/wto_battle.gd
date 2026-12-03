@@ -1022,7 +1022,7 @@ func _deploy_traps() -> void:
 	for i in spikes:
 		var lane_t: float = (float(i) + 0.5) / float(maxi(1, spikes))
 		lane_t = lerpf(0.18, 0.82, lane_t)
-		var pos: Vector2 = IsoMath.barricade_point(lane_t).lerp(IsoMath.spawn_point(lane_t), 0.13)
+		var pos: Vector2 = IsoMath.barricade_point(lane_t).lerp(IsoMath.spawn_point(lane_t), 0.38)
 		var trap := WtoBattleExtras.FieldTrap.new()
 		trap.name = "SpikeStrip_%d" % i
 		_world.add_child(trap)

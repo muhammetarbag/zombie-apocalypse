@@ -521,6 +521,7 @@ class FieldTrap extends Node2D:
 
 	func setup(world_pos: Vector2, p_type: String) -> void:
 		position = world_pos
+		z_index = -1
 		trap_type = p_type
 		is_active = true
 		_time = randf() * TAU
