@@ -406,12 +406,12 @@ func _build_survivors(parent: Control) -> void:
 		var anchor: Vector2 = anchors.get(survivor_id, SURVIVOR_REX)
 		var sprite := TextureRect.new()
 		sprite.name = "Survivor_" + survivor_id
+		sprite.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		sprite.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		sprite.texture = _texture(String(SURVIVOR_SPRITE_PATHS.get(survivor_id, "")))
 		sprite.position = Vector2(anchor.x - SURVIVOR_SIZE.x * 0.5,
 			anchor.y - SURVIVOR_SIZE.y)
 		sprite.size = SURVIVOR_SIZE
-		sprite.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		sprite.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		sprite.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		sprite.modulate = Color(0.92, 0.90, 0.86, 1.0)
 		parent.add_child(sprite)
@@ -485,11 +485,11 @@ func _build_scrap_plate(parent: Control) -> void:
 	_plate(parent, Rect2(26.0, 18.0, 380.0, 66.0), 11)
 	var icon_rect := TextureRect.new()
 	icon_rect.name = "ScrapIcon"
+	icon_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	icon_rect.position = Vector2(40.0, 32.0)
 	icon_rect.size = Vector2(38.0, 38.0)
 	icon_rect.texture = _texture(SCRAP_ICON_PATH)
-	icon_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	icon_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	icon_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	parent.add_child(icon_rect)
 	if icon_rect.texture == null:
@@ -602,12 +602,12 @@ func _add_flag_button(parent: Control, lang: String, path: String, rect: Rect2) 
 	_flag_buttons[lang] = button
 
 	var flag := TextureRect.new()
+	flag.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	flag.stretch_mode = TextureRect.STRETCH_SCALE
 	flag.texture = _texture(path)
 	flag.position = Vector2(4.0, 4.0)
 	flag.size = rect.size - Vector2(8.0, 8.0)
 	flag.custom_minimum_size = rect.size - Vector2(8.0, 8.0)
-	flag.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	flag.stretch_mode = TextureRect.STRETCH_SCALE
 	flag.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	flag.modulate = Color(1.0, 1.0, 1.0, 1.0) if active else Color(0.62, 0.60, 0.58, 1.0)
 	button.add_child(flag)
@@ -745,11 +745,11 @@ func _build_inventory() -> void:
 	_plate(_panel_root, Rect2(456.0, 72.0, 820.0, 274.0), 23)
 	var render := TextureRect.new()
 	render.name = "WeaponRender"
+	render.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	render.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	render.texture = _texture(String(data.get("icon_path", "")))
 	render.position = Vector2(474.0, 88.0)
 	render.size = Vector2(784.0, 242.0)
-	render.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	render.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	render.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_panel_root.add_child(render)
 
@@ -844,11 +844,11 @@ func _build_service_record() -> void:
 
 	var portrait := TextureRect.new()
 	portrait.name = "Portrait"
+	portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	portrait.texture = _texture(String(PORTRAIT_PATHS.get(_survivor, "")))
 	portrait.position = Vector2(1310.0, 88.0)
 	portrait.size = Vector2(520.0, 244.0)
-	portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	portrait.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	portrait.modulate = Color(0.86, 0.84, 0.80, 1.0) if unlocked else Color(0.42, 0.42, 0.44, 1.0)
 	_panel_root.add_child(portrait)
@@ -1511,11 +1511,11 @@ func _row_button(rect: Rect2, selected: bool) -> Button:
 func _icon(parent: Node, rect: Rect2, path: String,
 		modulate: Color = Color(1.0, 1.0, 1.0, 1.0)) -> TextureRect:
 	var icon := TextureRect.new()
+	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	icon.texture = _texture(path)
 	icon.position = rect.position
 	icon.size = rect.size
-	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	icon.modulate = modulate
 	parent.add_child(icon)

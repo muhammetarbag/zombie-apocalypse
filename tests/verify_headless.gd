@@ -982,6 +982,9 @@ func _verify_wto_p2() -> void:
 		var hub: Control = hub_s.new() as Control
 		root.add_child(hub)
 		await process_frame
+		var camp_rex: Control = hub.find_child("Survivor_rex", true, false) as Control
+		_check(camp_rex != null and camp_rex.size.y <= 156.0 and (camp_rex.position.y + camp_rex.size.y) <= 580.0,
+			"wto-fix: CampHub Rex sprite fits SURVIVOR_SIZE and stands on dirt courtyard well behind fence")
 		hub.call("open_panel", "survivors")
 		_check(String(hub.call("get_active_panel")) == "survivors", "wto-p2: CampHub opens survivors notebook")
 		hub.call("select_survivor", "rex")
