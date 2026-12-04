@@ -100,6 +100,9 @@ var flawless_nights: int = 0
 var scavenged_today: bool = false
 var total_raids_completed: int = 0
 var total_loot_containers: int = 0
+var tutorial_camp_done: bool = false
+var tutorial_battle_done: bool = false
+var tutorial_raid_done: bool = false
 
 var _night_snapshot: Dictionary = {}
 
@@ -148,6 +151,9 @@ func reset_new_game() -> void:
 	scavenged_today = false
 	total_raids_completed = 0
 	total_loot_containers = 0
+	tutorial_camp_done = false
+	tutorial_battle_done = false
+	tutorial_raid_done = false
 	for weapon_id in GameData.WEAPON_ORDER:
 		var key: String = String(weapon_id)
 		weapon_levels[key] = WEAPON_LEVEL_MIN
@@ -960,6 +966,9 @@ func save_game(custom_path: String = "") -> bool:
 		"scavenged_today": scavenged_today,
 		"total_raids_completed": total_raids_completed,
 		"total_loot_containers": total_loot_containers,
+		"tutorial_camp_done": tutorial_camp_done,
+		"tutorial_battle_done": tutorial_battle_done,
+		"tutorial_raid_done": tutorial_raid_done,
 	}
 	file.store_string(JSON.stringify(payload, "\t"))
 	file.close()
@@ -1031,6 +1040,9 @@ func load_game(custom_path: String = "") -> bool:
 	scavenged_today = bool(data.get("scavenged_today", false))
 	total_raids_completed = maxi(0, int(data.get("total_raids_completed", 0)))
 	total_loot_containers = maxi(0, int(data.get("total_loot_containers", 0)))
+	tutorial_camp_done = bool(data.get("tutorial_camp_done", false))
+	tutorial_battle_done = bool(data.get("tutorial_battle_done", false))
+	tutorial_raid_done = bool(data.get("tutorial_raid_done", false))
 
 	barricade_tier = clampi(int(data.get("barricade_tier", 0)), 0, _max_tier_index())
 	barricade_max_hp = get_barricade_max_hp()

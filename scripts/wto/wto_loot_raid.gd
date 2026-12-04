@@ -75,6 +75,8 @@ var _hud_draw: RaidHudDraw = null
 var _overlay_layer: CanvasLayer = null
 var _pause_panel: Control = null
 var _summary_panel: Control = null
+var _tutorial_panel: Control = null
+var _task_strip: TutorialOverlay.LiveTaskStrip = null
 
 var _player: WtoSurvivor = null
 var _containers: Array[LootContainer] = []
@@ -123,6 +125,8 @@ func start_raid(zone_id: String = "market") -> void:
 			audio.call("stop_menu_music")
 		if audio.has_method("start_battle_music"):
 			audio.call("start_battle_music", false)
+	if not GameState.tutorial_raid_done:
+		_open_raid_tutorial()
 
 
 func _exit_tree() -> void:
@@ -297,7 +301,7 @@ func _process(delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not _running or _finished or _pause_panel != null:
+	if not _running or _finished or _pause_panel != null or _tutorial_panel != null:
 		return
 	if event is InputEventKey:
 		var ke: InputEventKey = event as InputEventKey
@@ -391,6 +395,8 @@ func _update_player(dt: float) -> void:
 		_player.position.x = clampf(_player.position.x, _bounds.position.x, _bounds.end.x)
 		_player.position.y = clampf(_player.position.y, _bounds.position.y, _bounds.end.y)
 		_player.pulse_walk(1.0 if sprinting else 0.78)
+		if _task_strip != null and is_instance_valid(_task_strip):
+			_task_strip.mark_done(0)
 
 	_aim_pos = get_global_mouse_position()
 	_player.set_aim_pos(_aim_pos)
@@ -439,6 +445,8 @@ func _update_search_and_extract(dt: float) -> void:
 	# 2) Extraction pad check: automatic once >=1 container looted, or hold E anytime!
 	var in_extract: bool = ppos.distance_to(_extract_pos) <= EXTRACT_RADIUS
 	var can_auto_extract: bool = _containers_opened > 0 or _horde_triggered or _time_left <= 15.0
+	if in_extract and can_auto_extract and _task_strip != null and is_instance_valid(_task_strip):
+		_task_strip.mark_done(2)
 	if in_extract and (can_auto_extract or holding_e):
 		_extract_progress = minf(1.0, _extract_progress + dt / EXTRACT_TIME)
 		if _extract_progress >= 1.0:
@@ -458,6 +466,8 @@ func open_container_direct(container: LootContainer) -> void:
 func _open_container(container: LootContainer) -> void:
 	container.mark_opened()
 	_containers_opened += 1
+	if _task_strip != null and is_instance_valid(_task_strip):
+		_task_strip.mark_done(1)
 	_play_sfx("crate_open")
 	_shake(0.07)
 
@@ -899,6 +909,49 @@ func _close_pause() -> void:
 		Input.set_mouse_mode(Input.MOUSE_MODE_HIDDEN)
 
 
+func _open_raid_tutorial() -> void:
+	if _tutorial_panel != null and is_instance_valid(_tutorial_panel):
+		return
+	_paused = true
+	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+	var ov := TutorialOverlay.new()
+	ov.name = "RaidTutorialOverlay"
+	_overlay_layer.add_child(ov)
+	ov.setup([{
+		"title": Loc.t("tut.raid.title"),
+		"what": Loc.t("tut.raid.what"),
+		"why": Loc.t("tut.raid.why"),
+		"how": Loc.t("tut.raid.how"),
+	}])
+	ov.finished.connect(func() -> void:
+		_tutorial_panel = null
+		GameState.tutorial_raid_done = true
+		GameState.save_game()
+		_paused = false
+		if _running and not _finished:
+			Input.set_mouse_mode(Input.MOUSE_MODE_HIDDEN)
+		_spawn_raid_task_strip()
+	)
+	_tutorial_panel = ov
+
+
+func _spawn_raid_task_strip() -> void:
+	if _task_strip != null and is_instance_valid(_task_strip):
+		return
+	if _hud_layer == null or not is_instance_valid(_hud_layer):
+		return
+	var strip := TutorialOverlay.LiveTaskStrip.new()
+	strip.name = "RaidLiveTasks"
+	strip.anchor_pos = Vector2(1460.0, 22.0)
+	strip.setup_tasks([
+		Loc.t("tut.raid.task1"),
+		Loc.t("tut.raid.task2"),
+		Loc.t("tut.raid.task3"),
+	])
+	_hud_layer.add_child(strip)
+	_task_strip = strip
+
+
 func _make_btn(txt: String, accent: bool) -> Button:
 	var btn := Button.new()
 	btn.text = txt.to_upper()
@@ -923,10 +976,21 @@ func _update_visuals() -> void:
 		_dusk_draw.set_state(dusk_frac, _damage_flash, _horde_triggered)
 	if _hud_draw != null and _player != null:
 		var prompt: String = ""
-		if _extract_progress > 0.02:
+		var action_progress: float = 0.0
+		var action_kind: String = ""
+		if _extract_progress > 0.01:
 			prompt = Loc.t("raid.hud.extracting", [int(round(_extract_progress * 100.0))])
+			action_progress = _extract_progress
+			action_kind = "extract"
 		elif _active_container != null:
-			prompt = Loc.t("raid.hud.searching") if _search_progress > 0.02 else Loc.t("raid.hud.search_hint")
+			if _search_progress > 0.01:
+				prompt = Loc.t("raid.hud.searching_pct", [int(round(_search_progress * 100.0))])
+				action_progress = _search_progress
+				action_kind = "search"
+			else:
+				prompt = Loc.t("raid.hud.search_hint")
+				action_progress = 0.0
+				action_kind = "hint"
 		_hud_draw.update_hud({
 			"hp": _player_hp,
 			"max_hp": PLAYER_MAX_HP,
@@ -945,6 +1009,8 @@ func _update_visuals() -> void:
 			"reserve": _player.reserve,
 			"reloading": _player.is_reloading,
 			"prompt": prompt,
+			"action_progress": action_progress,
+			"action_kind": action_kind,
 			"mouse": get_viewport().get_mouse_position(),
 			"player_pos": _player.position,
 			"extract_pos": _extract_pos,
@@ -1227,12 +1293,26 @@ class RaidHudDraw extends Node2D:
 			draw_string(font, tip + Vector2(-42.0, -14.0), Loc.t("raid.hud.extract_zone"),
 				HORIZONTAL_ALIGNMENT_CENTER, 84.0, 11, Color(0.48, 0.98, 0.56))
 
-		# 4) Center-bottom interaction prompt ([E] SEARCH / EXTRACTING...)
+		# 4) Center-bottom interaction prompt + chunky horizontal progress bar!
 		var prompt: String = String(_data.get("prompt", ""))
 		if not prompt.is_empty():
-			draw_rect(Rect2(720.0, 920.0, 480.0, 44.0), Color(0.05, 0.048, 0.046, 0.92))
-			draw_rect(Rect2(720.0, 920.0, 480.0, 44.0), Color(0.98, 0.78, 0.32, 0.95), false, 2.0)
-			draw_string(font, Vector2(720.0, 949.0), prompt, HORIZONTAL_ALIGNMENT_CENTER, 480.0, 17, Color(0.98, 0.92, 0.74))
+			var prog: float = clampf(float(_data.get("action_progress", 0.0)), 0.0, 1.0)
+			var akind: String = String(_data.get("action_kind", "hint"))
+			var is_extract: bool = (akind == "extract")
+			var accent: Color = Color(0.38, 0.96, 0.50, 0.98) if is_extract else Color(0.98, 0.78, 0.30, 0.98)
+			var bar_box := Rect2(680.0, 902.0, 560.0, 72.0)
+			draw_rect(bar_box, Color(0.05, 0.048, 0.046, 0.94))
+			draw_rect(bar_box, accent, false, 2.2)
+			draw_string(font, Vector2(680.0, 932.0), prompt, HORIZONTAL_ALIGNMENT_CENTER, 560.0, 18,
+				Color(0.86, 1.0, 0.88) if is_extract else Color(0.98, 0.94, 0.80))
+			# Horizontal progress bar track + glowing fill
+			var track := Rect2(704.0, 946.0, 512.0, 16.0)
+			draw_rect(track, Color(0.12, 0.11, 0.10, 1.0))
+			draw_rect(track, Color(0.36, 0.32, 0.26, 0.90), false, 1.4)
+			if prog > 0.005:
+				var fill_w: float = (track.size.x - 4.0) * prog
+				draw_rect(Rect2(track.position.x + 2.0, track.position.y + 2.0, fill_w, track.size.y - 4.0), accent)
+				draw_rect(Rect2(track.position.x + 2.0, track.position.y + 2.0, fill_w, 4.0), Color(1.0, 1.0, 1.0, 0.38))
 
 		# 5) Bottom-left: Weapon ammo + controls bar
 		draw_rect(Rect2(24.0, 954.0, 320.0, 100.0), Color(0.05, 0.048, 0.046, 0.90))

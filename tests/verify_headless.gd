@@ -1534,4 +1534,67 @@ func _verify_wto_p2() -> void:
 			raid2.queue_free()
 			await process_frame
 
+		# 12. Tutorial Briefings (What / Why / How) + Live Checklists + Raid Progress Bar
+		gs.call("reset_new_game")
+		_check(not bool(gs.get("tutorial_camp_done")) and not bool(gs.get("tutorial_battle_done")) and not bool(gs.get("tutorial_raid_done")),
+			"wto-tut: all 3 tutorial flags start false on fresh run")
+		if hub_s != null:
+			var hub_t: Control = hub_s.new() as Control
+			root.add_child(hub_t)
+			await process_frame
+			await process_frame
+			_check(hub_t.find_child("GuideButton", true, false) != null,
+				"wto-tut: GuideButton present on Camp Hub top bar")
+			var camp_tut: Control = hub_t.find_child("CampTutorialOverlay", true, false) as Control
+			_check(camp_tut != null, "wto-tut: Camp spotlight tour opens automatically on first visit")
+			if camp_tut != null:
+				camp_tut.call("_advance")
+				_check(int(camp_tut.call("get_step_index")) == 1, "wto-tut: Camp tour advances cleanly to step 2/5")
+				camp_tut.call("_finish")
+			await process_frame
+			_check(bool(gs.get("tutorial_camp_done")), "wto-tut: tutorial_camp_done persists after tour finishes")
+			root.remove_child(hub_t)
+			hub_t.queue_free()
+			await process_frame
+
+		if bt_s != null:
+			var bt_t: Node2D = bt_s.new() as Node2D
+			root.add_child(bt_t)
+			bt_t.call("start_night", 1)
+			var bt_tut: Control = bt_t.find_child("BattleTutorialOverlay", true, false) as Control
+			_check(bt_tut != null and bool(bt_t.call("_overlay_open")),
+				"wto-tut: Night 1 combat briefing opens and pauses battle until acknowledged")
+			if bt_tut != null:
+				bt_tut.call("_finish")
+			await process_frame
+			_check(bool(gs.get("tutorial_battle_done")) and bt_t.find_child("BattleLiveTasks", true, false) != null,
+				"wto-tut: acknowledging battle briefing spawns live 3-step task strip")
+			root.remove_child(bt_t)
+			bt_t.queue_free()
+			await process_frame
+
+		if raid_s != null:
+			var raid_t: Node2D = raid_s.new() as Node2D
+			root.add_child(raid_t)
+			raid_t.call("start_raid", "market")
+			var r_tut: Control = raid_t.find_child("RaidTutorialOverlay", true, false) as Control
+			_check(r_tut != null and bool(raid_t.get("_paused")),
+				"wto-tut: First scavenge raid opens extraction briefing and pauses until acknowledged")
+			if r_tut != null:
+				r_tut.call("_finish")
+			await process_frame
+			_check(bool(gs.get("tutorial_raid_done")) and raid_t.find_child("RaidLiveTasks", true, false) != null,
+				"wto-tut: acknowledging raid briefing spawns live 3-step raid task strip")
+			# Verify bottom search progress bar data payload
+			var r_c0: Node2D = (raid_t.get("_containers") as Array)[0] as Node2D
+			raid_t.set("_active_container", r_c0)
+			raid_t.set("_search_progress", 0.55)
+			raid_t.call("_update_visuals")
+			var hud_d: Dictionary = (raid_t.get("_hud_draw") as Node2D).get("_data") as Dictionary
+			_check(String(hud_d.get("action_kind", "")) == "search" and is_equal_approx(float(hud_d.get("action_progress", 0.0)), 0.55),
+				"wto-tut: loot search progress bar receives live search ratio (55%%)")
+			root.remove_child(raid_t)
+			raid_t.queue_free()
+			await process_frame
+
 		gs.call("reset_new_game")

@@ -68,6 +68,8 @@ var _pause_panel: Control = null
 var _settings_panel: Control = null
 var _intel_panel: Control = null
 var _summary_panel: Control = null
+var _tutorial_panel: Control = null
+var _task_strip: TutorialOverlay.LiveTaskStrip = null
 
 var _pause_title: Label = null
 var _pause_status: Label = null
@@ -289,6 +291,8 @@ func start_night(day_number: int) -> void:
 
 	_hud.show_wave_banner(Loc.t("wto.night_start", [_day]), Loc.t("wto.night_start_sub"), GOLD)
 	_update_hud(1.0)
+	if not GameState.tutorial_battle_done:
+		_open_battle_tutorial()
 
 
 func get_active_zombies() -> Array:
@@ -312,6 +316,8 @@ func toggle_auto_aim() -> void:
 	_auto_aim = not _auto_aim
 	if _player != null and is_instance_valid(_player):
 		_player.auto_aim = _auto_aim
+	if _task_strip != null and is_instance_valid(_task_strip):
+		_task_strip.mark_done(2)
 	_update_hud(1.0)
 
 
@@ -785,6 +791,8 @@ func _update_player(delta: float) -> void:
 			PLAYER_T_MIN, PLAYER_T_MAX)
 		_player.set_lane_t(next_t)
 		_player.position = IsoMath.survivor_point(next_t)
+		if _task_strip != null and is_instance_valid(_task_strip):
+			_task_strip.mark_done(0)
 
 	_aim_pos = get_global_mouse_position()
 	_player.set_aim_pos(_aim_pos)
@@ -1493,6 +1501,8 @@ func _resolve_shot(origin: Vector2, dir: Vector2, damage: float, pierce: int, bl
 			amount *= _crit_mult()
 		var was_alive: bool = zombie.is_alive
 		zombie.take_damage(amount, is_head, knockback, crit)
+		if _task_strip != null and is_instance_valid(_task_strip):
+			_task_strip.mark_done(1)
 		if burn_dps > 0.0 and burn_dur > 0.0 and zombie.is_alive:
 			zombie.apply_burn(burn_dps, burn_dur)
 		if is_head:
@@ -1640,6 +1650,8 @@ func _on_melee_shoved(origin: Vector2, radius: float, damage: float) -> void:
 
 func _on_reload_started(_duration: float) -> void:
 	_play_sfx("reload")
+	if _task_strip != null and is_instance_valid(_task_strip):
+		_task_strip.mark_done(2)
 
 
 func _on_reload_finished() -> void:
@@ -1876,7 +1888,51 @@ func _overlay_open() -> bool:
 	var settings_open: bool = _settings_panel != null and is_instance_valid(_settings_panel)
 	var intel_open: bool = _intel_panel != null and is_instance_valid(_intel_panel)
 	var summary_open: bool = _summary_panel != null and is_instance_valid(_summary_panel)
-	return _pause_menu_open or settings_open or intel_open or summary_open
+	var tut_open: bool = _tutorial_panel != null and is_instance_valid(_tutorial_panel)
+	return _pause_menu_open or settings_open or intel_open or summary_open or tut_open
+
+
+func _open_battle_tutorial() -> void:
+	if _tutorial_panel != null and is_instance_valid(_tutorial_panel):
+		return
+	var ov := TutorialOverlay.new()
+	ov.name = "BattleTutorialOverlay"
+	if _overlay_layer != null and is_instance_valid(_overlay_layer):
+		_overlay_layer.add_child(ov)
+	else:
+		add_child(ov)
+	ov.setup([{
+		"title": Loc.t("tut.battle.title"),
+		"what": Loc.t("tut.battle.what"),
+		"why": Loc.t("tut.battle.why"),
+		"how": Loc.t("tut.battle.how"),
+	}])
+	ov.finished.connect(func() -> void:
+		_tutorial_panel = null
+		GameState.tutorial_battle_done = true
+		GameState.save_game()
+		_apply_pause_state()
+		_spawn_battle_task_strip()
+	)
+	_tutorial_panel = ov
+	_apply_pause_state()
+
+
+func _spawn_battle_task_strip() -> void:
+	if _task_strip != null and is_instance_valid(_task_strip):
+		return
+	if _hud == null or not is_instance_valid(_hud):
+		return
+	var strip := TutorialOverlay.LiveTaskStrip.new()
+	strip.name = "BattleLiveTasks"
+	strip.anchor_pos = Vector2(1460.0, 124.0)
+	strip.setup_tasks([
+		Loc.t("tut.battle.task1"),
+		Loc.t("tut.battle.task2"),
+		Loc.t("tut.battle.task3"),
+	])
+	_hud.add_child(strip)
+	_task_strip = strip
 
 
 func _apply_pause_state() -> void:

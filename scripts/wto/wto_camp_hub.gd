@@ -134,6 +134,8 @@ var _textures: Dictionary = {}
 var _toast_panel: Control = null
 var _toast_label: Label = null
 var _toast_timer: float = 0.0
+var _tutorial_layer: CanvasLayer = null
+var _tutorial_overlay: TutorialOverlay = null
 
 
 func _ready() -> void:
@@ -153,6 +155,8 @@ func _ready() -> void:
 	if not GameState.achievement_unlocked.is_connected(_on_achievement_unlocked):
 		GameState.achievement_unlocked.connect(_on_achievement_unlocked)
 	set_process(true)
+	if not GameState.tutorial_camp_done:
+		call_deferred("open_camp_tutorial", false)
 
 
 func _exit_tree() -> void:
@@ -678,6 +682,9 @@ func _build_tabs(parent: Control) -> void:
 
 
 func _build_top_right(parent: Control) -> void:
+	var guide_button := _button(parent, Rect2(1106.0, 30.0, 118.0, 44.0),
+		"? " + Loc.t("tut.guide_btn"), "iron", open_camp_tutorial.bind(true), 12)
+	guide_button.name = "GuideButton"
 	var settings_button := _button(parent, Rect2(1456.0, 30.0, 140.0, 44.0),
 		_loc("menu.settings", "Settings", "Ayarlar"), "iron", _open_settings, 12)
 	settings_button.name = "SettingsButton"
@@ -1676,6 +1683,69 @@ func _on_launch_raid_pressed(zone_id: String) -> void:
 		return
 	_play_click()
 	start_loot_raid.emit(zone_id)
+
+
+func open_camp_tutorial(force: bool = true) -> void:
+	if not force and GameState.tutorial_camp_done:
+		return
+	if _tutorial_overlay != null and is_instance_valid(_tutorial_overlay):
+		return
+	if not _panel.is_empty():
+		_panel = ""
+		_rebuild()
+	if _tutorial_layer == null or not is_instance_valid(_tutorial_layer):
+		_tutorial_layer = CanvasLayer.new()
+		_tutorial_layer.name = "CampTutorialLayer"
+		_tutorial_layer.layer = 70
+		add_child(_tutorial_layer)
+	var steps: Array[Dictionary] = [
+		{
+			"title": Loc.t("tut.camp.1.title"),
+			"what": Loc.t("tut.camp.1.what"),
+			"why": Loc.t("tut.camp.1.why"),
+			"how": Loc.t("tut.camp.1.how"),
+			"spotlight": Rect2(730.0, 944.0, 460.0, 108.0),
+		},
+		{
+			"title": Loc.t("tut.camp.2.title"),
+			"what": Loc.t("tut.camp.2.what"),
+			"why": Loc.t("tut.camp.2.why"),
+			"how": Loc.t("tut.camp.2.how"),
+			"spotlight": Rect2(184.0, 305.0, 276.0, 355.0),
+		},
+		{
+			"title": Loc.t("tut.camp.3.title"),
+			"what": Loc.t("tut.camp.3.what"),
+			"why": Loc.t("tut.camp.3.why"),
+			"how": Loc.t("tut.camp.3.how"),
+			"spotlight": Rect2(444.0, 170.0, 430.0, 326.0),
+		},
+		{
+			"title": Loc.t("tut.camp.4.title"),
+			"what": Loc.t("tut.camp.4.what"),
+			"why": Loc.t("tut.camp.4.why"),
+			"how": Loc.t("tut.camp.4.how"),
+			"spotlight": Rect2(588.0, 530.0, 294.0, 294.0),
+		},
+		{
+			"title": Loc.t("tut.camp.5.title"),
+			"what": Loc.t("tut.camp.5.what"),
+			"why": Loc.t("tut.camp.5.why"),
+			"how": Loc.t("tut.camp.5.how"),
+			"spotlight": Rect2(835.0, 38.0, 590.0, 405.0),
+		},
+	]
+	var ov := TutorialOverlay.new()
+	ov.name = "CampTutorialOverlay"
+	_tutorial_layer.add_child(ov)
+	ov.setup(steps)
+	ov.finished.connect(func() -> void:
+		_tutorial_overlay = null
+		if not GameState.tutorial_camp_done:
+			GameState.tutorial_camp_done = true
+			GameState.save_game()
+	)
+	_tutorial_overlay = ov
 
 
 # ------------------------------------------------------------- panel chrome
