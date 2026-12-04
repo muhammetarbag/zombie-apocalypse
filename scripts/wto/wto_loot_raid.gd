@@ -1116,11 +1116,15 @@ class ExtractPad extends Node2D:
 				Color(0.98, 0.96, 0.68, 0.98), 6.0, true)
 		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
-		# Extraction beacon flares at 4 corners
+		# Extraction beacon flares at 4 corners + readable ground label
 		for ang in [0.4, 2.7, 3.5, 5.8]:
 			var fp := Vector2(cos(ang) * radius * 0.92, sin(ang) * radius * 0.56)
 			draw_circle(fp, 5.0, edge_col)
 			draw_circle(fp, 11.0, Color(edge_col.r, edge_col.g, edge_col.b, 0.25))
+		var font: Font = ThemeDB.fallback_font
+		draw_rect(Rect2(-66.0, -13.0, 132.0, 24.0), Color(0.04, 0.05, 0.04, 0.78))
+		draw_string(font, Vector2(-66.0, 4.0), Loc.t("raid.hud.extract_zone"),
+			HORIZONTAL_ALIGNMENT_CENTER, 132.0, 12, edge_col)
 
 
 class DuskLayer extends Node2D:
@@ -1192,9 +1196,9 @@ class RaidHudDraw extends Node2D:
 		]
 		draw_string(font, Vector2(38.0, 102.0), haul_line, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.98, 0.80, 0.36))
 		var haul2 := "+%d %s  ·  +%d %s  ·  +%d %s" % [
-			int(_data.get("ammo", 0)), Loc.t("craft.ammo_short"),
+			int(_data.get("ammo", 0)), Loc.t("raid.hud.ammo_lbl"),
 			int(_data.get("repair", 0)), Loc.t("hud.barricade"),
-			int(_data.get("traps", 0)), Loc.t("traps.title"),
+			int(_data.get("traps", 0)), Loc.t("raid.hud.traps_lbl"),
 		]
 		draw_string(font, Vector2(38.0, 128.0), haul2, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.76, 0.76, 0.72))
 
@@ -1241,8 +1245,9 @@ class RaidHudDraw extends Node2D:
 		draw_string(font, Vector2(40.0, 1044.0), "[1]/[2]/[Q] · [R] · [SPACE]",
 			HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.62, 0.60, 0.56))
 
-		draw_string(font, Vector2(400.0, 1054.0), Loc.t("raid.hud.controls"),
-			HORIZONTAL_ALIGNMENT_CENTER, 1120.0, 12, Color(0.76, 0.74, 0.70, 0.85))
+		draw_rect(Rect2(430.0, 1034.0, 1060.0, 28.0), Color(0.04, 0.04, 0.04, 0.78))
+		draw_string(font, Vector2(430.0, 1053.0), Loc.t("raid.hud.controls"),
+			HORIZONTAL_ALIGNMENT_CENTER, 1060.0, 12, Color(0.90, 0.88, 0.82, 0.96))
 
 		# 6) Reactive Crosshair
 		if bool(_data.get("show_crosshair", false)):

@@ -1640,10 +1640,11 @@ func _build_scavenge_panel() -> void:
 			Loc.t(String(zinfo.get("name_key", zid))).to_upper(), 22, GOLD if unlocked else LOCKED_TINT)
 		zname.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 
-		var zdesc := _label(card, Rect2(22.0, 330.0, card_w - 44.0, 74.0),
-			Loc.t(String(zinfo.get("desc_key", ""))), 13, BONE if unlocked else BONE_DIM)
+		var zdesc := _label(card, Rect2(22.0, 330.0, card_w - 52.0, 80.0),
+			Loc.t(String(zinfo.get("desc_key", ""))), 12, BONE if unlocked else BONE_DIM)
 		zdesc.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 		zdesc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		zdesc.clip_text = true
 
 		var containers_n: int = (zinfo.get("containers", []) as Array).size()
 		var zombies_n: int = (zinfo.get("zombies", []) as Array).size()
@@ -1651,13 +1652,13 @@ func _build_scavenge_panel() -> void:
 		var sr: Vector2i = zinfo.get("scrap_range", Vector2i(22, 38))
 		var stats_txt := "%ds %s  ·  %d %s  ·  %d-%d %s" % [
 			dur_s, Loc.t("raid.hud.sunset"),
-			containers_n, Loc.t("raid.summary.containers"),
+			containers_n, Loc.t("raid.card.containers"),
 			sr.x * containers_n, sr.y * containers_n, Loc.t("hud.scrap")
 		]
 		var stats_lbl := _label(card, Rect2(22.0, 422.0, card_w - 44.0, 24.0), stats_txt, 12, GOLD_DIM)
 		stats_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 
-		var patrol_txt := "%s: %d" % [Loc.t("raid.summary.zombies"), zombies_n]
+		var patrol_txt := "%s: %d" % [Loc.t("raid.card.patrols"), zombies_n]
 		var patrol_lbl := _label(card, Rect2(22.0, 450.0, card_w - 44.0, 22.0), patrol_txt, 12, BONE_DIM)
 		patrol_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 
