@@ -815,12 +815,13 @@ func _draw() -> void:
 		draw_rect(Rect2(-bw * 0.5, top_y, bw * ratio_b, bh), Color(0.94, 0.18, 0.14, 1.0))
 
 
-func take_damage(amount: float, is_headshot: bool = false, knockback: float = 0.0, shock: bool = false) -> void:
+func take_damage(amount: float, is_headshot: bool = false, knockback: float = 0.0, shock: bool = false, armor_pierce: float = 0.0) -> void:
 	if not is_alive or amount <= 0.0:
 		return
 	var applied: float = amount
 	if not is_headshot:
-		applied *= 1.0 - clampf(float(stats.get("armor", 0.0)), 0.0, 0.80)
+		var eff_armor: float = clampf(float(stats.get("armor", 0.0)), 0.0, 0.80) * (1.0 - clampf(armor_pierce, 0.0, 1.0))
+		applied *= 1.0 - eff_armor
 	hp = maxf(0.0, hp - applied)
 	_flash = 1.0
 	_hit_react = 1.0
@@ -833,6 +834,15 @@ func take_damage(amount: float, is_headshot: bool = false, knockback: float = 0.
 		_knockback_vel += IsoMath.fire_dir() * (knockback * 2.8 * kb_scale)
 	if hp <= 0.0:
 		_die(is_headshot)
+	queue_redraw()
+
+
+func apply_stagger(duration: float) -> void:
+	if not is_alive or duration <= 0.0:
+		return
+	var mult: float = 0.30 if is_boss else (0.60 if zombie_type == "brute" else 1.0)
+	stun_timer = maxf(stun_timer, duration * mult)
+	_hit_react = maxf(_hit_react, 1.2)
 	queue_redraw()
 
 

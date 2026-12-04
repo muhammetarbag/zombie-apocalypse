@@ -783,13 +783,15 @@ func _build_bottom_bar() -> void:
 	diff_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	diff_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 
-	# Right plate: Passive Field Traps (Landmine & Spike Strip)
+	# Right plate: Tactical Supplies (Landmine, Spike Strip, Frag Grenade, Molotov)
 	_plate(_bottom_root, Rect2(1216.0, 954.0, 678.0, 88.0), 83)
 	var trap_cap := _label(_bottom_root, Rect2(1230.0, 962.0, 650.0, 16.0),
 		Loc.t("trap.title"), 10, GOLD_DIM)
 	trap_cap.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	_build_trap_button(_bottom_root, Rect2(1228.0, 982.0, 322.0, 48.0), "landmine", LANDMINE_ICON_PATH)
-	_build_trap_button(_bottom_root, Rect2(1560.0, 982.0, 322.0, 48.0), "spike_strip", SPIKES_ICON_PATH)
+	_build_trap_button(_bottom_root, Rect2(1226.0, 982.0, 160.0, 48.0), "landmine", LANDMINE_ICON_PATH)
+	_build_trap_button(_bottom_root, Rect2(1392.0, 982.0, 160.0, 48.0), "spike_strip", SPIKES_ICON_PATH)
+	_build_throwable_button(_bottom_root, Rect2(1558.0, 982.0, 160.0, 48.0), "grenade")
+	_build_throwable_button(_bottom_root, Rect2(1724.0, 982.0, 160.0, 48.0), "molotov")
 
 
 func _build_trap_button(parent: Control, rect: Rect2, trap_id: String, icon_path: String) -> void:
@@ -798,14 +800,31 @@ func _build_trap_button(parent: Control, rect: Rect2, trap_id: String, icon_path
 	var max_owned: int = int(info.get("max_owned", 3))
 	var cost: int = int(info.get("cost", 25))
 	var can_buy: bool = owned < max_owned and GameState.scrap >= cost
-	var trap_name: String = Loc.t(String(info.get("name_key", trap_id)))
-	var label_text: String = "       %s  %d/%d · %d" % [trap_name, owned, max_owned, cost] \
-		if owned < max_owned else "       %s  %d/%d (MAX)" % [trap_name, owned, max_owned]
+	var short_key: String = "trap.%s.short" % trap_id
+	var trap_name: String = Loc.t(short_key)
+	var label_text: String = "     %s %d/%d · %d" % [trap_name, owned, max_owned, cost] \
+		if owned < max_owned else "     %s %d/%d" % [trap_name, owned, max_owned]
 	var btn := _button(parent, rect, label_text, "gold" if can_buy else "iron",
-		_on_buy_trap_pressed.bind(trap_id), 11)
+		_on_buy_trap_pressed.bind(trap_id), 10)
 	btn.name = "Trap_" + trap_id
 	btn.disabled = not can_buy
-	_icon(btn, Rect2(8.0, 7.0, 34.0, 34.0), icon_path)
+	_icon(btn, Rect2(6.0, 11.0, 24.0, 24.0), icon_path)
+
+
+func _build_throwable_button(parent: Control, rect: Rect2, kind: String) -> void:
+	var info: Dictionary = GameData.THROWABLES.get(kind, {})
+	var owned: int = GameState.get_throwable_count(kind)
+	var max_owned: int = int(info.get("max_owned", 5))
+	var cost: int = int(info.get("cost", 20))
+	var can_buy: bool = owned < max_owned and GameState.scrap >= cost
+	var key_lbl: String = String(info.get("key_label", "G"))
+	var short_name: String = Loc.t(String(info.get("short_key", kind)))
+	var label_text: String = "[%s] %s %d/%d · %d" % [key_lbl, short_name, owned, max_owned, cost] \
+		if owned < max_owned else "[%s] %s %d/%d" % [key_lbl, short_name, owned, max_owned]
+	var btn := _button(parent, rect, label_text, "gold" if can_buy else "iron",
+		_on_buy_throwable_pressed.bind(kind), 10)
+	btn.name = "Throwable_" + kind
+	btn.disabled = not can_buy
 
 
 func _night_stamp_text(hostiles: int) -> String:
@@ -1194,6 +1213,11 @@ func _build_weapon_cell(rect: Rect2, weapon_id: String) -> void:
 	var level := _label(cell, Rect2(152.0, 76.0, 286.0, 18.0),
 		"%s %d / %d" % ["LVL", GameState.get_weapon_level(weapon_id), 10], 10, GOLD_DIM)
 	level.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	var trait_key: String = String(data.get("trait_key", ""))
+	if not trait_key.is_empty():
+		var trait_lbl := _label(cell, Rect2(14.0, 96.0, 420.0, 18.0),
+			Loc.t(trait_key), 10, Color(0.98, 0.78, 0.36))
+		trait_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 
 	var action: String = "owned"
 	var action_text: String = ""
@@ -1881,6 +1905,12 @@ func _on_cycle_biome_pressed() -> void:
 func _on_buy_trap_pressed(trap_id: String) -> void:
 	_play_click()
 	if GameState.buy_trap(trap_id):
+		_rebuild()
+
+
+func _on_buy_throwable_pressed(kind: String) -> void:
+	_play_click()
+	if GameState.buy_throwable(kind):
 		_rebuild()
 
 

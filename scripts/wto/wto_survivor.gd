@@ -657,7 +657,8 @@ func move_lane(axis: float, delta: float) -> void:
 		return
 	if absf(axis) < 0.01:
 		return
-	var step: float = axis * delta * 0.42
+	var speed_mult: float = clampf(_stat_float("move_speed_mult", 1.0), 0.75, 1.6)
+	var step: float = axis * delta * 0.42 * speed_mult
 	lane_t = clampf(lane_t + step, IsoMath.PLAYER_LANE_MIN, IsoMath.PLAYER_LANE_MAX)
 	_walk_impulse = 1.0
 

@@ -19,6 +19,7 @@ extends CanvasLayer
 signal settings_requested()
 signal auto_aim_toggled(enabled: bool)
 signal slot_selected(slot_index: int)
+signal throwable_requested(kind: String)
 
 const LAYER_INDEX := 10
 
@@ -66,6 +67,11 @@ var _reload_label: Label = null
 var _slot_buttons: Array[Button] = []
 var _slot_active: int = 0
 
+var _tactical_panel: PanelContainer = null
+var _tactical_caption: Label = null
+var _grenade_btn: Button = null
+var _molotov_btn: Button = null
+
 var _boss_banner: Control = null
 var _boss_title: Label = null
 var _boss_name: Label = null
@@ -108,6 +114,7 @@ func _ready() -> void:
 	_build_top_right()
 	_build_barricade_bar()
 	_build_weapon_card()
+	_build_tactical_belt()
 	_build_boss_banner()
 	_build_wave_banner()
 	_build_combo_badge()
@@ -188,6 +195,7 @@ func update_state(data: Dictionary) -> void:
 		_bar.queue_redraw()
 
 	_update_weapon_card(data)
+	_update_tactical_belt(data)
 
 	var aim: bool = bool(data.get("auto_aim", false))
 	if aim != _auto_aim_state:
@@ -671,6 +679,92 @@ func _build_weapon_card() -> void:
 	column.add_child(_reload_label)
 
 
+func _build_tactical_belt() -> void:
+	_tactical_panel = PanelContainer.new()
+	_tactical_panel.name = "TacticalBelt"
+	_tactical_panel.anchor_left = 1.0
+	_tactical_panel.anchor_right = 1.0
+	_tactical_panel.anchor_top = 1.0
+	_tactical_panel.anchor_bottom = 1.0
+	_tactical_panel.offset_left = -354.0
+	_tactical_panel.offset_right = -18.0
+	_tactical_panel.offset_top = -114.0
+	_tactical_panel.offset_bottom = -40.0
+	_tactical_panel.mouse_filter = Control.MOUSE_FILTER_PASS
+	_tactical_panel.add_theme_stylebox_override("panel", _panel_style(BG_DEEP, EDGE_IRON, 4, 1))
+	_root.add_child(_tactical_panel)
+
+	var margin := MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 9)
+	margin.add_theme_constant_override("margin_right", 9)
+	margin.add_theme_constant_override("margin_top", 6)
+	margin.add_theme_constant_override("margin_bottom", 6)
+	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_tactical_panel.add_child(margin)
+
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 5)
+	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	margin.add_child(col)
+
+	_tactical_caption = _make_label("", 9, GOLD.darkened(0.10))
+	_tactical_caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(_tactical_caption)
+
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(row)
+
+	_grenade_btn = _make_tactical_button("GrenadeBtn", "grenade")
+	row.add_child(_grenade_btn)
+	_molotov_btn = _make_tactical_button("MolotovBtn", "molotov")
+	row.add_child(_molotov_btn)
+
+
+func _make_tactical_button(node_name: String, kind: String) -> Button:
+	var btn := Button.new()
+	btn.name = node_name
+	btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn.custom_minimum_size = Vector2(0.0, 38.0)
+	btn.focus_mode = Control.FOCUS_NONE
+	btn.mouse_filter = Control.MOUSE_FILTER_STOP
+	btn.add_theme_font_size_override("font_size", 12)
+	btn.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	btn.pressed.connect(func(): throwable_requested.emit(kind))
+	return btn
+
+
+func _update_tactical_belt(data: Dictionary) -> void:
+	if _tactical_caption != null:
+		_tactical_caption.text = Loc.t("tactical.hud_caption")
+	var g_count: int = int(data.get("grenade_count", 0))
+	var m_count: int = int(data.get("molotov_count", 0))
+	var g_cd: float = float(data.get("grenade_cd", 0.0))
+	var m_cd: float = float(data.get("molotov_cd", 0.0))
+	_style_tactical_button(_grenade_btn, "G", Loc.t("tactical.grenade.short"), g_count, g_cd, Color(0.76, 0.24, 0.16, 0.94))
+	_style_tactical_button(_molotov_btn, "F", Loc.t("tactical.molotov.short"), m_count, m_cd, Color(0.84, 0.44, 0.12, 0.94))
+
+
+func _style_tactical_button(btn: Button, key_lbl: String, short_name: String, count: int, cd: float, ready_edge: Color) -> void:
+	if btn == null:
+		return
+	var ready: bool = count > 0 and cd <= 0.05
+	if cd > 0.05:
+		btn.text = "[%s] %.1fs  (%d)" % [key_lbl, cd, count]
+	else:
+		btn.text = "[%s] %s  x%d" % [key_lbl, short_name, count]
+	var bg: Color = Color(0.18, 0.09, 0.07, 0.96) if ready else Color(0.08, 0.08, 0.08, 0.86)
+	var edge: Color = ready_edge if ready else EDGE_IRON.darkened(0.25)
+	var normal_st: StyleBoxFlat = _panel_style(bg, edge, 3, 2 if ready else 1)
+	var hover_st: StyleBoxFlat = _panel_style(bg.lightened(0.12), GOLD if ready else edge, 3, 2 if ready else 1)
+	btn.add_theme_stylebox_override("normal", normal_st)
+	btn.add_theme_stylebox_override("hover", hover_st)
+	btn.add_theme_stylebox_override("pressed", hover_st)
+	btn.add_theme_color_override("font_color", GOLD if ready else TEXT_DIM)
+	btn.add_theme_color_override("font_hover_color", TEXT_MAIN if ready else TEXT_DIM)
+
+
 func _build_boss_banner() -> void:
 	_boss_banner = Control.new()
 	_boss_banner.name = "BossBanner"
@@ -849,6 +943,8 @@ func _apply_texts() -> void:
 	if _bar != null:
 		_bar.caption_text = Loc.t("wto.barricade_caption")
 		_bar.queue_redraw()
+	if _tactical_caption != null:
+		_tactical_caption.text = Loc.t("tactical.hud_caption")
 	if not _state.is_empty():
 		update_state(_state)
 

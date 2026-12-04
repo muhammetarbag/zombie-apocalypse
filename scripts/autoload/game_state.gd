@@ -91,6 +91,7 @@ var selected_biome: String = "auto"
 var ally_loadouts: Dictionary = {"dax": "smg", "mia": "rifle"}
 var ally_priorities: Dictionary = {"dax": "closest", "mia": "strongest"}
 var traps_owned: Dictionary = {"landmine": 0, "spike_strip": 0}
+var throwables_owned: Dictionary = {"grenade": 2, "molotov": 1}
 var unlocked_achievements: Array[String] = []
 var claimed_achievements: Array[String] = []
 var total_bosses_killed: int = 0
@@ -142,6 +143,7 @@ func reset_new_game() -> void:
 	ally_loadouts = {"dax": "smg", "mia": "rifle"}
 	ally_priorities = {"dax": "closest", "mia": "strongest"}
 	traps_owned = {"landmine": 0, "spike_strip": 0}
+	throwables_owned = {"grenade": 2, "molotov": 1}
 	unlocked_achievements.clear()
 	claimed_achievements.clear()
 	total_bosses_killed = 0
@@ -711,6 +713,37 @@ func consume_trap(trap_id: String) -> bool:
 	return true
 
 
+func get_throwable_count(kind: String) -> int:
+	if not GameData.THROWABLES.has(kind):
+		return 0
+	var max_n: int = int((GameData.THROWABLES[kind] as Dictionary).get("max_owned", 5))
+	return clampi(int(throwables_owned.get(kind, 0)), 0, max_n)
+
+
+func buy_throwable(kind: String) -> bool:
+	if not GameData.THROWABLES.has(kind):
+		return false
+	var data: Dictionary = GameData.THROWABLES[kind]
+	var cur: int = get_throwable_count(kind)
+	var max_n: int = int(data.get("max_owned", 5))
+	var cost: int = int(data.get("cost", 20))
+	if cur >= max_n or scrap < cost:
+		return false
+	scrap -= cost
+	throwables_owned[kind] = cur + 1
+	state_changed.emit()
+	return true
+
+
+func consume_throwable(kind: String) -> bool:
+	var cur: int = get_throwable_count(kind)
+	if cur <= 0:
+		return false
+	throwables_owned[kind] = cur - 1
+	state_changed.emit()
+	return true
+
+
 func has_achievement(ach_id: String) -> bool:
 	return unlocked_achievements.has(ach_id)
 
@@ -812,6 +845,10 @@ func add_scrap(amount: int, apply_scrap_skill: bool = true) -> void:
 func advance_day() -> void:
 	day += 1
 	scavenged_today = false
+	for kind in GameData.THROWABLE_ORDER:
+		var info: Dictionary = GameData.THROWABLES.get(kind, {})
+		var daily_min: int = int(info.get("daily_min", 1))
+		throwables_owned[kind] = maxi(get_throwable_count(kind), daily_min)
 	if not endless_mode and day > GameData.CAMPAIGN_DAYS:
 		campaign_won = true
 	save_game()
@@ -957,6 +994,7 @@ func save_game(custom_path: String = "") -> bool:
 		"ally_loadouts": ally_loadouts,
 		"ally_priorities": ally_priorities,
 		"traps_owned": traps_owned,
+		"throwables_owned": throwables_owned,
 		"unlocked_achievements": unlocked_achievements,
 		"claimed_achievements": claimed_achievements,
 		"total_bosses_killed": total_bosses_killed,
@@ -1028,6 +1066,13 @@ func load_game(custom_path: String = "") -> bool:
 	if raw_traps is Dictionary:
 		for k in GameData.TRAP_ORDER:
 			traps_owned[k] = maxi(0, int((raw_traps as Dictionary).get(k, 0)))
+	var raw_throwables: Variant = data.get("throwables_owned", {})
+	throwables_owned = {"grenade": 2, "molotov": 1}
+	if raw_throwables is Dictionary and not (raw_throwables as Dictionary).is_empty():
+		for k in GameData.THROWABLE_ORDER:
+			var info: Dictionary = GameData.THROWABLES.get(k, {})
+			var max_n: int = int(info.get("max_owned", 5))
+			throwables_owned[k] = clampi(int((raw_throwables as Dictionary).get(k, int(info.get("start_owned", 1)))), 0, max_n)
 	unlocked_achievements = _to_string_array(data.get("unlocked_achievements", []))
 	if data.has("claimed_achievements"):
 		claimed_achievements = _to_string_array(data.get("claimed_achievements", []))

@@ -1670,4 +1670,93 @@ func _verify_wto_p2() -> void:
 			ally_test.queue_free()
 			await process_frame
 
+		# 14. Paket 1: Throwables (G Grenade / F Molotov), Explosive Barrels, FirePools & Weapon Identities
+		_check(GameData.THROWABLES.has("grenade") and GameData.THROWABLES.has("molotov"),
+			"wto-p6: grenade and molotov throwables defined in GameData")
+		var loc_p6: Node = root.get_node_or_null("Loc")
+		for wid in GameData.WEAPON_ORDER:
+			var winfo: Dictionary = GameData.WEAPONS.get(wid, {})
+			var tkey: String = String(winfo.get("trait_key", ""))
+			var tval: String = String(loc_p6.call("t", tkey)) if loc_p6 != null else ""
+			_check(not tkey.is_empty() and not tval.is_empty() and not tval.begins_with("weapon.trait."),
+				"wto-p6: weapon %s has localized trait badge" % wid)
+		_check(int((GameData.WEAPONS["sniper"] as Dictionary).get("pierce", 0)) >= 4
+			and float((GameData.WEAPONS["sniper"] as Dictionary).get("armor_pierce", 0.0)) >= 0.7,
+			"wto-p6: sniper has 4x pierce and >=70%% armor pierce")
+		_check(float((GameData.WEAPONS["shotgun"] as Dictionary).get("close_knockback_mult", 1.0)) >= 2.0
+			and float((GameData.WEAPONS["shotgun"] as Dictionary).get("stagger_duration", 0.0)) > 0.2,
+			"wto-p6: shotgun has close-range knockback multiplier and stagger")
+		_check(float((GameData.WEAPONS["smg"] as Dictionary).get("move_speed_mult", 1.0)) >= 1.2,
+			"wto-p6: smg grants >=20%% movement speed bonus")
+		_check(float((GameData.WEAPONS["flamethrower"] as Dictionary).get("ground_fire_dps", 0.0)) >= 20.0,
+			"wto-p6: flamethrower leaves burning ground fire pools")
+
+		# Armor pierce & stagger verification on armored Brute
+		var zb1 := WtoZombie.new()
+		var zb2 := WtoZombie.new()
+		root.add_child(zb1)
+		root.add_child(zb2)
+		zb1.setup("brute", 0.5, 0.5, 1.0)
+		zb2.setup("brute", 0.5, 0.5, 1.0)
+		zb1.take_damage(100.0, false, 0.0, false, 0.0)
+		zb2.take_damage(100.0, false, 0.0, false, 0.75)
+		_check(zb2.hp < zb1.hp - 10.0,
+			"wto-p6: armor_pierce deals significantly more damage to armored Brute")
+		zb1.apply_stagger(0.4)
+		_check(zb1.stun_timer > 0.15,
+			"wto-p6: apply_stagger briefly halts zombie without electric shock")
+		root.remove_child(zb1)
+		root.remove_child(zb2)
+		zb1.queue_free()
+		zb2.queue_free()
+		await process_frame
+
+		# Throwable economy, daily replenishment & battle execution (barrels + grenade + molotov + TacticalBelt)
+		gs.call("reset_new_game")
+		_check(int(gs.call("get_throwable_count", "grenade")) == 2 and int(gs.call("get_throwable_count", "molotov")) == 1,
+			"wto-p6: new game starts with 2 grenades and 1 molotov")
+		gs.set("scrap", 100)
+		_check(bool(gs.call("buy_throwable", "molotov")) and int(gs.call("get_throwable_count", "molotov")) == 2,
+			"wto-p6: buy_throwable purchases extra molotov cleanly")
+		gs.set("tutorial_battle_done", true)
+		var b_p6_s := _load_script("res://scripts/wto/wto_battle.gd")
+		if b_p6_s != null:
+			var bp6: Node2D = b_p6_s.new() as Node2D
+			root.add_child(bp6)
+			bp6.call("start_night", 3)
+			await process_frame
+			var barrels_arr: Array = bp6.get("_barrels") as Array
+			_check(barrels_arr.size() == 3, "wto-p6: Day 3 deploys 3 shootable explosive barrels")
+			_check(bp6.find_child("TacticalBelt", true, false) != null
+				and bp6.find_child("GrenadeBtn", true, false) != null
+				and bp6.find_child("MolotovBtn", true, false) != null,
+				"wto-p6: battle HUD mounts TacticalBelt with GrenadeBtn and MolotovBtn")
+			bp6.set("_phase", "wave")
+			# Throw grenade & molotov
+			_check(bool(bp6.call("try_throw", "grenade")), "wto-p6: try_throw('grenade') launches grenade")
+			_check(not bool(bp6.call("try_throw", "grenade")), "wto-p6: grenade cooldown blocks immediate spam")
+			_check(bool(bp6.call("try_throw", "molotov")), "wto-p6: try_throw('molotov') launches molotov")
+			var thrown_arr: Array = bp6.get("_throwables") as Array
+			_check(thrown_arr.size() == 2, "wto-p6: both thrown projectiles active in flight")
+			# Tick flight to detonation
+			for _f in 20:
+				bp6.call("_update_projectiles", 0.06)
+			var pools_after_molly: Array = bp6.get("_fire_pools") as Array
+			_check(pools_after_molly.size() >= 1, "wto-p6: molotov detonation spawns burning FirePool")
+			# Detonate a fuel barrel by shooting it
+			var barrel0: Node2D = (bp6.get("_barrels") as Array)[0] as Node2D if (bp6.get("_barrels") as Array).size() > 0 else null
+			if barrel0 != null and is_instance_valid(barrel0):
+				var pools_before: int = (bp6.get("_fire_pools") as Array).size()
+				barrel0.call("take_damage", 99.0)
+				_check((bp6.get("_fire_pools") as Array).size() > pools_before,
+					"wto-p6: destroying ExplosiveBarrel blasts area and spawns FirePool")
+			root.remove_child(bp6)
+			bp6.queue_free()
+			await process_frame
+		# Advance day guarantees daily minimum 1 grenade & 1 molotov even if empty
+		gs.set("throwables_owned", {"grenade": 0, "molotov": 0})
+		gs.call("advance_day")
+		_check(int(gs.call("get_throwable_count", "grenade")) >= 1 and int(gs.call("get_throwable_count", "molotov")) >= 1,
+			"wto-p6: advance_day replenishes minimum 1 grenade and 1 molotov")
+
 		gs.call("reset_new_game")

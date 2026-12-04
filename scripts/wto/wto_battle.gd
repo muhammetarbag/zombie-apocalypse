@@ -89,6 +89,12 @@ var _crates: Array[Node2D] = []
 var _traps: Array[Node2D] = []
 var _rockets: Array[Node2D] = []
 var _flames: Array[Node2D] = []
+var _throwables: Array[Node2D] = []
+var _fire_pools: Array[Node2D] = []
+var _barrels: Array[Node2D] = []
+var _grenade_cd: float = 0.0
+var _molotov_cd: float = 0.0
+var _flame_pool_cd: float = 0.0
 
 const COMBO_WINDOW := 4.8
 var _hs_combo: int = 0
@@ -175,6 +181,9 @@ func _process(delta: float) -> void:
 			pass
 
 	_tick_barricade_regen(delta)
+	_grenade_cd = maxf(0.0, _grenade_cd - delta)
+	_molotov_cd = maxf(0.0, _molotov_cd - delta)
+	_flame_pool_cd = maxf(0.0, _flame_pool_cd - delta)
 	if _hs_combo_timer > 0.0:
 		_hs_combo_timer = maxf(0.0, _hs_combo_timer - delta)
 		if _hs_combo_timer <= 0.0:
@@ -184,6 +193,7 @@ func _process(delta: float) -> void:
 	_update_zombies(delta)
 	_update_projectiles(delta)
 	_update_traps(delta)
+	_update_barrels(delta)
 	_update_crates(delta)
 	_update_visual_extras()
 	_update_hud(delta)
@@ -208,6 +218,12 @@ func _unhandled_input(event: InputEvent) -> void:
 				get_viewport().set_input_as_handled()
 				if _player != null:
 					_player.swap_weapon()
+			KEY_G:
+				get_viewport().set_input_as_handled()
+				try_throw("grenade")
+			KEY_F:
+				get_viewport().set_input_as_handled()
+				try_throw("molotov")
 			KEY_1, KEY_KP_1:
 				get_viewport().set_input_as_handled()
 				if _player != null:
@@ -231,6 +247,16 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			if _player != null:
 				_player.swap_weapon()
+		elif mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT and _auto_aim and not _pointer_over_ui():
+			var click_world: Vector2 = get_global_mouse_position()
+			var clicked_barrel: Node2D = _barrel_at(click_world)
+			if clicked_barrel != null and _player != null and is_instance_valid(_player):
+				get_viewport().set_input_as_handled()
+				var origin: Vector2 = _player.get_muzzle_pos()
+				var bcenter: Vector2 = clicked_barrel.call("get_center_pos")
+				_vfx.spawn_tracer(origin, bcenter, Color(1.0, 0.88, 0.45), 2.4)
+				_play_sfx(String(_player.stats.get("sfx", _player.weapon_id)))
+				clicked_barrel.call("take_damage", maxf(24.0, float(_player.stats.get("damage", 24.0))))
 
 
 func _exit_tree() -> void:
@@ -259,6 +285,7 @@ func start_night(day_number: int) -> void:
 	_diff_scrap_mult = float(diff.get("scrap_mult", 1.0))
 	_sync_ally_loadouts()
 	_deploy_traps()
+	_deploy_barrels()
 	_set_battle_music(false)
 
 	var config: Dictionary = GameData.get_wave_config(_day)
@@ -453,6 +480,7 @@ func _build_hud() -> void:
 	_hud.settings_requested.connect(_on_settings_requested)
 	_hud.auto_aim_toggled.connect(_on_auto_aim_toggled)
 	_hud.slot_selected.connect(_on_hud_slot_selected)
+	_hud.throwable_requested.connect(_on_hud_throwable_requested)
 
 
 func _build_overlays() -> void:
@@ -499,6 +527,21 @@ func _reset_round() -> void:
 		if flame != null and is_instance_valid(flame):
 			flame.queue_free()
 	_flames.clear()
+	for th in _throwables:
+		if th != null and is_instance_valid(th):
+			th.queue_free()
+	_throwables.clear()
+	for pool in _fire_pools:
+		if pool != null and is_instance_valid(pool):
+			pool.queue_free()
+	_fire_pools.clear()
+	for barrel in _barrels:
+		if barrel != null and is_instance_valid(barrel):
+			barrel.queue_free()
+	_barrels.clear()
+	_grenade_cd = 0.0
+	_molotov_cd = 0.0
+	_flame_pool_cd = 0.0
 	if _summary_panel != null and is_instance_valid(_summary_panel):
 		_summary_panel.queue_free()
 	_summary_panel = null
@@ -889,7 +932,7 @@ func _update_hud(delta: float) -> void:
 	if _player != null and is_instance_valid(_player):
 		spread_px += float(_player.stats.get("spread_deg", 2.0)) * 2.4
 	_hud.set_crosshair_pos(get_viewport().get_mouse_position(), spread_px,
-		_zombie_at(_aim_pos) != null or _crate_at(_aim_pos) != null, not overlay and _running)
+		_zombie_at(_aim_pos) != null or _crate_at(_aim_pos) != null or _barrel_at(_aim_pos) != null, not overlay and _running)
 	if _hud_timer > 0.0:
 		return
 	_hud_timer = HUD_REFRESH
@@ -947,6 +990,12 @@ func _build_hud_state() -> Dictionary:
 		"combo_count": _hs_combo,
 		"combo_mult": _combo_scrap_mult(),
 		"combo_ratio": clampf(_hs_combo_timer / COMBO_WINDOW, 0.0, 1.0),
+		"grenade_count": GameState.get_throwable_count("grenade"),
+		"molotov_count": GameState.get_throwable_count("molotov"),
+		"grenade_cd": _grenade_cd,
+		"molotov_cd": _molotov_cd,
+		"grenade_cd_max": float((GameData.THROWABLES.get("grenade", {}) as Dictionary).get("cooldown", 3.5)),
+		"molotov_cd_max": float((GameData.THROWABLES.get("molotov", {}) as Dictionary).get("cooldown", 4.5)),
 	}
 
 
@@ -1179,6 +1228,190 @@ func _on_trap_triggered(trap: Node2D, world_pos: Vector2, trap_type: String) -> 
 			_vfx.spawn_blood(world_pos, Vector2.UP, false)
 
 
+func _deploy_barrels() -> void:
+	if _world == null or not is_instance_valid(_world):
+		return
+	var count: int = 2 if _day <= 2 else 3
+	var presets: Array[Vector2] = [
+		Vector2(0.24, 0.44),
+		Vector2(0.68, 0.34),
+		Vector2(0.48, 0.62),
+	]
+	for i in count:
+		var spec: Vector2 = presets[i % presets.size()]
+		var lane_t: float = clampf(spec.x + randf_range(-0.04, 0.04), 0.16, 0.84)
+		var depth_u: float = clampf(spec.y + randf_range(-0.04, 0.04), 0.26, 0.68)
+		var pos: Vector2 = IsoMath.barricade_point(lane_t).lerp(IsoMath.spawn_point(lane_t), depth_u)
+		var barrel := WtoBattleExtras.ExplosiveBarrel.new()
+		barrel.name = "ExplosiveBarrel_%d" % i
+		_world.add_child(barrel)
+		barrel.setup(pos)
+		barrel.exploded.connect(_on_barrel_exploded)
+		_barrels.append(barrel)
+
+
+func _update_barrels(delta: float) -> void:
+	for barrel in _barrels.duplicate():
+		if barrel == null or not is_instance_valid(barrel) or not bool(barrel.get("is_alive")):
+			_barrels.erase(barrel)
+			continue
+		if barrel.has_method("tick_barrel"):
+			barrel.call("tick_barrel", delta, _zombies)
+
+
+func _barrel_at(point: Vector2) -> Node2D:
+	for barrel in _barrels:
+		if barrel == null or not is_instance_valid(barrel) or not bool(barrel.get("is_alive")):
+			continue
+		var cpos: Vector2 = barrel.call("get_center_pos")
+		if point.distance_to(cpos) <= 44.0:
+			return barrel
+	return null
+
+
+func _on_barrel_exploded(barrel: Node2D, world_pos: Vector2) -> void:
+	_barrels.erase(barrel)
+	_play_sfx("rpg_boom")
+	_apply_splash(world_pos, WtoBattleExtras.ExplosiveBarrel.BLAST_RADIUS,
+		WtoBattleExtras.ExplosiveBarrel.BLAST_DAMAGE, 78.0, 0.45)
+	_shake(0.38)
+	_spawn_fire_pool(world_pos + Vector2(0.0, 22.0), 96.0, 4.5, 34.0, 20.0, 2.8, 0.84)
+	if _vfx != null and is_instance_valid(_vfx):
+		_vfx.spawn_floating_text(world_pos + Vector2(0.0, -34.0), Loc.t("tactical.barrel_boom"), Color(1.0, 0.56, 0.16))
+	# Dramatic chain reaction on nearby barrels
+	for other in _barrels.duplicate():
+		if other == null or not is_instance_valid(other) or not bool(other.get("is_alive")):
+			continue
+		var opos: Vector2 = other.call("get_center_pos")
+		if world_pos.distance_to(opos) <= WtoBattleExtras.ExplosiveBarrel.BLAST_RADIUS + 42.0:
+			other.call("trigger_delayed_blast", 0.16)
+
+
+func try_throw(kind: String) -> bool:
+	if not _running or (_phase != "wave" and _phase != "breather"):
+		return false
+	if not GameData.THROWABLES.has(kind):
+		return false
+	var cd_left: float = _grenade_cd if kind == "grenade" else _molotov_cd
+	if cd_left > 0.0:
+		return false
+	if GameState.get_throwable_count(kind) <= 0:
+		_play_sfx("dry_fire")
+		return false
+	if not GameState.consume_throwable(kind):
+		return false
+
+	var info: Dictionary = GameData.THROWABLES[kind]
+	var cooldown: float = float(info.get("cooldown", 3.5))
+	if kind == "grenade":
+		_grenade_cd = cooldown
+	else:
+		_molotov_cd = cooldown
+
+	var origin: Vector2 = _player.get_muzzle_pos() if (_player != null and is_instance_valid(_player)) else IsoMath.survivor_point(PLAYER_T) + Vector2(20.0, -72.0)
+	var target: Vector2 = _pick_throw_target()
+	var radius: float = float(info.get("radius", info.get("pool_radius", 140.0)))
+	var proj := WtoBattleExtras.ThrownProjectile.new()
+	proj.name = "Thrown_%s_%d" % [kind, _throwables.size()]
+	var parent_node: Node = _vfx_layer if (_vfx_layer != null and is_instance_valid(_vfx_layer)) else self
+	parent_node.add_child(proj)
+	proj.setup(origin, target, kind, radius)
+	proj.detonated.connect(_on_throwable_detonated)
+	_throwables.append(proj)
+	_play_sfx("melee")
+	return true
+
+
+func _pick_throw_target() -> Vector2:
+	if not _auto_aim:
+		var aim_clamped: Vector2 = IsoMath.clamp_to_slab(_aim_pos)
+		if IsoMath.dist_to_barricade(aim_clamped) < 35.0:
+			aim_clamped = IsoMath.barricade_point(0.50).lerp(IsoMath.spawn_point(0.50), 0.35)
+		return aim_clamped
+	# Smart cluster target for Auto-Aim: aim where the densest zombie group is
+	var best_pos: Vector2 = IsoMath.barricade_point(0.50).lerp(IsoMath.spawn_point(0.50), 0.34)
+	var best_score: float = -1.0
+	for z in _zombies:
+		if z == null or not is_instance_valid(z) or not z.is_alive:
+			continue
+		var score: float = 1.5 if (z.is_boss or z.is_elite) else 1.0
+		for other in _zombies:
+			if other == null or not is_instance_valid(other) or not other.is_alive or other == z:
+				continue
+			if z.position.distance_squared_to(other.position) <= 175.0 * 175.0:
+				score += 1.0
+		# Slight bonus for clusters near the barricade
+		var dist_bar: float = IsoMath.dist_to_barricade(z.position)
+		score += clampf(1.0 - dist_bar / 900.0, 0.0, 0.8)
+		if score > best_score:
+			best_score = score
+			best_pos = z.position
+	return best_pos
+
+
+func _on_throwable_detonated(proj: Node2D, pos: Vector2, kind: String) -> void:
+	_throwables.erase(proj)
+	var info: Dictionary = GameData.THROWABLES.get(kind, {})
+	if kind == "molotov":
+		_play_sfx("flamethrower")
+		_shake(0.18)
+		var pool_r: float = float(info.get("pool_radius", 116.0))
+		var pool_dur: float = float(info.get("pool_duration", 6.0))
+		var pool_dps: float = float(info.get("pool_dps", 44.0))
+		var burn_dps: float = float(info.get("burn_dps", 22.0))
+		var burn_dur: float = float(info.get("burn_duration", 3.2))
+		var slow_m: float = float(info.get("slow_mult", 0.78))
+		var impact_dmg: float = float(info.get("impact_damage", 32.0))
+		_spawn_fire_pool(pos, pool_r, pool_dur, pool_dps, burn_dps, burn_dur, slow_m)
+		for z in _zombies.duplicate():
+			if z == null or not is_instance_valid(z) or not z.is_alive:
+				continue
+			if pos.distance_to(z.position) <= pool_r + float(z.hit_radius):
+				z.take_damage(impact_dmg, false, 14.0, false, 0.5)
+				z.apply_burn(burn_dps, burn_dur)
+				GameState.record_combat_stat(impact_dmg)
+				if _vfx != null and is_instance_valid(_vfx):
+					_vfx.spawn_damage_number(z.get_body_pos(), int(round(impact_dmg)), false, false)
+		for barrel in _barrels.duplicate():
+			if barrel == null or not is_instance_valid(barrel) or not bool(barrel.get("is_alive")):
+				continue
+			if pos.distance_to(barrel.position) <= pool_r + 30.0:
+				barrel.call("trigger_delayed_blast", 0.14)
+	else:
+		var dmg: float = float(info.get("damage", 185.0)) * _mod_float("damage_mult", 1.0)
+		var radius: float = float(info.get("radius", 170.0))
+		var kb: float = float(info.get("knockback", 68.0))
+		var stun_d: float = float(info.get("stun_duration", 0.55))
+		_play_sfx("rpg_boom")
+		_apply_splash(pos, radius, dmg, kb, stun_d)
+
+
+func _spawn_fire_pool(world_pos: Vector2, radius: float, duration: float, dps: float,
+		burn_dps: float = 20.0, burn_dur: float = 3.0, slow_mult: float = 0.82) -> void:
+	if _world == null or not is_instance_valid(_world):
+		return
+	# Cap active ground fire pools for smooth WebGL performance
+	while _fire_pools.size() >= 6:
+		var oldest: Node2D = _fire_pools.pop_front()
+		if oldest != null and is_instance_valid(oldest):
+			oldest.queue_free()
+	var pool := WtoBattleExtras.FirePool.new()
+	pool.name = "FirePool_%d" % _fire_pools.size()
+	_world.add_child(pool)
+	pool.setup(world_pos, radius, duration, dps, burn_dps, burn_dur, slow_mult)
+	_fire_pools.append(pool)
+
+
+func _on_fire_pool_damage(pos: Vector2, dmg: float) -> void:
+	GameState.record_combat_stat(dmg)
+	if _vfx != null and is_instance_valid(_vfx):
+		_vfx.spawn_damage_number(pos, int(round(dmg)), false, false)
+
+
+func _on_hud_throwable_requested(kind: String) -> void:
+	try_throw(kind)
+
+
 func spawn_supply_crate(preferred_pos: Vector2 = Vector2.ZERO) -> Node2D:
 	if _world == null or not is_instance_valid(_world):
 		return null
@@ -1337,6 +1570,11 @@ func _on_survivor_fired(shooter: Node2D, weapon_id: String, muzzle_pos: Vector2,
 	var blast: float = float(stats.get("blast_radius", 0.0))
 	var headshot_mult: float = float(stats.get("headshot_mult", 2.0))
 	var knockback: float = float(stats.get("knockback", 8.0))
+	var armor_pierce: float = float(stats.get("armor_pierce", 0.0))
+	var close_range: float = float(stats.get("close_range", 0.0))
+	var close_kb_mult: float = float(stats.get("close_knockback_mult", 1.0))
+	var stagger_dur: float = float(stats.get("stagger_duration", 0.0))
+	var is_player_manual: bool = (shooter == _player and not _auto_aim)
 	var burn_dps: float = float(stats.get("burn_dps", 0.0))
 	var burn_dur: float = float(stats.get("burn_duration", 0.0))
 	var max_range: float = float(stats.get("max_range", MAX_SHOT_DISTANCE))
@@ -1393,11 +1631,12 @@ func _on_survivor_fired(shooter: Node2D, weapon_id: String, muzzle_pos: Vector2,
 	_vfx.spawn_shell_casing(origin)
 	_shake(0.16 if weapon_id == "sniper" else (0.12 if weapon_id == "shotgun" else 0.06))
 
-	var tracer_width: float = 3.2 if weapon_id == "sniper" else (1.4 if pellets > 1 else 2.4)
+	var tracer_width: float = 3.8 if weapon_id == "sniper" else (1.4 if pellets > 1 else 2.4)
 	for pellet in pellets:
 		var dir: Vector2 = _spread_dir(base_dir, spread_deg * 0.5)
 		_resolve_shot(origin, dir, damage, pierce, blast, headshot_mult, knockback,
-			tracer_color, tracer_width, max_range, burn_dps, burn_dur, true)
+			tracer_color, tracer_width, max_range, burn_dps, burn_dur, true,
+			armor_pierce, close_range, close_kb_mult, stagger_dur, is_player_manual, weapon_id)
 
 
 func _update_projectiles(delta: float) -> void:
@@ -1414,9 +1653,36 @@ func _update_projectiles(delta: float) -> void:
 		if flame == null or not is_instance_valid(flame) or not bool(flame.get("is_active")):
 			_flames.erase(flame)
 			continue
+		var last_pos: Vector2 = flame.position
 		flame.call("tick_flame", delta, _zombies, _crates, hit_cb)
 		if not is_instance_valid(flame) or not bool(flame.get("is_active")):
 			_flames.erase(flame)
+			if _flame_pool_cd <= 0.0 and IsoMath.dist_to_barricade(last_pos) > 10.0:
+				var fdata: Dictionary = GameData.WEAPONS.get("flamethrower", {})
+				_flame_pool_cd = 0.50
+				_spawn_fire_pool(IsoMath.clamp_to_slab(last_pos + Vector2(0.0, 26.0)),
+					float(fdata.get("ground_fire_radius", 58.0)),
+					float(fdata.get("ground_fire_duration", 3.2)),
+					float(fdata.get("ground_fire_dps", 26.0)),
+					float(fdata.get("burn_dps", 24.0)),
+					float(fdata.get("burn_duration", 3.4)), 0.90)
+
+	for th in _throwables.duplicate():
+		if th == null or not is_instance_valid(th) or not bool(th.get("is_active")):
+			_throwables.erase(th)
+			continue
+		th.call("tick_thrown", delta)
+		if not is_instance_valid(th) or not bool(th.get("is_active")):
+			_throwables.erase(th)
+
+	var pool_cb := Callable(self, "_on_fire_pool_damage")
+	for pool in _fire_pools.duplicate():
+		if pool == null or not is_instance_valid(pool) or not bool(pool.get("is_active")):
+			_fire_pools.erase(pool)
+			continue
+		pool.call("tick_pool", delta, _zombies, _barrels, pool_cb)
+		if not is_instance_valid(pool) or not bool(pool.get("is_active")):
+			_fire_pools.erase(pool)
 
 
 func _on_rocket_detonated(rocket: Node2D, pos: Vector2, radius: float, damage: float, direct_target: Node2D) -> void:
@@ -1463,9 +1729,17 @@ func _on_flame_hit(target: Node2D, hit_pos: Vector2, damage: float, burn_dps: fl
 	var crit: bool = randf() < _crit_chance()
 	if crit:
 		amount *= _crit_mult()
-	zombie.take_damage(amount, false, 2.0, crit)
+	zombie.take_damage(amount, false, 2.0, crit, 0.35)
 	if burn_dps > 0.0 and burn_dur > 0.0 and zombie.is_alive:
 		zombie.apply_burn(burn_dps, burn_dur)
+	if _flame_pool_cd <= 0.0:
+		var fdata: Dictionary = GameData.WEAPONS.get("flamethrower", {})
+		_flame_pool_cd = 0.55
+		_spawn_fire_pool(zombie.position,
+			float(fdata.get("ground_fire_radius", 58.0)),
+			float(fdata.get("ground_fire_duration", 3.2)),
+			float(fdata.get("ground_fire_dps", 26.0)),
+			burn_dps, burn_dur, 0.90)
 	GameState.record_combat_stat(amount)
 	if _vfx != null and is_instance_valid(_vfx):
 		_vfx.spawn_damage_number(hit_pos, int(round(amount)), crit, false)
@@ -1482,7 +1756,9 @@ func _on_flame_hit(target: Node2D, hit_pos: Vector2, damage: float, burn_dps: fl
 func _resolve_shot(origin: Vector2, dir: Vector2, damage: float, pierce: int, blast: float,
 		headshot_mult: float, knockback: float, tracer_color: Color,
 		tracer_width: float, max_range: float = MAX_SHOT_DISTANCE,
-		burn_dps: float = 0.0, burn_dur: float = 0.0, draw_tracer: bool = true) -> void:
+		burn_dps: float = 0.0, burn_dur: float = 0.0, draw_tracer: bool = true,
+		armor_pierce: float = 0.0, close_range: float = 0.0, close_kb_mult: float = 1.0,
+		stagger_dur: float = 0.0, check_barrels: bool = false, weapon_id: String = "") -> void:
 	# Check Supply Crates first so players can shoot parachuting/landed drops!
 	for crate in _crates.duplicate():
 		if crate == null or not is_instance_valid(crate) or not bool(crate.get("is_alive")):
@@ -1494,6 +1770,19 @@ func _resolve_shot(origin: Vector2, dir: Vector2, damage: float, pierce: int, bl
 			if draw_tracer:
 				_vfx.spawn_tracer(origin, cpos, tracer_color, tracer_width)
 			return
+
+	# Manual player shots can detonate explosive fuel barrels on the road!
+	if check_barrels:
+		for barrel in _barrels.duplicate():
+			if barrel == null or not is_instance_valid(barrel) or not bool(barrel.get("is_alive")):
+				continue
+			var bres: Dictionary = barrel.call("check_ray_hit", origin, dir, max_range)
+			if bool(bres.get("hit", false)):
+				var bpos: Vector2 = bres.get("pos", barrel.global_position)
+				barrel.call("take_damage", damage)
+				if draw_tracer:
+					_vfx.spawn_tracer(origin, bpos, tracer_color, tracer_width)
+				return
 
 	var hits: Array[Dictionary] = []
 	for zombie in _zombies:
@@ -1517,14 +1806,20 @@ func _resolve_shot(origin: Vector2, dir: Vector2, damage: float, pierce: int, bl
 		if zombie == null or not is_instance_valid(zombie) or not zombie.is_alive:
 			continue
 		var hit_pos: Vector2 = hit.get("pos", zombie.get_body_pos())
+		var hit_dist: float = float(hit.get("dist", origin.distance_to(hit_pos)))
 		var part: String = String(hit.get("part", "body"))
 		var is_head: bool = part == "head"
 		var amount: float = damage * (headshot_mult if is_head else 1.0)
 		var crit: bool = randf() < _crit_chance()
 		if crit:
 			amount *= _crit_mult()
+		var eff_kb: float = knockback
+		if close_range > 0.0 and hit_dist <= close_range:
+			eff_kb *= close_kb_mult
 		var was_alive: bool = zombie.is_alive
-		zombie.take_damage(amount, is_head, knockback, crit)
+		zombie.take_damage(amount, is_head, eff_kb, crit, armor_pierce)
+		if stagger_dur > 0.0 and zombie.is_alive and (close_range <= 0.0 or hit_dist <= close_range):
+			zombie.apply_stagger(stagger_dur)
 		if _task_strip != null and is_instance_valid(_task_strip):
 			_task_strip.mark_done(1)
 		if burn_dps > 0.0 and burn_dur > 0.0 and zombie.is_alive:
@@ -1539,7 +1834,9 @@ func _resolve_shot(origin: Vector2, dir: Vector2, damage: float, pierce: int, bl
 				_hit_stop_timer = maxf(_hit_stop_timer, 0.024)
 		GameState.record_combat_stat(amount)
 		_vfx.spawn_damage_number(hit_pos, int(round(amount)), crit or is_head, false)
-		_vfx.spawn_blood(hit_pos, dir, is_head or crit)
+		_vfx.spawn_blood(hit_pos, dir, is_head or crit or weapon_id == "sniper")
+		if weapon_id == "sniper" and applied >= 1:
+			_vfx.spawn_floating_text(hit_pos + Vector2(0.0, -24.0), Loc.t("tactical.pierce_pop"), Color(0.98, 0.92, 0.54))
 		if _roll_explosive():
 			var blast_radius: float = _mod_float("explosive_radius", 72.0)
 			var blast_damage: float = amount * _mod_float("explosive_dmg_mult", 1.0) * 0.75
@@ -1630,7 +1927,8 @@ func _chain_lightning(source: WtoZombie, damage: float, jumps: int = 1) -> void:
 		GameState.record_combat_stat(dealt)
 
 
-func _apply_splash(center: Vector2, radius: float, damage: float) -> void:
+func _apply_splash(center: Vector2, radius: float, damage: float,
+		knockback_force: float = 40.0, stun_dur: float = 0.0) -> void:
 	_vfx.spawn_explosion(center, radius)
 	_shake(0.28)
 	_play_sfx("explosion")
@@ -1646,10 +1944,18 @@ func _apply_splash(center: Vector2, radius: float, damage: float) -> void:
 			continue
 		var falloff: float = 1.0 - clampf(dist / maxf(radius, 1.0), 0.0, 1.0) * SPLASH_FALLOFF
 		var splash_dmg: float = damage * falloff
-		zombie.take_damage(splash_dmg, false, 40.0, true)
+		zombie.take_damage(splash_dmg, false, knockback_force * falloff, true, 0.85)
+		if stun_dur > 0.0 and zombie.is_alive:
+			zombie.apply_stagger(stun_dur * falloff)
 		GameState.record_combat_stat(splash_dmg)
 		if _vfx != null and is_instance_valid(_vfx):
 			_vfx.spawn_damage_number(zombie.get_body_pos(), int(round(splash_dmg)), false, false)
+	for barrel in _barrels.duplicate():
+		if barrel == null or not is_instance_valid(barrel) or not bool(barrel.get("is_alive")):
+			continue
+		var bpos: Vector2 = barrel.call("get_center_pos")
+		if center.distance_to(bpos) <= radius + 34.0:
+			barrel.call("trigger_delayed_blast", 0.14)
 
 
 func _on_melee_shoved(origin: Vector2, radius: float, damage: float) -> void:

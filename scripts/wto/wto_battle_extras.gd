@@ -1022,3 +1022,411 @@ class FlamePacket extends Node2D:
 			draw_circle(Vector2.ZERO, radius * 0.50, Color(1.0, 0.86, 0.28, core_a * 0.90))
 			if u < 0.42:
 				draw_circle(Vector2.ZERO, radius * 0.26, Color(1.0, 0.98, 0.82, core_a * 0.95))
+
+
+class FirePool extends Node2D:
+	## Isometric ground fire zone created by Molotovs, Flamethrower pools, and Explosive Barrels.
+	var is_active: bool = true
+	var radius: float = 96.0
+	var dps: float = 38.0
+	var burn_dps: float = 20.0
+	var burn_dur: float = 3.0
+	var slow_mult: float = 0.82
+	var _duration: float = 5.5
+	var _age: float = 0.0
+	var _tick_cd: float = 0.12
+	var _seed: float = 0.0
+	var _tongues: Array[Dictionary] = []
+
+	func setup(world_pos: Vector2, p_radius: float, p_duration: float, p_dps: float,
+			p_burn_dps: float = 20.0, p_burn_dur: float = 3.0, p_slow_mult: float = 0.82) -> void:
+		position = world_pos
+		z_index = -1
+		radius = maxf(36.0, p_radius)
+		_duration = maxf(0.8, p_duration)
+		dps = maxf(4.0, p_dps)
+		burn_dps = maxf(0.0, p_burn_dps)
+		burn_dur = maxf(0.0, p_burn_dur)
+		slow_mult = clampf(p_slow_mult, 0.45, 1.0)
+		_age = 0.0
+		_tick_cd = 0.10
+		_seed = randf() * TAU
+		is_active = true
+		_tongues.clear()
+		var count: int = clampi(int(radius / 10.0), 6, 14)
+		for i in count:
+			var ang: float = (float(i) / float(count)) * TAU + randf_range(-0.28, 0.28)
+			var dist_u: float = sqrt(randf_range(0.08, 0.82))
+			_tongues.append({
+				"ox": cos(ang) * radius * dist_u,
+				"oy": sin(ang) * radius * 0.52 * dist_u,
+				"h": randf_range(22.0, 44.0) * clampf(radius / 95.0, 0.65, 1.25),
+				"w": randf_range(10.0, 18.0) * clampf(radius / 95.0, 0.65, 1.25),
+				"phase": randf() * TAU,
+				"freq": randf_range(9.0, 15.0),
+			})
+		queue_redraw()
+
+	func tick_pool(delta: float, zombies: Array, barrels: Array, on_damage_cb: Callable) -> void:
+		if not is_active:
+			return
+		var dt: float = clampf(delta, 0.0, 0.1)
+		_age += dt
+		if _age >= _duration:
+			is_active = false
+			queue_free()
+			return
+		_tick_cd -= dt
+		if _tick_cd <= 0.0:
+			var interval: float = 0.35
+			_tick_cd = interval
+			var rx: float = radius * 1.06
+			var ry: float = radius * 0.62
+			for z in zombies:
+				if z == null or not is_instance_valid(z) or not z.is_alive:
+					continue
+				var rel: Vector2 = z.position - position
+				var ell: float = (rel.x * rel.x) / (rx * rx) + (rel.y * rel.y) / (ry * ry)
+				if ell <= 1.0:
+					var dmg: float = dps * interval
+					z.take_damage(dmg, false, 0.0, false, 0.5)
+					if burn_dps > 0.0 and burn_dur > 0.0 and z.is_alive:
+						z.apply_burn(burn_dps, burn_dur)
+					if slow_mult < 0.99 and z.is_alive and z.has_method("apply_slow"):
+						z.apply_slow(slow_mult, 0.65)
+					if on_damage_cb.is_valid():
+						on_damage_cb.call(z.get_body_pos(), dmg)
+			for barrel in barrels:
+				if barrel == null or not is_instance_valid(barrel) or not bool(barrel.get("is_alive")):
+					continue
+				var brel: Vector2 = barrel.position - position
+				var bell: float = (brel.x * brel.x) / (rx * rx) + (brel.y * brel.y) / (ry * ry)
+				if bell <= 1.0:
+					barrel.call("take_damage", 16.0)
+		queue_redraw()
+
+	func _draw() -> void:
+		if not is_active:
+			return
+		var fade_in: float = clampf(_age / 0.22, 0.0, 1.0)
+		var fade_out: float = clampf((_duration - _age) / 0.85, 0.0, 1.0)
+		var intensity: float = fade_in * fade_out
+		if intensity <= 0.02:
+			return
+		var ink := Color(0.08, 0.05, 0.04, 0.85 * intensity)
+
+		# Isometric charred asphalt & ember base
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2(1.0, 0.54))
+		draw_circle(Vector2.ZERO, radius * 1.02, Color(0.07, 0.05, 0.04, 0.52 * intensity))
+		draw_circle(Vector2.ZERO, radius * 0.86, Color(0.76, 0.20, 0.05, 0.36 * intensity))
+		draw_circle(Vector2.ZERO, radius * 0.58, Color(1.0, 0.48, 0.10, 0.42 * intensity))
+		draw_arc(Vector2.ZERO, radius * 0.96, 0.0, TAU, 28, Color(1.0, 0.55, 0.14, 0.40 * intensity), 2.2, true)
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+		# Hand-drawn comic-ink flickering flame tongues
+		for t in _tongues:
+			var ox: float = float(t["ox"])
+			var oy: float = float(t["oy"])
+			var phase: float = float(t["phase"])
+			var freq: float = float(t["freq"])
+			var flick: float = 0.78 + 0.28 * sin(_age * freq + phase)
+			var sway: float = sin(_age * (freq * 0.7) + phase * 1.4) * 5.5
+			var h: float = float(t["h"]) * flick * intensity
+			var w: float = float(t["w"]) * (0.85 + 0.15 * flick)
+			var base := Vector2(ox, oy)
+			var outer := PackedVector2Array([
+				base + Vector2(-w * 0.60, 2.0),
+				base + Vector2(-w * 0.28 + sway * 0.4, -h * 0.55),
+				base + Vector2(sway, -h),
+				base + Vector2(w * 0.30 + sway * 0.4, -h * 0.52),
+				base + Vector2(w * 0.60, 2.0),
+			])
+			draw_colored_polygon(outer, Color(0.96, 0.34, 0.06, 0.86 * intensity))
+			draw_polyline(outer, ink, 1.4, true)
+			var inner := PackedVector2Array([
+				base + Vector2(-w * 0.32, 0.0),
+				base + Vector2(sway * 0.6, -h * 0.62),
+				base + Vector2(w * 0.32, 0.0),
+			])
+			draw_colored_polygon(inner, Color(1.0, 0.86, 0.28, 0.92 * intensity))
+
+		# Rising comic embers
+		for e in 5:
+			var eu: float = fmod(_age * 1.35 + float(e) * 0.21 + _seed, 1.0)
+			var ex: float = cos(_seed + float(e) * 1.7) * radius * 0.58 + sin(_age * 5.0 + float(e)) * 8.0
+			var ey: float = sin(_seed + float(e) * 2.1) * radius * 0.26 - eu * 62.0
+			draw_circle(Vector2(ex, ey), lerpf(3.2, 1.1, eu), Color(1.0, 0.78, 0.26, (1.0 - eu) * 0.88 * intensity))
+
+
+class ThrownProjectile extends Node2D:
+	## Arcing Frag Grenade or Molotov Cocktail with ground target telegraph ring.
+	signal detonated(proj: Node2D, pos: Vector2, kind: String)
+
+	var is_active: bool = true
+	var kind: String = "grenade"
+	var blast_radius: float = 165.0
+	var _start: Vector2 = Vector2.ZERO
+	var _target: Vector2 = Vector2.ZERO
+	var _arc_h: float = 120.0
+	var _duration: float = 0.52
+	var _age: float = 0.0
+	var _spin: float = 0.0
+	var _sparks: Array[Dictionary] = []
+
+	func setup(origin: Vector2, target_pos: Vector2, p_kind: String, p_radius: float) -> void:
+		_start = origin
+		_target = target_pos
+		position = origin
+		kind = p_kind
+		blast_radius = maxf(64.0, p_radius)
+		var dist: float = origin.distance_to(target_pos)
+		_arc_h = clampf(dist * 0.26, 75.0, 190.0)
+		_duration = clampf(0.36 + dist / 1650.0, 0.38, 0.68)
+		_age = 0.0
+		_spin = 0.0
+		_sparks.clear()
+		is_active = true
+		z_index = 8
+		queue_redraw()
+
+	func tick_thrown(delta: float) -> void:
+		if not is_active:
+			return
+		var dt: float = clampf(delta, 0.0, 0.1)
+		_age += dt
+		var u: float = clampf(_age / maxf(0.05, _duration), 0.0, 1.0)
+		var ground_p: Vector2 = _start.lerp(_target, u)
+		var arc_y: float = -4.0 * _arc_h * u * (1.0 - u)
+		position = ground_p + Vector2(0.0, arc_y)
+		_spin += dt * (11.0 if kind == "molotov" else 9.0)
+
+		for i in range(_sparks.size() - 1, -1, -1):
+			var sp: Dictionary = _sparks[i]
+			sp["t"] = float(sp["t"]) + dt
+			if float(sp["t"]) >= float(sp["dur"]):
+				_sparks.remove_at(i)
+				continue
+			sp["pos"] = Vector2(sp["pos"]) + Vector2(sp["vel"]) * dt
+		if randf() < (0.85 if kind == "molotov" else 0.45):
+			_sparks.append({
+				"pos": position,
+				"vel": Vector2(randf_range(-28.0, 28.0), randf_range(-42.0, -10.0)),
+				"t": 0.0,
+				"dur": 0.22 if kind == "molotov" else 0.16,
+			})
+
+		if u >= 1.0:
+			is_active = false
+			position = _target
+			detonated.emit(self, _target, kind)
+			queue_free()
+			return
+		queue_redraw()
+
+	func _draw() -> void:
+		if not is_active:
+			return
+		var u: float = clampf(_age / maxf(0.05, _duration), 0.0, 1.0)
+		var ground_rel: Vector2 = _start.lerp(_target, u) - position
+		var target_rel: Vector2 = _target - position
+
+		# Target impact AoE telegraph ellipse on the ground
+		var ring_col: Color = Color(1.0, 0.46, 0.12, 0.34 + 0.38 * u) if kind == "molotov" \
+			else Color(0.98, 0.24, 0.16, 0.34 + 0.42 * u)
+		draw_set_transform(target_rel, 0.0, Vector2(1.0, 0.54))
+		draw_circle(Vector2.ZERO, blast_radius * lerpf(0.25, 1.0, u), Color(ring_col.r, ring_col.g, ring_col.b, 0.12))
+		draw_arc(Vector2.ZERO, blast_radius, 0.0, TAU, 30, ring_col, 2.4, true)
+		draw_arc(Vector2.ZERO, blast_radius * (1.0 - u * 0.72), 0.0, TAU, 22, Color(1.0, 0.90, 0.56, 0.55), 1.6, true)
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+		# Moving drop shadow directly beneath projectile
+		var sh_r: float = lerpf(11.0, 7.0, sin(u * PI))
+		draw_set_transform(ground_rel, 0.0, Vector2(1.0, 0.5))
+		draw_circle(Vector2.ZERO, sh_r, Color(0.04, 0.04, 0.04, 0.44))
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+		# Trailing fuse/flame sparks
+		for sp in _sparks:
+			var su: float = clampf(float(sp["t"]) / maxf(0.04, float(sp["dur"])), 0.0, 1.0)
+			var lp: Vector2 = Vector2(sp["pos"]) - position
+			var col: Color = Color(1.0, 0.56, 0.12, (1.0 - su) * 0.88) if kind == "molotov" \
+				else Color(1.0, 0.88, 0.42, (1.0 - su) * 0.75)
+			draw_circle(lp, lerpf(5.0, 1.5, su), col)
+
+		# Projectile body (comic-ink outline)
+		var ink := Color(0.07, 0.06, 0.06, 1.0)
+		draw_set_transform(Vector2.ZERO, _spin, Vector2.ONE)
+		if kind == "molotov":
+			# Amber glass bottle + rag wick flame
+			var body := Rect2(-5.5, -5.0, 11.0, 16.0)
+			draw_rect(body, Color(0.68, 0.36, 0.12, 0.96))
+			draw_rect(Rect2(-4.0, 1.0, 8.0, 9.0), Color(0.95, 0.56, 0.14, 0.92))
+			draw_rect(body, ink, false, 1.8)
+			draw_rect(Rect2(-2.8, -13.0, 5.6, 8.5), Color(0.74, 0.44, 0.18, 0.96))
+			draw_rect(Rect2(-2.8, -13.0, 5.6, 8.5), ink, false, 1.6)
+			# Blazing cloth rag at bottle neck
+			draw_circle(Vector2(0.0, -16.5), 6.2, Color(1.0, 0.42, 0.08, 0.92))
+			draw_circle(Vector2(0.0, -16.5), 3.4, Color(1.0, 0.94, 0.56, 0.98))
+		else:
+			# Olive-drab pineapple frag grenade + metallic spoon + fuse glint
+			draw_circle(Vector2.ZERO, 9.5, Color(0.28, 0.36, 0.22, 1.0))
+			draw_arc(Vector2.ZERO, 9.5, 0.0, TAU, 18, ink, 2.0, true)
+			draw_line(Vector2(-8.0, 0.0), Vector2(8.0, 0.0), ink, 1.3)
+			draw_line(Vector2(0.0, -8.0), Vector2(0.0, 8.0), ink, 1.3)
+			draw_rect(Rect2(-3.5, -13.5, 7.0, 4.5), Color(0.54, 0.56, 0.54, 1.0))
+			draw_rect(Rect2(-3.5, -13.5, 7.0, 4.5), ink, false, 1.5)
+			draw_line(Vector2(3.5, -12.0), Vector2(9.0, -5.0), Color(0.62, 0.64, 0.60, 1.0), 2.2, true)
+			draw_circle(Vector2(0.0, -14.5), 3.4, Color(1.0, 0.86, 0.34, 0.96))
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+class ExplosiveBarrel extends Node2D:
+	## Shootable comic-ink crimson fuel drum on the zombie approach road.
+	## Only detonated by player manual shots, explosives, fire, or chain blasts — AI never wastes it.
+	signal exploded(barrel: Node2D, world_pos: Vector2)
+
+	const HIT_RADIUS := 32.0
+	const MAX_HP := 34.0
+	const BLAST_RADIUS := 195.0
+	const BLAST_DAMAGE := 215.0
+
+	var is_alive: bool = true
+	var hp: float = MAX_HP
+	var _flash: float = 0.0
+	var _time: float = 0.0
+	var _zombies_near: bool = false
+	var _fuse_timer: float = -1.0
+
+	func setup(world_pos: Vector2) -> void:
+		position = world_pos
+		hp = MAX_HP
+		is_alive = true
+		_flash = 0.0
+		_time = randf() * TAU
+		_zombies_near = false
+		_fuse_timer = -1.0
+		queue_redraw()
+
+	func get_center_pos() -> Vector2:
+		return global_position + Vector2(0.0, -28.0)
+
+	func trigger_delayed_blast(delay: float = 0.16) -> void:
+		if not is_alive:
+			return
+		if _fuse_timer < 0.0 or delay < _fuse_timer:
+			_fuse_timer = maxf(0.02, delay)
+			_flash = 1.0
+
+	func tick_barrel(delta: float, zombies: Array) -> void:
+		if not is_alive:
+			return
+		_time += delta
+		_flash = maxf(0.0, _flash - delta * 6.0)
+		if _fuse_timer >= 0.0:
+			_fuse_timer -= delta
+			if _fuse_timer <= 0.0:
+				_detonate()
+				return
+		var near_count: int = 0
+		for z in zombies:
+			if z == null or not is_instance_valid(z) or not z.is_alive:
+				continue
+			if position.distance_squared_to(z.position) <= (BLAST_RADIUS * 0.78) * (BLAST_RADIUS * 0.78):
+				near_count += 1
+				if near_count >= 2:
+					break
+		_zombies_near = near_count >= 2
+		queue_redraw()
+
+	func check_ray_hit(origin: Vector2, dir: Vector2, max_dist: float) -> Dictionary:
+		if not is_alive:
+			return {"hit": false}
+		var unit_dir: Vector2 = dir.normalized()
+		var center: Vector2 = get_center_pos()
+		var to_c: Vector2 = center - origin
+		var proj: float = to_c.dot(unit_dir)
+		if proj < -HIT_RADIUS or proj > max_dist + HIT_RADIUS:
+			return {"hit": false}
+		var closest: Vector2 = origin + unit_dir * clampf(proj, 0.0, max_dist)
+		if closest.distance_squared_to(center) <= HIT_RADIUS * HIT_RADIUS:
+			return {"hit": true, "dist": maxf(0.0, proj), "pos": origin + unit_dir * maxf(0.0, proj)}
+		return {"hit": false}
+
+	func take_damage(amount: float) -> void:
+		if not is_alive or amount <= 0.0:
+			return
+		hp = maxf(0.0, hp - amount)
+		_flash = 1.0
+		if hp <= 0.0:
+			_detonate()
+			return
+		queue_redraw()
+
+	func _detonate() -> void:
+		if not is_alive:
+			return
+		is_alive = false
+		var pos: Vector2 = get_center_pos()
+		exploded.emit(self, pos)
+		queue_free()
+
+	func _draw() -> void:
+		if not is_alive:
+			return
+		var ink := Color(0.07, 0.05, 0.05, 1.0)
+		var flash_tint: Color = Color.WHITE.lerp(Color(1.55, 1.15, 0.65, 1.0), _flash)
+
+		# Ground shadow + subtle danger target aura when zombies cluster nearby
+		draw_set_transform(Vector2(2.0, 2.0), 0.0, Vector2(1.0, 0.48))
+		draw_circle(Vector2.ZERO, 26.0, Color(0.05, 0.04, 0.04, 0.46))
+		if _zombies_near or _fuse_timer >= 0.0:
+			var pulse: float = 0.45 + 0.55 * sin(_time * (16.0 if _fuse_timer >= 0.0 else 7.0))
+			draw_arc(Vector2.ZERO, 34.0 + pulse * 6.0, 0.0, TAU, 24, Color(1.0, 0.36, 0.14, 0.45 + 0.35 * pulse), 2.4, true)
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+		# Cylindrical comic-ink crimson hazard fuel barrel (44w x 58h, feet at y=0)
+		var bw: float = 42.0
+		var bh: float = 56.0
+		var body_rect := Rect2(-bw * 0.5, -bh, bw, bh)
+		var base_red := Color(0.68, 0.13, 0.10, 1.0) * flash_tint
+		var shade_red := Color(0.42, 0.08, 0.06, 1.0) * flash_tint
+		var hi_red := Color(0.86, 0.24, 0.18, 1.0) * flash_tint
+
+		# Main barrel body + shaded right side + specular left highlight
+		draw_rect(body_rect, base_red)
+		draw_rect(Rect2(bw * 0.06, -bh, bw * 0.44, bh), shade_red)
+		draw_rect(Rect2(-bw * 0.36, -bh + 4.0, 7.0, bh - 8.0), hi_red)
+
+		# Yellow hazard center band with black diagonal stripes
+		var band_y: float = -bh * 0.60
+		var band_h: float = 16.0
+		draw_rect(Rect2(-bw * 0.5, band_y, bw, band_h), Color(0.92, 0.72, 0.16, 1.0) * flash_tint)
+		draw_line(Vector2(-bw * 0.5, band_y), Vector2(bw * 0.5, band_y), ink, 1.8)
+		draw_line(Vector2(-bw * 0.5, band_y + band_h), Vector2(bw * 0.5, band_y + band_h), ink, 1.8)
+		for sx in [-14.0, -2.0, 10.0]:
+			draw_line(Vector2(sx, band_y + 1.0), Vector2(sx + 6.0, band_y + band_h - 1.0), ink, 3.2)
+
+		# Ribbed horizontal metal hoops
+		for ry in [-bh + 14.0, -14.0]:
+			draw_line(Vector2(-bw * 0.5 - 1.5, ry), Vector2(bw * 0.5 + 1.5, ry), Color(0.24, 0.22, 0.22, 1.0), 3.6)
+			draw_line(Vector2(-bw * 0.5 - 1.5, ry + 1.8), Vector2(bw * 0.5 + 1.5, ry + 1.8), ink, 1.4)
+
+		# Heavy ink body outline
+		draw_rect(body_rect, ink, false, 2.4)
+
+		# Isometric top lid rim + bung cap
+		draw_set_transform(Vector2(0.0, -bh), 0.0, Vector2(1.0, 0.36))
+		draw_circle(Vector2.ZERO, bw * 0.5, Color(0.46, 0.10, 0.08, 1.0) * flash_tint)
+		draw_arc(Vector2.ZERO, bw * 0.5, 0.0, TAU, 20, ink, 3.2, true)
+		draw_circle(Vector2(-6.0, -2.0), 5.0, Color(0.20, 0.20, 0.22, 1.0))
+		draw_arc(Vector2(-6.0, -2.0), 5.0, 0.0, TAU, 10, ink, 2.0, true)
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+		# Tiny flame warning icon / fuel leak spark if damaged
+		if hp < MAX_HP - 0.5 or _fuse_timer >= 0.0:
+			var spark_y: float = -bh - 6.0 - sin(_time * 24.0) * 3.0
+			draw_circle(Vector2(-6.0, spark_y), 5.5, Color(1.0, 0.48, 0.10, 0.92))
+			draw_circle(Vector2(-6.0, spark_y), 2.8, Color(1.0, 0.94, 0.62, 0.98))
+			var ratio: float = clampf(hp / MAX_HP, 0.0, 1.0)
+			draw_rect(Rect2(-20.0, -bh - 18.0, 40.0, 5.0), Color(0.06, 0.05, 0.05, 0.90))
+			draw_rect(Rect2(-19.0, -bh - 17.0, 38.0 * ratio, 3.0), Color(1.0, 0.34, 0.14, 1.0))
