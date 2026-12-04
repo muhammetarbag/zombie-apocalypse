@@ -92,6 +92,7 @@ var ally_loadouts: Dictionary = {"dax": "smg", "mia": "rifle"}
 var ally_priorities: Dictionary = {"dax": "closest", "mia": "strongest"}
 var traps_owned: Dictionary = {"landmine": 0, "spike_strip": 0}
 var throwables_owned: Dictionary = {"grenade": 2, "molotov": 1}
+var unlocked_blueprints: Array[String] = []
 var unlocked_achievements: Array[String] = []
 var claimed_achievements: Array[String] = []
 var total_bosses_killed: int = 0
@@ -144,6 +145,7 @@ func reset_new_game() -> void:
 	ally_priorities = {"dax": "closest", "mia": "strongest"}
 	traps_owned = {"landmine": 0, "spike_strip": 0}
 	throwables_owned = {"grenade": 2, "molotov": 1}
+	unlocked_blueprints.clear()
 	unlocked_achievements.clear()
 	claimed_achievements.clear()
 	total_bosses_killed = 0
@@ -500,19 +502,69 @@ func upgrade_weapon_level(weapon_id: String) -> bool:
 	return true
 
 
+func has_blueprint(weapon_id: String) -> bool:
+	return unlocked_blueprints.has(weapon_id)
+
+
+func unlock_blueprint(weapon_id: String) -> bool:
+	if not GameData.WEAPONS.has(weapon_id):
+		return false
+	if unlocked_weapons.has(weapon_id) or unlocked_blueprints.has(weapon_id):
+		return false
+	unlocked_blueprints.append(weapon_id)
+	state_changed.emit()
+	return true
+
+
+func pick_next_blueprint_candidate() -> String:
+	for wid in GameData.WEAPON_ORDER:
+		var k: String = String(wid)
+		if k == "pistol":
+			continue
+		if not unlocked_weapons.has(k) and not unlocked_blueprints.has(k):
+			return k
+	return ""
+
+
+func get_weapon_unlock_cost(weapon_id: String) -> int:
+	if not GameData.WEAPONS.has(weapon_id):
+		return 0
+	var base_cost: int = int((GameData.WEAPONS[weapon_id] as Dictionary).get("unlock_cost", 0))
+	if has_blueprint(weapon_id):
+		return maxi(10, int(round(float(base_cost) * 0.65)))
+	return base_cost
+
+
+func rescue_survivor(survivor_id: String) -> bool:
+	var key: String = survivor_id.strip_edges().to_lower()
+	if key != "dax" and key != "mia":
+		return false
+	if has_survivor(key):
+		return false
+	var node_id: String = "recruit_" + key
+	upgrade_tree[node_id] = 1
+	_add_tree_survivor(node_id)
+	check_achievements()
+	state_changed.emit()
+	return true
+
+
 func buy_weapon(weapon_id: String) -> bool:
 	if not GameData.WEAPONS.has(weapon_id):
 		return false
 	if unlocked_weapons.has(weapon_id):
 		return false
 	var stats: Dictionary = GameData.WEAPONS[weapon_id]
-	if day < int(stats.get("unlock_day", 1)):
+	var has_bp: bool = has_blueprint(weapon_id)
+	if not has_bp and day < int(stats.get("unlock_day", 1)):
 		return false
-	var cost: int = int(stats.get("unlock_cost", 0))
+	var cost: int = get_weapon_unlock_cost(weapon_id)
 	if scrap < cost:
 		return false
 	scrap -= cost
 	unlocked_weapons.append(weapon_id)
+	if has_bp:
+		unlocked_blueprints.erase(weapon_id)
 	_init_weapon_entry(weapon_id, true)
 	var reserve: int = int(weapon_reserve.get(weapon_id, 0))
 	if reserve <= 0:
@@ -875,6 +927,10 @@ func apply_raid_rewards(result: Dictionary) -> void:
 	var repair_gain: float = maxf(0.0, float(result.get("repair", 0.0)))
 	var mines_gain: int = maxi(0, int(result.get("landmine", 0)))
 	var spikes_gain: int = maxi(0, int(result.get("spike_strip", 0)))
+	var grenades_gain: int = maxi(0, int(result.get("grenade", 0)))
+	var molotovs_gain: int = maxi(0, int(result.get("molotov", 0)))
+	var bp_weapon: String = String(result.get("blueprint_weapon", ""))
+	var rescued: String = String(result.get("rescued_survivor", ""))
 	var containers_opened: int = maxi(0, int(result.get("containers_opened", 0)))
 
 	total_loot_containers += containers_opened
@@ -888,11 +944,21 @@ func apply_raid_rewards(result: Dictionary) -> void:
 		if repair_gain > 0.0:
 			barricade_hp = minf(barricade_max_hp, barricade_hp + repair_gain)
 		if mines_gain > 0:
-			var max_m: int = int((GameData.TRAPS.get("landmine", {}) as Dictionary).get("max_carry", 4))
+			var max_m: int = int((GameData.TRAPS.get("landmine", {}) as Dictionary).get("max_owned", 4))
 			traps_owned["landmine"] = mini(max_m, get_trap_count("landmine") + mines_gain)
 		if spikes_gain > 0:
-			var max_s: int = int((GameData.TRAPS.get("spike_strip", {}) as Dictionary).get("max_carry", 3))
+			var max_s: int = int((GameData.TRAPS.get("spike_strip", {}) as Dictionary).get("max_owned", 3))
 			traps_owned["spike_strip"] = mini(max_s, get_trap_count("spike_strip") + spikes_gain)
+		if grenades_gain > 0:
+			var max_g: int = int((GameData.THROWABLES.get("grenade", {}) as Dictionary).get("max_owned", 5))
+			throwables_owned["grenade"] = mini(max_g, get_throwable_count("grenade") + grenades_gain)
+		if molotovs_gain > 0:
+			var max_f: int = int((GameData.THROWABLES.get("molotov", {}) as Dictionary).get("max_owned", 5))
+			throwables_owned["molotov"] = mini(max_f, get_throwable_count("molotov") + molotovs_gain)
+		if not bp_weapon.is_empty():
+			unlock_blueprint(bp_weapon)
+		if not rescued.is_empty():
+			rescue_survivor(rescued)
 	else:
 		# Downed: recover 40% emergency pocket scrap, lose heavy backpack items
 		var pocket_scrap: int = int(round(float(looted_scrap) * 0.40))
@@ -995,6 +1061,7 @@ func save_game(custom_path: String = "") -> bool:
 		"ally_priorities": ally_priorities,
 		"traps_owned": traps_owned,
 		"throwables_owned": throwables_owned,
+		"unlocked_blueprints": unlocked_blueprints,
 		"unlocked_achievements": unlocked_achievements,
 		"claimed_achievements": claimed_achievements,
 		"total_bosses_killed": total_bosses_killed,
@@ -1073,6 +1140,7 @@ func load_game(custom_path: String = "") -> bool:
 			var info: Dictionary = GameData.THROWABLES.get(k, {})
 			var max_n: int = int(info.get("max_owned", 5))
 			throwables_owned[k] = clampi(int((raw_throwables as Dictionary).get(k, int(info.get("start_owned", 1)))), 0, max_n)
+	unlocked_blueprints = _to_string_array(data.get("unlocked_blueprints", []))
 	unlocked_achievements = _to_string_array(data.get("unlocked_achievements", []))
 	if data.has("claimed_achievements"):
 		claimed_achievements = _to_string_array(data.get("claimed_achievements", []))

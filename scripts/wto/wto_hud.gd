@@ -79,6 +79,12 @@ var _boss_sub: Label = null
 var _boss_icon: TextureRect = null
 var _boss_tween: Tween = null
 
+var _boss_bar_panel: PanelContainer = null
+var _boss_bar_name: Label = null
+var _boss_bar_phase: Label = null
+var _boss_bar_hp_lbl: Label = null
+var _boss_bar_fill: ColorRect = null
+
 var _wave_banner: Control = null
 var _wave_title: Label = null
 var _wave_sub: Label = null
@@ -115,6 +121,7 @@ func _ready() -> void:
 	_build_barricade_bar()
 	_build_weapon_card()
 	_build_tactical_belt()
+	_build_boss_health_bar()
 	_build_boss_banner()
 	_build_wave_banner()
 	_build_combo_badge()
@@ -196,6 +203,7 @@ func update_state(data: Dictionary) -> void:
 
 	_update_weapon_card(data)
 	_update_tactical_belt(data)
+	_update_boss_health_bar(data)
 
 	var aim: bool = bool(data.get("auto_aim", false))
 	if aim != _auto_aim_state:
@@ -763,6 +771,104 @@ func _style_tactical_button(btn: Button, key_lbl: String, short_name: String, co
 	btn.add_theme_stylebox_override("pressed", hover_st)
 	btn.add_theme_color_override("font_color", GOLD if ready else TEXT_DIM)
 	btn.add_theme_color_override("font_hover_color", TEXT_MAIN if ready else TEXT_DIM)
+
+
+func _build_boss_health_bar() -> void:
+	_boss_bar_panel = PanelContainer.new()
+	_boss_bar_panel.name = "BossHealthBar"
+	_boss_bar_panel.anchor_left = 0.5
+	_boss_bar_panel.anchor_right = 0.5
+	_boss_bar_panel.anchor_top = 0.0
+	_boss_bar_panel.anchor_bottom = 0.0
+	_boss_bar_panel.offset_left = -290.0
+	_boss_bar_panel.offset_right = 290.0
+	_boss_bar_panel.offset_top = 14.0
+	_boss_bar_panel.offset_bottom = 70.0
+	_boss_bar_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_boss_bar_panel.visible = false
+	_boss_bar_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.08, 0.02, 0.02, 0.94), Color(0.92, 0.24, 0.16, 0.92), 4, 2))
+	_root.add_child(_boss_bar_panel)
+
+	var margin := MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 14)
+	margin.add_theme_constant_override("margin_right", 14)
+	margin.add_theme_constant_override("margin_top", 6)
+	margin.add_theme_constant_override("margin_bottom", 8)
+	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_boss_bar_panel.add_child(margin)
+
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 5)
+	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	margin.add_child(col)
+
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 10)
+	head.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(head)
+
+	_boss_bar_name = _make_label("GATE BOSS", 13, Color(1.0, 0.88, 0.78))
+	_boss_bar_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(_boss_bar_name)
+
+	_boss_bar_phase = _make_label("PHASE 1", 11, GOLD)
+	head.add_child(_boss_bar_phase)
+
+	_boss_bar_hp_lbl = _make_label("0 / 0", 12, TEXT_MAIN)
+	head.add_child(_boss_bar_hp_lbl)
+
+	var track := Control.new()
+	track.custom_minimum_size = Vector2(0.0, 14.0)
+	track.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(track)
+
+	var bg := ColorRect.new()
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.color = Color(0.14, 0.04, 0.04, 0.96)
+	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	track.add_child(bg)
+
+	_boss_bar_fill = ColorRect.new()
+	_boss_bar_fill.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_boss_bar_fill.color = Color(0.92, 0.16, 0.12, 1.0)
+	_boss_bar_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	track.add_child(_boss_bar_fill)
+
+	# 50% Phase 2 threshold marker line
+	var notch := ColorRect.new()
+	notch.anchor_left = 0.5
+	notch.anchor_right = 0.5
+	notch.anchor_top = 0.0
+	notch.anchor_bottom = 1.0
+	notch.offset_left = -1.5
+	notch.offset_right = 1.5
+	notch.color = GOLD
+	notch.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	track.add_child(notch)
+
+
+func _update_boss_health_bar(data: Dictionary) -> void:
+	if _boss_bar_panel == null or not is_instance_valid(_boss_bar_panel):
+		return
+	var alive: bool = bool(data.get("boss_alive", false))
+	_boss_bar_panel.visible = alive
+	if not alive:
+		return
+	var bname: String = String(data.get("boss_name", "BOSS")).to_upper()
+	var bhp: float = maxf(0.0, float(data.get("boss_hp", 0.0)))
+	var bmax: float = maxf(1.0, float(data.get("boss_max_hp", 1.0)))
+	var bphase: int = maxi(1, int(data.get("boss_phase", 1)))
+	var ratio: float = clampf(bhp / bmax, 0.0, 1.0)
+	if _boss_bar_name != null:
+		_boss_bar_name.text = bname
+	if _boss_bar_phase != null:
+		_boss_bar_phase.text = Loc.t("boss.hud.phase2") if bphase >= 2 else Loc.t("boss.hud.phase1")
+		_boss_bar_phase.add_theme_color_override("font_color", Color(1.0, 0.36, 0.14) if bphase >= 2 else GOLD)
+	if _boss_bar_hp_lbl != null:
+		_boss_bar_hp_lbl.text = "%d / %d" % [int(round(bhp)), int(round(bmax))]
+	if _boss_bar_fill != null:
+		_boss_bar_fill.anchor_right = ratio
+		_boss_bar_fill.color = Color(1.0, 0.38, 0.10, 1.0) if bphase >= 2 else Color(0.92, 0.16, 0.12, 1.0)
 
 
 func _build_boss_banner() -> void:

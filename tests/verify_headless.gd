@@ -1759,4 +1759,102 @@ func _verify_wto_p2() -> void:
 		_check(int(gs.call("get_throwable_count", "grenade")) >= 1 and int(gs.call("get_throwable_count", "molotov")) >= 1,
 			"wto-p6: advance_day replenishes minimum 1 grenade and 1 molotov")
 
+		# 15. Paket 2 & 3: Blueprints, Survivor Rescue, Squad Roles, Boss Phase 2 + Bar & 15-Day Radio Story
+		gs.call("reset_new_game")
+		gs.set("day", 1)
+		gs.set("scrap", 500)
+		var bp_next: String = String(gs.call("pick_next_blueprint_candidate"))
+		_check(bp_next == "shotgun", "wto-p7: pick_next_blueprint_candidate picks shotgun first")
+		_check(bool(gs.call("unlock_blueprint", "sniper")), "wto-p7: unlock_blueprint registers sniper blueprint")
+		var sniper_base: int = int((GameData.WEAPONS["sniper"] as Dictionary).get("unlock_cost", 290))
+		var sniper_disc: int = int(gs.call("get_weapon_unlock_cost", "sniper"))
+		_check(sniper_disc < sniper_base and sniper_disc == int(round(float(sniper_base) * 0.65)),
+			"wto-p7: blueprint applies 35%% weapon craft discount")
+		_check(bool(gs.call("buy_weapon", "sniper")),
+			"wto-p7: blueprint bypasses day lock and crafts sniper immediately on Day 1")
+		_check(not bool(gs.call("has_survivor", "dax")), "wto-p7: Dax starts locked on fresh save")
+		_check(bool(gs.call("rescue_survivor", "dax")) and bool(gs.call("has_survivor", "dax")),
+			"wto-p7: rescue_survivor unlocks Dax in squad and upgrade tree")
+
+		# Raid spawns rescue & blueprint objectives when missing survivor/blueprints
+		var raid_p7_s := _load_script("res://scripts/wto/wto_loot_raid.gd")
+		if raid_p7_s != null:
+			gs.call("reset_new_game")
+			gs.set("tutorial_raid_done", true)
+			var rp7: Node2D = raid_p7_s.new() as Node2D
+			root.add_child(rp7)
+			rp7.call("start_raid", "market")
+			var has_rescue_c: bool = false
+			var has_bp_c: bool = false
+			for c in (rp7.get("_containers") as Array):
+				var ck: String = String(c.get("kind"))
+				if ck == "rescue":
+					has_rescue_c = true
+				elif ck == "blueprint":
+					has_bp_c = true
+			_check(has_rescue_c and has_bp_c,
+				"wto-p7: daytime raid spawns both Rescue Survivor SOS and Blueprint Cache objectives")
+			root.remove_child(rp7)
+			rp7.queue_free()
+			await process_frame
+
+		# Boss Phase 2 Enrage at 50% HP + Special Attack + Live BossHealthBar + Dax Engineer Barricade Repair
+		gs.call("reset_new_game")
+		gs.set("tutorial_battle_done", true)
+		gs.call("rescue_survivor", "dax")
+		if b_p6_s != null:
+			var bp7: Node2D = b_p6_s.new() as Node2D
+			root.add_child(bp7)
+			bp7.call("start_night", 3)
+			await process_frame
+			bp7.set("_phase", "wave")
+			# Test Dax Field Engineer active repair
+			gs.set("barricade_hp", 100.0)
+			bp7.set("_dax_repair_timer", 0.05)
+			bp7.call("_update_allies", 0.1)
+			_check(float(gs.get("barricade_hp")) > 110.0,
+				"wto-p7: Dax Field Engineer actively repairs damaged barricade during battle")
+			# Test Boss Phase 2 enrage + special escort spawn + HUD BossHealthBar
+			bp7.call("_spawn_boss")
+			var spawned_boss: WtoZombie = null
+			for z in (bp7.get("_zombies") as Array):
+				if z is WtoZombie and (z as WtoZombie).is_boss:
+					spawned_boss = z as WtoZombie
+					break
+			_check(spawned_boss != null and spawned_boss.boss_phase == 1, "wto-p7: Boss spawns in Phase 1")
+			if spawned_boss != null:
+				var before_z: int = (bp7.get("_zombies") as Array).size()
+				spawned_boss.take_damage(spawned_boss.max_hp * 0.55, false, 0.0, false, 1.0)
+				_check(spawned_boss.boss_phase == 2, "wto-p7: Boss enters Phase 2 Enraged below 50%% HP")
+				spawned_boss.set("_boss_special_cd", 0.05)
+				spawned_boss.tick_zombie(0.1)
+				_check((bp7.get("_zombies") as Array).size() > before_z,
+					"wto-p7: Phase 2 Boss special spawns escort runners")
+			bp7.set("_hud_timer", 0.0)
+			bp7.call("_update_hud", 0.05)
+			var bbar: Control = bp7.find_child("BossHealthBar", true, false) as Control
+			_check(bbar != null and bbar.visible,
+				"wto-p7: WtoHud displays live top-center BossHealthBar while boss is alive")
+			root.remove_child(bp7)
+			bp7.queue_free()
+			await process_frame
+
+		# 15-Day Radio Dispatch narrative + Camp Hub RadioDispatchBanner
+		for d_i in range(1, 16):
+			var disp: Dictionary = GameData.get_radio_dispatch(d_i, false)
+			var mk: String = String(disp.get("msg_key", ""))
+			var mv: String = String(loc_p6.call("t", mk)) if loc_p6 != null else ""
+			_check(not mv.is_empty() and mv != mk, "wto-p7: Radio dispatch Day %d localized" % d_i)
+		gs.call("reset_new_game")
+		gs.set("tutorial_camp_done", true)
+		if hub_s != null:
+			var hub_r: Control = hub_s.new() as Control
+			root.add_child(hub_r)
+			await process_frame
+			_check(hub_r.find_child("RadioDispatchBanner", true, false) != null,
+				"wto-p7: Camp Hub displays RadioDispatchBanner on overview")
+			root.remove_child(hub_r)
+			hub_r.queue_free()
+			await process_frame
+
 		gs.call("reset_new_game")

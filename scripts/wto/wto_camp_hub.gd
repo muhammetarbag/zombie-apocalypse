@@ -398,6 +398,35 @@ func _build_camp() -> void:
 	_camp_root.add_child(_camp_layer)
 
 	_build_camp_labels(_camp_root)
+	_build_radio_banner(_camp_root)
+
+
+func _build_radio_banner(parent: Control) -> void:
+	var disp: Dictionary = GameData.get_radio_dispatch(GameState.day, GameState.endless_mode)
+	var urgent: bool = bool(disp.get("urgent", false))
+	var days_left: int = int(disp.get("days_left", 0))
+	var banner := Panel.new()
+	banner.name = "RadioDispatchBanner"
+	banner.position = Vector2(390.0, 88.0)
+	banner.size = Vector2(1140.0, 56.0)
+	banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	banner.add_theme_stylebox_override("panel", _style(
+		Color(0.11, 0.05, 0.05, 0.90) if urgent else Color(0.05, 0.06, 0.06, 0.88),
+		CRIMSON_BRIGHT if urgent else Color(0.36, 0.72, 0.44, 0.82), 4, 1))
+	parent.add_child(banner)
+
+	var freq_col: Color = CRIMSON_BRIGHT if urgent else Color(0.46, 0.92, 0.54)
+	var countdown_txt: String = Loc.t("radio.countdown_final") if (not GameState.endless_mode and days_left <= 0) \
+		else (Loc.t("radio.countdown_endless") if GameState.endless_mode else Loc.t("radio.countdown_days", [days_left]))
+	var head := _label(banner, Rect2(16.0, 4.0, 1108.0, 18.0),
+		"● 142.8 MHz  ·  %s  ·  %s" % [Loc.t(String(disp.get("sender_key", "radio.sender.watch"))), countdown_txt],
+		11, freq_col)
+	head.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+
+	var body := _label(banner, Rect2(16.0, 24.0, 1108.0, 26.0),
+		Loc.t(String(disp.get("msg_key", "radio.day.1"))), 13, BONE)
+	body.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	body.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 
 
 func _build_camp_backdrop(parent: Control) -> void:
@@ -1225,15 +1254,17 @@ func _build_weapon_cell(rect: Rect2, weapon_id: String) -> void:
 	var kind: String = "iron"
 	if not owned:
 		var unlock_day: int = int(data.get("unlock_day", 1))
-		var unlock_cost: int = int(data.get("unlock_cost", 0))
-		if GameState.day < unlock_day:
+		var has_bp: bool = GameState.has_blueprint(weapon_id)
+		var unlock_cost: int = GameState.get_weapon_unlock_cost(weapon_id)
+		if not has_bp and GameState.day < unlock_day:
 			action = "locked"
 			action_text = "%s %d" % [_loc("camp.locked_day", "LOCKED · DAY", "KİLİTLİ · GÜN"),
 				unlock_day]
 			enabled = false
 		else:
 			action = "craft"
-			action_text = "%s %d" % [_loc("camp.craft", "CRAFT", "ÜRET"), unlock_cost]
+			action_text = "%s %d (%s)" % [_loc("camp.craft", "CRAFT", "ÜRET"), unlock_cost, Loc.t("raid.tag.blueprint")] \
+				if has_bp else "%s %d" % [_loc("camp.craft", "CRAFT", "ÜRET"), unlock_cost]
 			enabled = GameState.scrap >= unlock_cost
 			if enabled:
 				kind = "gold"
@@ -2356,12 +2387,18 @@ func _service_rows(survivor_id: String, unlocked: bool) -> Array[Dictionary]:
 	elif survivor_id == "mia":
 		share = 0.27
 	var rows: Array[Dictionary] = []
+	rows.append({"label": Loc.t("squad.role.label"),
+		"value": Loc.t("squad.role.%s" % survivor_id),
+		"color": BLOOD})
+	rows.append({"label": Loc.t("squad.passive.label"),
+		"value": Loc.t("squad.passive.%s" % survivor_id),
+		"color": INK})
 	if not unlocked:
 		rows.append({"label": _loc("camp.status", "STATUS", "DURUM"),
 			"value": _loc("camp.not_recruited", "NOT YET RECRUITED", "HENÜZ KATILMADI"),
 			"color": BLOOD})
 		rows.append({"label": _loc("camp.hint", "HINT", "İPUCU"),
-			"value": _loc("camp.recruit_hint", "UNLOCK IN UPGRADES", "YÜKSELTMELERDEN AÇ"),
+			"value": Loc.t("squad.recruit_hint_raid"),
 			"color": INK_DIM})
 		return rows
 	rows.append({"label": _loc("camp.nights", "NIGHTS SURVIVED", "ATLATILAN GECE"),
@@ -2373,12 +2410,6 @@ func _service_rows(survivor_id: String, unlocked: bool) -> Array[Dictionary]:
 	rows.append({"label": _loc("camp.damage", "DAMAGE", "HASAR").to_upper(),
 		"value": _format_int(int(round(float(GameState.total_damage_dealt) * share))),
 		"color": BLOOD})
-	rows.append({"label": _loc("camp.electric", "ELECTRIC PROCS", "ELEKTRİK").to_upper(),
-		"value": _format_int(int(round(float(GameState.total_electric_procs) * share))),
-		"color": INK})
-	rows.append({"label": _loc("camp.explosive", "EXPLOSIVE PROCS", "PATLAMA").to_upper(),
-		"value": _format_int(int(round(float(GameState.total_explosive_procs) * share))),
-		"color": INK})
 	rows.append({"label": _loc("hud.scrap", "SCRAP EARNED", "HURDA").to_upper(),
 		"value": _format_int(int(round(float(GameState.total_scrap_earned) * share))),
 		"color": INK})

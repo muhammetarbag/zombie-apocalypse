@@ -10,6 +10,8 @@ signal died(zombie: WtoZombie, was_headshot: bool, scrap_reward: int)
 signal attacked(zombie: WtoZombie, damage: float, hit_pos: Vector2)
 signal spit_fired(origin: Vector2, target_pos: Vector2, damage: float)
 signal exploded(pos: Vector2, radius: float, damage: float, source: WtoZombie)
+signal boss_enraged(boss: WtoZombie)
+signal boss_special(boss: WtoZombie, special_kind: String)
 
 const SPRITE_PATTERN := "res://assets/wto/zombie_%s.png"
 const RIG_META_PATH := "res://assets/wto/rig/rig_meta.json"
@@ -180,6 +182,8 @@ var _moving: bool = true
 var _time: float = 0.0
 var raid_alerted: bool = false
 var is_elite: bool = false
+var boss_phase: int = 1
+var _boss_special_cd: float = 9.5
 var _patrol_home: Vector2 = Vector2.ZERO
 var _patrol_target: Vector2 = Vector2.ZERO
 var _patrol_wait: float = 0.0
@@ -238,6 +242,8 @@ func setup(p_type: String, p_lane_t: float, p_target_t: float, hp_scale: float =
 	_lunge = 0.0
 	_attack_anim_t = 0.0
 	_knockback_vel = Vector2.ZERO
+	boss_phase = 1
+	_boss_special_cd = 9.5
 	_death_timer = -1.0
 	_moving = true
 	_time = 0.0
@@ -489,6 +495,8 @@ func tick_zombie(delta: float) -> void:
 			_attack_anim_t = 0.44
 			if _ranged:
 				var volleys: int = maxi(1, int(stats.get("acid_volleys", 1)))
+				if is_boss and boss_phase >= 2:
+					volleys = maxi(volleys + 2, 5)
 				if volleys <= 1:
 					spit_fired.emit(get_head_pos(), target_pos + Vector2(0.0, -24.0), _attack_damage)
 				else:
@@ -498,6 +506,15 @@ func tick_zombie(delta: float) -> void:
 						spit_fired.emit(get_head_pos(), aim_b, _attack_damage * 0.55)
 			else:
 				attacked.emit(self, _attack_damage, target_pos)
+
+	if is_boss and boss_phase >= 2:
+		_boss_special_cd -= delta
+		if _boss_special_cd <= 0.0:
+			_boss_special_cd = 11.5
+			_lunge = 1.0
+			_attack_anim_t = 0.52
+			var spec_kind: String = "acid_rain" if zombie_type == "acid_titan" else "slam_summon"
+			boss_special.emit(self, spec_kind)
 
 	_animate_rig(delta)
 	queue_redraw()
@@ -807,12 +824,20 @@ func _draw() -> void:
 		draw_arc(Vector2(0.0, 5.0), arc_r, start_a, fill_end, 18, col, 3.6, true)
 
 	if is_boss:
+		if boss_phase >= 2:
+			var bpulse: float = 0.55 + 0.45 * sin(_time * 8.5)
+			draw_set_transform(Vector2(0.0, 4.0), 0.0, Vector2(1.0, 0.46))
+			draw_arc(Vector2.ZERO, hit_radius * 1.46, 0.0, TAU, 28, Color(1.0, 0.24, 0.10, 0.78 + 0.20 * bpulse), 4.6, true)
+			draw_arc(Vector2.ZERO, hit_radius * 1.24, 0.0, TAU, 28, Color(1.0, 0.76, 0.18, 0.55 + 0.35 * bpulse), 2.6, true)
+			draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 		var bw: float = 152.0
 		var bh: float = 12.0
 		var top_y: float = -sprite_height - 22.0
 		var ratio_b: float = clampf(hp / maxf(1.0, max_hp), 0.0, 1.0)
 		draw_rect(Rect2(-bw * 0.5 - 2.0, top_y - 2.0, bw + 4.0, bh + 4.0), Color(0.05, 0.04, 0.04, 0.90))
-		draw_rect(Rect2(-bw * 0.5, top_y, bw * ratio_b, bh), Color(0.94, 0.18, 0.14, 1.0))
+		draw_rect(Rect2(-bw * 0.5, top_y, bw * ratio_b, bh), Color(1.0, 0.38, 0.10, 1.0) if boss_phase >= 2 else Color(0.94, 0.18, 0.14, 1.0))
+		# 50% Phase 2 threshold notch
+		draw_line(Vector2(0.0, top_y - 2.0), Vector2(0.0, top_y + bh + 2.0), Color(0.98, 0.84, 0.34, 0.95), 2.0)
 
 
 func take_damage(amount: float, is_headshot: bool = false, knockback: float = 0.0, shock: bool = false, armor_pierce: float = 0.0) -> void:
@@ -834,6 +859,13 @@ func take_damage(amount: float, is_headshot: bool = false, knockback: float = 0.
 		_knockback_vel += IsoMath.fire_dir() * (knockback * 2.8 * kb_scale)
 	if hp <= 0.0:
 		_die(is_headshot)
+	elif is_boss and boss_phase == 1 and hp <= max_hp * 0.50:
+		boss_phase = 2
+		_speed *= 1.28
+		_attack_interval = maxf(0.55, _attack_interval * 0.78)
+		_attack_damage *= 1.18
+		_boss_special_cd = 1.6
+		boss_enraged.emit(self)
 	queue_redraw()
 
 

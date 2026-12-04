@@ -95,6 +95,7 @@ var _barrels: Array[Node2D] = []
 var _grenade_cd: float = 0.0
 var _molotov_cd: float = 0.0
 var _flame_pool_cd: float = 0.0
+var _dax_repair_timer: float = 6.5
 
 const COMBO_WINDOW := 4.8
 var _hs_combo: int = 0
@@ -542,6 +543,7 @@ func _reset_round() -> void:
 	_grenade_cd = 0.0
 	_molotov_cd = 0.0
 	_flame_pool_cd = 0.0
+	_dax_repair_timer = 6.5
 	if _summary_panel != null and is_instance_valid(_summary_panel):
 		_summary_panel.queue_free()
 	_summary_panel = null
@@ -852,7 +854,8 @@ func _update_player(delta: float) -> void:
 	if Input.is_key_pressed(KEY_S):
 		direction -= 1.0
 	if not is_zero_approx(direction):
-		var next_t: float = clampf(_player.lane_t + direction * PLAYER_MOVE_SPEED * delta,
+		var spd_mult: float = clampf(float(_player.stats.get("move_speed_mult", 1.0)), 0.75, 1.6)
+		var next_t: float = clampf(_player.lane_t + direction * PLAYER_MOVE_SPEED * spd_mult * delta,
 			PLAYER_T_MIN, PLAYER_T_MAX)
 		_player.set_lane_t(next_t)
 		_player.position = IsoMath.survivor_point(next_t)
@@ -906,10 +909,25 @@ func _crate_at(point: Vector2) -> Node2D:
 
 
 func _update_allies(delta: float) -> void:
+	var dax_node: WtoSurvivor = null
 	for ally in _allies:
 		if ally == null or not is_instance_valid(ally):
 			continue
 		ally.tick_ai(delta, _zombies)
+		if ally.survivor_name.strip_edges().to_lower() == "dax":
+			dax_node = ally
+	# Dax active combat role: Field Engineer actively welds +14 HP to damaged barricade every 6.5s
+	if dax_node != null and (_phase == "wave" or _phase == "breather"):
+		if GameState.barricade_hp < GameState.barricade_max_hp - 1.0:
+			_dax_repair_timer -= delta
+			if _dax_repair_timer <= 0.0:
+				_dax_repair_timer = 6.5
+				var heal: float = minf(14.0, GameState.barricade_max_hp - GameState.barricade_hp)
+				if heal > 0.5:
+					GameState.barricade_hp = minf(GameState.barricade_max_hp, GameState.barricade_hp + heal)
+					if _vfx != null and is_instance_valid(_vfx):
+						_vfx.spawn_floating_text(dax_node.global_position + Vector2(0.0, -110.0),
+							Loc.t("squad.dax.repair_pop", [int(round(heal))]), Color(0.46, 0.94, 0.52))
 	if _turret != null and is_instance_valid(_turret):
 		_turret.tick_ai(delta, _zombies)
 	if _turret_two != null and is_instance_valid(_turret_two):
@@ -962,6 +980,20 @@ func _build_hud_state() -> Dictionary:
 	var wave_total: int = maxi(1, _wave_total)
 	var wave_progress: float = clampf(1.0 - float(remaining) / float(wave_total), 0.0, 1.0)
 
+	var boss_alive_bar: bool = false
+	var boss_name_bar: String = ""
+	var boss_hp_bar: float = 0.0
+	var boss_max_hp_bar: float = 1.0
+	var boss_phase_bar: int = 1
+	for z in _zombies:
+		if z != null and is_instance_valid(z) and z.is_alive and z.is_boss:
+			boss_alive_bar = true
+			boss_name_bar = Loc.t("zombie.%s.name" % z.zombie_type)
+			boss_hp_bar = z.hp
+			boss_max_hp_bar = maxf(1.0, z.max_hp)
+			boss_phase_bar = z.boss_phase
+			break
+
 	return {
 		"day": _day,
 		"scrap": int(GameState.scrap),
@@ -996,6 +1028,11 @@ func _build_hud_state() -> Dictionary:
 		"molotov_cd": _molotov_cd,
 		"grenade_cd_max": float((GameData.THROWABLES.get("grenade", {}) as Dictionary).get("cooldown", 3.5)),
 		"molotov_cd_max": float((GameData.THROWABLES.get("molotov", {}) as Dictionary).get("cooldown", 4.5)),
+		"boss_alive": boss_alive_bar,
+		"boss_name": boss_name_bar,
+		"boss_hp": boss_hp_bar,
+		"boss_max_hp": boss_max_hp_bar,
+		"boss_phase": boss_phase_bar,
 	}
 
 
@@ -1170,6 +1207,8 @@ func _spawn_boss() -> void:
 	boss.attacked.connect(_on_zombie_attacked)
 	boss.spit_fired.connect(_on_zombie_spit)
 	boss.exploded.connect(_on_zombie_exploded)
+	boss.boss_enraged.connect(_on_boss_enraged)
+	boss.boss_special.connect(_on_boss_special)
 	_zombies.append(boss)
 	_wave_alive += 1
 
@@ -1178,6 +1217,59 @@ func _spawn_boss() -> void:
 	_play_sfx("brute_roar")
 	_set_battle_music(true)
 	_request_intel(btype)
+
+
+func _on_boss_enraged(boss: WtoZombie) -> void:
+	if boss == null or not is_instance_valid(boss):
+		return
+	_shake(0.42)
+	_play_sfx("wave_horn")
+	if _hud != null and is_instance_valid(_hud):
+		_hud.show_wave_banner(Loc.t("boss.phase2.title"), Loc.t("boss.phase2.sub"), CRIMSON)
+	if _vfx != null and is_instance_valid(_vfx):
+		_vfx.spawn_explosion(boss.get_body_pos(), 95.0)
+		_vfx.spawn_floating_text(boss.get_head_pos() + Vector2(0.0, -30.0),
+			Loc.t("boss.phase2.pop"), Color(1.0, 0.34, 0.14))
+
+
+func _on_boss_special(boss: WtoZombie, special_kind: String) -> void:
+	if boss == null or not is_instance_valid(boss) or not boss.is_alive or not _running:
+		return
+	_shake(0.32)
+	_play_sfx("brute_roar")
+	if special_kind == "acid_rain":
+		if _vfx != null and is_instance_valid(_vfx):
+			_vfx.spawn_floating_text(boss.get_head_pos() + Vector2(0.0, -28.0),
+				Loc.t("boss.special.acid"), Color(0.54, 0.98, 0.32))
+		for s in 4:
+			var t_bar: float = clampf(0.16 + float(s) * 0.22 + randf_range(-0.04, 0.04), 0.10, 0.90)
+			_on_zombie_spit(boss.get_head_pos(), IsoMath.barricade_point(t_bar) + Vector2(0.0, -24.0), 10.0)
+		for _i in 2:
+			_spawn_bonus_escort("spitter", clampf(boss.lane_t + randf_range(-0.22, 0.22), 0.10, 0.90))
+	else:
+		if _vfx != null and is_instance_valid(_vfx):
+			_vfx.spawn_explosion(boss.position, 110.0)
+			_vfx.spawn_floating_text(boss.get_head_pos() + Vector2(0.0, -28.0),
+				Loc.t("boss.special.slam"), Color(1.0, 0.56, 0.18))
+		for _i in 3:
+			_spawn_bonus_escort("runner", clampf(boss.lane_t + randf_range(-0.24, 0.24), 0.10, 0.90))
+
+
+func _spawn_bonus_escort(ztype: String, lane_t: float) -> void:
+	if _world == null or not is_instance_valid(_world):
+		return
+	var z := WtoZombie.new()
+	z.name = "BossEscort_%s_%d" % [ztype, _zombies.size()]
+	z.position = IsoMath.spawn_point(lane_t)
+	_world.add_child(z)
+	z.setup(ztype, lane_t, clampf(lane_t + randf_range(-0.08, 0.08), 0.10, 0.90),
+		maxf(0.85, _hp_scale * 0.72) * _diff_hp_mult, _diff_speed_mult * 1.06, _diff_dmg_mult)
+	z.died.connect(_on_zombie_died)
+	z.attacked.connect(_on_zombie_attacked)
+	z.spit_fired.connect(_on_zombie_spit)
+	z.exploded.connect(_on_zombie_exploded)
+	_zombies.append(z)
+	_wave_alive += 1
 
 
 func _deploy_traps() -> void:
@@ -1574,7 +1666,19 @@ func _on_survivor_fired(shooter: Node2D, weapon_id: String, muzzle_pos: Vector2,
 	var close_range: float = float(stats.get("close_range", 0.0))
 	var close_kb_mult: float = float(stats.get("close_knockback_mult", 1.0))
 	var stagger_dur: float = float(stats.get("stagger_duration", 0.0))
+	var elite_bonus_mult: float = 1.0
 	var is_player_manual: bool = (shooter == _player and not _auto_aim)
+	if shooter is WtoSurvivor and (shooter as WtoSurvivor).role == "ally":
+		var aname: String = (shooter as WtoSurvivor).survivor_name.strip_edges().to_lower()
+		if aname == "dax":
+			# Dax (Field Engineer / Breacher): +45% knockback & close-range crowd control stagger
+			knockback *= 1.45
+			close_range = maxf(close_range, 360.0)
+			stagger_dur = maxf(stagger_dur, 0.22)
+		elif aname == "mia":
+			# Mia (Elite & Spitter Hunter): 45% armor pierce + 35% bonus vs Spitter/Elite/Boss
+			armor_pierce = maxf(armor_pierce, 0.45)
+			elite_bonus_mult = 1.35
 	var burn_dps: float = float(stats.get("burn_dps", 0.0))
 	var burn_dur: float = float(stats.get("burn_duration", 0.0))
 	var max_range: float = float(stats.get("max_range", MAX_SHOT_DISTANCE))
@@ -1636,7 +1740,7 @@ func _on_survivor_fired(shooter: Node2D, weapon_id: String, muzzle_pos: Vector2,
 		var dir: Vector2 = _spread_dir(base_dir, spread_deg * 0.5)
 		_resolve_shot(origin, dir, damage, pierce, blast, headshot_mult, knockback,
 			tracer_color, tracer_width, max_range, burn_dps, burn_dur, true,
-			armor_pierce, close_range, close_kb_mult, stagger_dur, is_player_manual, weapon_id)
+			armor_pierce, close_range, close_kb_mult, stagger_dur, is_player_manual, weapon_id, elite_bonus_mult)
 
 
 func _update_projectiles(delta: float) -> void:
@@ -1758,7 +1862,8 @@ func _resolve_shot(origin: Vector2, dir: Vector2, damage: float, pierce: int, bl
 		tracer_width: float, max_range: float = MAX_SHOT_DISTANCE,
 		burn_dps: float = 0.0, burn_dur: float = 0.0, draw_tracer: bool = true,
 		armor_pierce: float = 0.0, close_range: float = 0.0, close_kb_mult: float = 1.0,
-		stagger_dur: float = 0.0, check_barrels: bool = false, weapon_id: String = "") -> void:
+		stagger_dur: float = 0.0, check_barrels: bool = false, weapon_id: String = "",
+		elite_bonus_mult: float = 1.0) -> void:
 	# Check Supply Crates first so players can shoot parachuting/landed drops!
 	for crate in _crates.duplicate():
 		if crate == null or not is_instance_valid(crate) or not bool(crate.get("is_alive")):
@@ -1810,6 +1915,8 @@ func _resolve_shot(origin: Vector2, dir: Vector2, damage: float, pierce: int, bl
 		var part: String = String(hit.get("part", "body"))
 		var is_head: bool = part == "head"
 		var amount: float = damage * (headshot_mult if is_head else 1.0)
+		if elite_bonus_mult > 1.0 and (zombie.is_elite or zombie.is_boss or zombie.zombie_type == "spitter"):
+			amount *= elite_bonus_mult
 		var crit: bool = randf() < _crit_chance()
 		if crit:
 			amount *= _crit_mult()

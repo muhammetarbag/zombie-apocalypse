@@ -54,6 +54,11 @@ var _haul_ammo: int = 0
 var _haul_repair: float = 0.0
 var _haul_mines: int = 0
 var _haul_spikes: int = 0
+var _haul_grenades: int = 0
+var _haul_molotovs: int = 0
+var _haul_blueprint: String = ""
+var _haul_rescued: String = ""
+var _rescue_target_id: String = ""
 var _containers_opened: int = 0
 var _containers_total: int = 0
 var _zombies_killed: int = 0
@@ -110,6 +115,11 @@ func start_raid(zone_id: String = "market") -> void:
 	_haul_repair = 0.0
 	_haul_mines = 0
 	_haul_spikes = 0
+	_haul_grenades = 0
+	_haul_molotovs = 0
+	_haul_blueprint = ""
+	_haul_rescued = ""
+	_rescue_target_id = ""
 	_containers_opened = 0
 	_zombies_killed = 0
 	_finished = false
@@ -208,13 +218,42 @@ func _build_scene() -> void:
 	_player.reload_finished.connect(func() -> void: _play_sfx("reload_done"))
 	_player.dry_fired.connect(func() -> void: _play_ui_click())
 
-	# Spawn Loot Containers
+	# Spawn Loot Containers + Special Blueprint Cache & Stranded Survivor Rescue!
 	var raw_containers: Array = _zone.get("containers", []) as Array
+	var bp_candidate: String = GameState.pick_next_blueprint_candidate()
+	if not GameState.has_survivor("dax"):
+		_rescue_target_id = "dax"
+	elif not GameState.has_survivor("mia"):
+		_rescue_target_id = "mia"
+	# Promote the two furthest containers from extraction into high-value Blueprint / Rescue objectives
+	var furthest_idx: int = -1
+	var second_idx: int = -1
+	var best_d1: float = -1.0
+	var best_d2: float = -1.0
+	for i in raw_containers.size():
+		var cpos: Vector2 = (raw_containers[i] as Dictionary).get("pos", Vector2(960.0, 540.0))
+		var d_ex: float = cpos.distance_to(_extract_pos)
+		if d_ex > best_d1:
+			best_d2 = best_d1
+			second_idx = furthest_idx
+			best_d1 = d_ex
+			furthest_idx = i
+		elif d_ex > best_d2:
+			best_d2 = d_ex
+			second_idx = i
+
 	for i in raw_containers.size():
 		var spec: Dictionary = raw_containers[i] as Dictionary
+		var kind_str: String = String(spec.get("kind", "crate"))
+		if i == furthest_idx and not _rescue_target_id.is_empty():
+			kind_str = "rescue"
+		elif (i == second_idx or (i == furthest_idx and _rescue_target_id.is_empty())) and not bp_candidate.is_empty():
+			kind_str = "blueprint"
 		var c := LootContainer.new()
 		c.name = "LootContainer_%d" % i
-		c.setup(spec.get("pos", Vector2(960.0, 540.0)), String(spec.get("kind", "crate")))
+		c.setup(spec.get("pos", Vector2(960.0, 540.0)), kind_str)
+		if kind_str == "rescue":
+			c.special_label = _rescue_target_id.to_upper()
 		_world.add_child(c)
 		_containers.append(c)
 	_containers_total = _containers.size()
@@ -485,6 +524,31 @@ func _open_container(container: LootContainer) -> void:
 	pop_y -= 26.0
 
 	var kind: String = container.kind
+	if kind == "rescue" and not _rescue_target_id.is_empty():
+		_haul_rescued = _rescue_target_id
+		_play_sfx("wave_horn")
+		_spawn_loot_popup(container.position + Vector2(0.0, pop_y),
+			Loc.t("raid.pickup.rescue", [_rescue_target_id.to_upper()]), Color(1.0, 0.90, 0.34))
+		pop_y -= 28.0
+		# Rescued ally also hands over an emergency frag grenade
+		_haul_grenades += 1
+		_spawn_loot_popup(container.position + Vector2(0.0, pop_y), Loc.t("raid.pickup.grenade"), Color(1.0, 0.54, 0.24))
+		return
+
+	if kind == "blueprint":
+		var bp_cand: String = GameState.pick_next_blueprint_candidate()
+		if not bp_cand.is_empty():
+			_haul_blueprint = bp_cand
+			var winfo: Dictionary = GameData.WEAPONS.get(bp_cand, {})
+			var wname: String = Loc.t(String(winfo.get("name_key", bp_cand)))
+			_play_sfx("wave_horn")
+			_spawn_loot_popup(container.position + Vector2(0.0, pop_y),
+				Loc.t("raid.pickup.blueprint", [wname]), CYAN)
+			pop_y -= 28.0
+		_haul_molotovs += 1
+		_spawn_loot_popup(container.position + Vector2(0.0, pop_y), Loc.t("raid.pickup.molotov"), Color(1.0, 0.56, 0.18))
+		pop_y -= 26.0
+
 	var ammo_roll: float = float(_zone.get("ammo_chance", 0.45)) + (0.40 if kind == "ammo_case" else 0.0)
 	if randf() < ammo_roll:
 		var wid: String = _player.weapon_id if _player != null else GameState.get_active_weapon_id()
@@ -511,12 +575,19 @@ func _open_container(container: LootContainer) -> void:
 
 	var trap_roll: float = float(_zone.get("trap_chance", 0.20)) + (0.25 if kind == "ammo_case" else 0.0)
 	if randf() < trap_roll:
-		if randf() < 0.55:
+		var r_pick: float = randf()
+		if r_pick < 0.35:
 			_haul_mines += 1
 			_spawn_loot_popup(container.position + Vector2(0.0, pop_y), Loc.t("raid.pickup.mine"), Color(1.0, 0.54, 0.26))
-		else:
+		elif r_pick < 0.62:
 			_haul_spikes += 1
 			_spawn_loot_popup(container.position + Vector2(0.0, pop_y), Loc.t("raid.pickup.spikes"), Color(0.84, 0.88, 0.94))
+		elif r_pick < 0.82:
+			_haul_grenades += 1
+			_spawn_loot_popup(container.position + Vector2(0.0, pop_y), Loc.t("raid.pickup.grenade"), Color(1.0, 0.52, 0.22))
+		else:
+			_haul_molotovs += 1
+			_spawn_loot_popup(container.position + Vector2(0.0, pop_y), Loc.t("raid.pickup.molotov"), Color(1.0, 0.62, 0.18))
 
 
 func _spawn_loot_popup(pos: Vector2, text: String, col: Color) -> void:
@@ -809,6 +880,10 @@ func _finish_raid(extracted: bool, headless_skip_ui: bool = false) -> Dictionary
 		"repair": _haul_repair,
 		"landmine": _haul_mines,
 		"spike_strip": _haul_spikes,
+		"grenade": _haul_grenades,
+		"molotov": _haul_molotovs,
+		"blueprint_weapon": _haul_blueprint,
+		"rescued_survivor": _haul_rescued,
 		"containers_opened": _containers_opened,
 		"containers_total": _containers_total,
 		"zombies_killed": _zombies_killed,
@@ -1067,6 +1142,7 @@ static func _load_texture(path: String) -> Texture2D:
 
 class LootContainer extends Node2D:
 	var kind: String = "crate"
+	var special_label: String = ""
 	var opened: bool = false
 	var _search_ratio: float = 0.0
 	var _time: float = 0.0
@@ -1109,7 +1185,35 @@ class LootContainer extends Node2D:
 				ring_col = Color(0.45, 0.85, 1.0, 0.35 + 0.35 * pulse)
 			elif kind == "medbox":
 				ring_col = Color(0.46, 0.94, 0.48, 0.35 + 0.35 * pulse)
-			draw_arc(Vector2(0.0, 2.0), 34.0 + pulse * 5.0, 0.0, TAU, 26, ring_col, 2.4, true)
+			elif kind == "blueprint":
+				ring_col = Color(0.32, 0.92, 1.0, 0.50 + 0.42 * pulse)
+			elif kind == "rescue":
+				ring_col = Color(1.0, 0.90, 0.24, 0.55 + 0.42 * pulse)
+			draw_arc(Vector2(0.0, 2.0), 34.0 + pulse * 6.0, 0.0, TAU, 26, ring_col, 3.0 if (kind == "blueprint" or kind == "rescue") else 2.4, true)
+			if kind == "blueprint" or kind == "rescue":
+				var font_b: Font = ThemeDB.fallback_font
+				var tag_txt: String = ("SOS · " + special_label) if kind == "rescue" else Loc.t("raid.tag.blueprint")
+				draw_rect(Rect2(-54.0, -76.0, 108.0, 20.0), Color(0.05, 0.06, 0.08, 0.86))
+				draw_rect(Rect2(-54.0, -76.0, 108.0, 20.0), ring_col, false, 1.6)
+				draw_string(font_b, Vector2(-54.0, -61.0), tag_txt, HORIZONTAL_ALIGNMENT_CENTER, 108.0, 11, ring_col)
+
+		if kind == "rescue":
+			if not opened:
+				# Stranded survivor kneeling behind cover waving a bright SOS flare
+				draw_circle(Vector2(0.0, -34.0), 11.0, Color(0.84, 0.68, 0.54, 1.0))
+				draw_arc(Vector2(0.0, -34.0), 11.0, 0.0, TAU, 16, ink, 2.2, true)
+				draw_rect(Rect2(-13.0, -23.0, 26.0, 24.0), Color(0.28, 0.38, 0.30, 1.0))
+				draw_rect(Rect2(-13.0, -23.0, 26.0, 24.0), ink, false, 2.2)
+				# Waving SOS signal flare
+				var flare_x: float = 16.0 + sin(_time * 8.0) * 5.0
+				draw_line(Vector2(10.0, -18.0), Vector2(flare_x, -38.0), ink, 3.5, true)
+				draw_circle(Vector2(flare_x, -42.0), 7.5, Color(1.0, 0.42, 0.14, 0.88))
+				draw_circle(Vector2(flare_x, -42.0), 4.0, Color(1.0, 0.96, 0.64, 1.0))
+			if _search_ratio > 0.01:
+				draw_circle(Vector2(0.0, -96.0), 16.0, Color(0.06, 0.06, 0.06, 0.85))
+				draw_arc(Vector2(0.0, -96.0), 13.0, -PI * 0.5, -PI * 0.5 + TAU * _search_ratio,
+					24, Color(1.0, 0.90, 0.32, 1.0), 4.0, true)
+			return
 
 		var dim: float = 0.48 if opened else 1.0
 		var body_col := Color(0.56, 0.40, 0.22, 1.0)
@@ -1121,6 +1225,9 @@ class LootContainer extends Node2D:
 			"medbox":
 				body_col = Color(0.84, 0.82, 0.78, 1.0)
 				top_col = Color(0.94, 0.92, 0.88, 1.0)
+			"blueprint":
+				body_col = Color(0.14, 0.34, 0.48, 1.0)
+				top_col = Color(0.24, 0.54, 0.72, 1.0)
 			"locker":
 				body_col = Color(0.34, 0.38, 0.42, 1.0)
 				top_col = Color(0.46, 0.50, 0.54, 1.0)
@@ -1420,6 +1527,17 @@ class RaidSummaryOverlay extends Control:
 			_add_row(box, Loc.t("raid.summary.repair"), "+%d HP" % int(round(float(data.get("repair", 0.0)))), Color(0.48, 0.92, 0.50))
 		if traps_total > 0:
 			_add_row(box, Loc.t("raid.summary.traps"), "+%d" % traps_total, Color(1.0, 0.58, 0.28))
+		var throw_total: int = (int(data.get("grenade", 0)) + int(data.get("molotov", 0))) if extracted else 0
+		if throw_total > 0:
+			_add_row(box, Loc.t("raid.summary.throwables"), "+%d" % throw_total, Color(1.0, 0.52, 0.22))
+		var bp_w: String = String(data.get("blueprint_weapon", ""))
+		if extracted and not bp_w.is_empty():
+			var winfo: Dictionary = GameData.WEAPONS.get(bp_w, {})
+			var wname: String = Loc.t(String(winfo.get("name_key", bp_w)))
+			_add_row(box, Loc.t("raid.summary.blueprint"), "%s (-35%%)" % wname, Color(0.44, 0.90, 1.0))
+		var res_s: String = String(data.get("rescued_survivor", ""))
+		if extracted and not res_s.is_empty():
+			_add_row(box, Loc.t("raid.summary.rescued"), res_s.to_upper() + "!", Color(1.0, 0.90, 0.36))
 
 		var spacer := Control.new()
 		spacer.custom_minimum_size = Vector2(0.0, 8.0)

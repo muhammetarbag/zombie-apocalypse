@@ -1516,3 +1516,21 @@ const LOOT_ZONES: Dictionary = {
 		],
 	},
 }
+
+
+static func get_radio_dispatch(day: int, endless: bool = false) -> Dictionary:
+	var d: int = maxi(1, day)
+	if endless or d > CAMPAIGN_DAYS:
+		return {
+			"sender_key": "radio.sender.endless",
+			"msg_key": "radio.day.endless",
+			"urgent": true,
+			"days_left": 0,
+		}
+	var urgent: bool = (d == 1 or d == 3 or d == 6 or d == 9 or d == 11 or d == 12 or d == 15)
+	return {
+		"sender_key": "radio.sender.evac" if d >= 14 else ("radio.sender.alert" if urgent else "radio.sender.watch"),
+		"msg_key": "radio.day.%d" % clampi(d, 1, CAMPAIGN_DAYS),
+		"urgent": urgent,
+		"days_left": maxi(0, CAMPAIGN_DAYS - d),
+	}
