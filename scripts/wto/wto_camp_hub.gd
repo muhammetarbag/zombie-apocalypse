@@ -19,6 +19,7 @@ extends Control
 ## screens without touching the rest of the flow.
 
 signal start_next_night()
+signal start_loot_raid(zone_id: String)
 signal return_to_title()
 
 # ------------------------------------------------------------------- assets
@@ -65,8 +66,9 @@ const TAB_GAP := 10.0
 const HOTSPOT_RV := Rect2(840.0, 40.0, 580.0, 400.0)
 const HOTSPOT_TENT := Rect2(450.0, 175.0, 420.0, 320.0)
 const HOTSPOT_GENERATOR := Rect2(595.0, 535.0, 280.0, 220.0)
-const HOTSPOT_PANELS: Array[String] = ["survivors", "craft", "upgrades"]
-const PANEL_TABS: Array[String] = ["survivors", "craft", "upgrades", "achievements"]
+const HOTSPOT_SCAVENGE := Rect2(195.0, 315.0, 250.0, 275.0)
+const HOTSPOT_PANELS: Array[String] = ["survivors", "craft", "upgrades", "scavenge"]
+const PANEL_TABS: Array[String] = ["survivors", "craft", "upgrades", "achievements", "scavenge"]
 
 ## Survivor standing anchors on the vista (feet position) and label straps.
 ## Placed squarely on the open dirt courtyard well behind the wooden fence.
@@ -78,6 +80,7 @@ const SURVIVOR_SIZE := Vector2(104.0, 148.0)
 const LABEL_RV := Rect2(1210.0, 380.0, 196.0, 52.0)
 const LABEL_TENT := Rect2(472.0, 214.0, 196.0, 52.0)
 const LABEL_GENERATOR := Rect2(604.0, 764.0, 232.0, 52.0)
+const LABEL_SCAVENGE := Rect2(196.0, 600.0, 238.0, 52.0)
 
 # ----------------------------------------------------------------- palette
 
@@ -360,6 +363,8 @@ func _build_panel() -> void:
 			_build_upgrade_panel()
 		"achievements":
 			_build_achievements_panel()
+		"scavenge":
+			_build_scavenge_panel()
 		_:
 			pass
 
@@ -380,8 +385,8 @@ func _build_camp() -> void:
 	_camp_layer.name = "CampDecor"
 	_camp_layer.layer_mode = CampLayer.LAYER_FENCE
 	_camp_layer.size = DESIGN
-	_camp_layer.hotspots = [HOTSPOT_RV, HOTSPOT_TENT, HOTSPOT_GENERATOR]
-	_camp_layer.straps = [LABEL_RV, LABEL_TENT, LABEL_GENERATOR]
+	_camp_layer.hotspots = [HOTSPOT_RV, HOTSPOT_TENT, HOTSPOT_GENERATOR, HOTSPOT_SCAVENGE]
+	_camp_layer.straps = [LABEL_RV, LABEL_TENT, LABEL_GENERATOR, LABEL_SCAVENGE]
 	_camp_layer.hover_index = _hover_index
 	_camp_layer.hover_glow = _hover_glow
 	_camp_layer.hotspot_chosen.connect(_on_hotspot_chosen)
@@ -506,6 +511,14 @@ func _build_camp_labels(parent: Control) -> void:
 			"rect": LABEL_GENERATOR,
 			"caption": _loc("camp.caption_generator", "GENERATOR", "JENERATÖR"),
 			"title": _loc("camp.tab_upgrades", "UPGRADES", "YÜKSELTMELER"),
+		},
+		{
+			"rect": LABEL_SCAVENGE,
+			"caption": "%s · %s" % [
+				_loc("camp.caption_scavenge", "SUPPLY RUN", "İKMAL ÇADIRI"),
+				("READY" if Loc.language == "en" else "HAZIR") if GameState.can_scavenge_today() else ("DONE" if Loc.language == "en" else "TAMAM")
+			],
+			"title": _loc("camp.tab_scavenge", "SCAVENGE", "YAĞMA / KEŞİF"),
 		},
 	]
 	for spec in specs:
@@ -1553,6 +1566,115 @@ func _achievement_progress_text(ach_id: String) -> String:
 			return "%d / 5" % mini(5, GameState.unlocked_weapons.size())
 		_:
 			return ""
+
+
+func _build_scavenge_panel() -> void:
+	_build_panel_header("raid.panel_title", "DAYTIME SCAVENGE RAID", "GÜNDÜZ YAĞMA BASKINI")
+	_place_close_button()
+
+	var can_raid: bool = GameState.can_scavenge_today()
+	var status_txt: String = Loc.t("raid.ready_today") if can_raid else Loc.t("raid.done_today")
+	var status_lbl := _label(_panel_root, Rect2(26.0, 66.0, 1180.0, 24.0), status_txt, 14,
+		GOOD if can_raid else CRIMSON_BRIGHT)
+	status_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+
+	var sub := _label(_panel_root, Rect2(26.0, 92.0, 1780.0, 22.0), Loc.t("raid.panel_sub"), 12, BONE_DIM)
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+
+	var card_w: float = 576.0
+	var card_h: float = 590.0
+	var gap: float = 40.0
+	var start_x: float = 30.0
+	var start_y: float = 132.0
+
+	for idx in GameData.LOOT_ZONE_ORDER.size():
+		var zid: String = String(GameData.LOOT_ZONE_ORDER[idx])
+		var zinfo: Dictionary = GameData.LOOT_ZONES[zid] as Dictionary
+		var unlocked: bool = GameState.is_loot_zone_unlocked(zid)
+		var unlock_day: int = int(zinfo.get("unlock_day", 1))
+		var risk_lvl: int = int(zinfo.get("risk_level", 1))
+		var cx: float = start_x + float(idx) * (card_w + gap)
+
+		var card := Control.new()
+		card.name = "RaidCard_" + zid
+		card.position = Vector2(cx, start_y)
+		card.size = Vector2(card_w, card_h)
+		_panel_root.add_child(card)
+
+		var plate := Plate.new()
+		plate.size = card.size
+		plate.fill = Color(0.088, 0.082, 0.076, 0.98) if unlocked else Color(0.062, 0.060, 0.060, 0.94)
+		plate.edge = GOLD if (unlocked and can_raid) else IRON_EDGE
+		plate.edge_width = 2.0
+		plate.seeds = 2300 + idx * 41
+		plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		card.add_child(plate)
+
+		# Live map preview thumbnail
+		var map_frame := Panel.new()
+		map_frame.position = Vector2(18.0, 18.0)
+		map_frame.size = Vector2(card_w - 36.0, 260.0)
+		map_frame.add_theme_stylebox_override("panel", _style(Color(0.04, 0.04, 0.04, 1.0), IRON_EDGE, 4, 2))
+		map_frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		card.add_child(map_frame)
+
+		var preview := TextureRect.new()
+		preview.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		preview.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		preview.position = Vector2(22.0, 22.0)
+		preview.size = Vector2(card_w - 44.0, 252.0)
+		preview.texture = _texture(String(zinfo.get("map_path", "")))
+		preview.modulate = Color.WHITE if unlocked else Color(0.45, 0.45, 0.48, 0.85)
+		preview.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		card.add_child(preview)
+
+		# Risk pill on top-right of preview
+		var risk_col: Color = GOOD if risk_lvl == 1 else (GOLD if risk_lvl == 2 else CRIMSON_BRIGHT)
+		var risk_lbl := _label(card, Rect2(card_w - 178.0, 30.0, 148.0, 26.0),
+			Loc.t(String(zinfo.get("risk_key", "raid.risk.low"))), 12, risk_col)
+		risk_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		risk_lbl.add_theme_color_override("font_outline_color", Color(0.04, 0.04, 0.04, 1.0))
+		risk_lbl.add_theme_constant_override("outline_size", 5)
+
+		var zname := _label(card, Rect2(22.0, 294.0, card_w - 44.0, 32.0),
+			Loc.t(String(zinfo.get("name_key", zid))).to_upper(), 22, GOLD if unlocked else LOCKED_TINT)
+		zname.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+
+		var zdesc := _label(card, Rect2(22.0, 330.0, card_w - 44.0, 74.0),
+			Loc.t(String(zinfo.get("desc_key", ""))), 13, BONE if unlocked else BONE_DIM)
+		zdesc.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		zdesc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+
+		var containers_n: int = (zinfo.get("containers", []) as Array).size()
+		var zombies_n: int = (zinfo.get("zombies", []) as Array).size()
+		var dur_s: int = int(round(float(zinfo.get("duration", 60.0))))
+		var sr: Vector2i = zinfo.get("scrap_range", Vector2i(22, 38))
+		var stats_txt := "%ds %s  ·  %d %s  ·  %d-%d %s" % [
+			dur_s, Loc.t("raid.hud.sunset"),
+			containers_n, Loc.t("raid.summary.containers"),
+			sr.x * containers_n, sr.y * containers_n, Loc.t("hud.scrap")
+		]
+		var stats_lbl := _label(card, Rect2(22.0, 422.0, card_w - 44.0, 24.0), stats_txt, 12, GOLD_DIM)
+		stats_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+
+		var patrol_txt := "%s: %d" % [Loc.t("raid.summary.zombies"), zombies_n]
+		var patrol_lbl := _label(card, Rect2(22.0, 450.0, card_w - 44.0, 22.0), patrol_txt, 12, BONE_DIM)
+		patrol_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+
+		var btn_txt: String = Loc.t("raid.launch") if unlocked else Loc.t("raid.locked_day", [unlock_day])
+		var can_go: bool = unlocked and can_raid
+		var launch_btn := _button(card, Rect2(22.0, 502.0, card_w - 44.0, 62.0),
+			btn_txt.to_upper(), "gold" if can_go else "iron",
+			_on_launch_raid_pressed.bind(zid), 18)
+		launch_btn.name = "LaunchRaid_" + zid
+		launch_btn.disabled = not can_go
+
+
+func _on_launch_raid_pressed(zone_id: String) -> void:
+	if not GameState.can_scavenge_today() or not GameState.is_loot_zone_unlocked(zone_id):
+		return
+	_play_click()
+	start_loot_raid.emit(zone_id)
 
 
 # ------------------------------------------------------------- panel chrome

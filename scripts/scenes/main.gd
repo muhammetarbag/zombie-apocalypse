@@ -147,7 +147,24 @@ func _show_workshop() -> void:
 	hub.name = "WtoCampHub"
 	add_child(hub)
 	hub.start_next_night.connect(_start_battle, CONNECT_DEFERRED)
+	hub.start_loot_raid.connect(_start_loot_raid, CONNECT_DEFERRED)
 	hub.return_to_title.connect(show_title, CONNECT_DEFERRED)
+
+
+func _start_loot_raid(zone_id: String) -> void:
+	_view = "raid"
+	_call_audio("stop_menu_music")
+	_clear_screen()
+	var raid := WtoLootRaid.new()
+	raid.name = "WtoLootRaid"
+	add_child(raid)
+	raid.raid_finished.connect(_on_raid_finished, CONNECT_DEFERRED)
+	raid.return_to_title.connect(show_title, CONNECT_DEFERRED)
+	raid.start_raid(zone_id)
+
+
+func _on_raid_finished(_result: Dictionary) -> void:
+	show_workshop()
 
 
 func _start_new_game() -> void:

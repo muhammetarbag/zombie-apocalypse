@@ -178,6 +178,10 @@ var _knockback_vel: Vector2 = Vector2.ZERO
 var _death_timer: float = -1.0
 var _moving: bool = true
 var _time: float = 0.0
+var raid_alerted: bool = false
+var _patrol_home: Vector2 = Vector2.ZERO
+var _patrol_target: Vector2 = Vector2.ZERO
+var _patrol_wait: float = 0.0
 
 
 func setup(p_type: String, p_lane_t: float, p_target_t: float, hp_scale: float = 1.0,
@@ -490,6 +494,127 @@ func tick_zombie(delta: float) -> void:
 						var spread_t: float = clampf(target_t + (float(v) - float(volleys - 1) * 0.5) * 0.16, 0.08, 0.92)
 						var aim_b: Vector2 = IsoMath.barricade_point(spread_t) + Vector2(0.0, -24.0)
 						spit_fired.emit(get_head_pos(), aim_b, _attack_damage * 0.55)
+			else:
+				attacked.emit(self, _attack_damage, target_pos)
+
+	_animate_rig(delta)
+	queue_redraw()
+
+
+func setup_raid_patrol(home_pos: Vector2) -> void:
+	position = home_pos
+	_patrol_home = home_pos
+	_patrol_target = home_pos
+	_patrol_wait = randf_range(0.4, 1.6)
+	raid_alerted = false
+
+
+func alert_to_raid() -> void:
+	raid_alerted = true
+
+
+func tick_chase(delta: float, target_pos: Vector2, bounds: Rect2, aggro_range: float = 340.0) -> void:
+	_time += delta
+	_flash = maxf(0.0, _flash - delta * 5.2)
+	_shock_flash = maxf(0.0, _shock_flash - delta * 3.0)
+	_hit_react = maxf(0.0, _hit_react - delta * 7.0)
+	_head_hit_react = maxf(0.0, _head_hit_react - delta * 6.5)
+	_lunge = maxf(0.0, _lunge - delta * 3.4)
+	_attack_anim_t = maxf(0.0, _attack_anim_t - delta)
+
+	if not is_alive:
+		return
+
+	if _burn_timer > 0.0:
+		_burn_timer = maxf(0.0, _burn_timer - delta)
+		_burn_tick += delta
+		if _burn_tick >= 0.35:
+			var burn_dmg: float = _burn_dps * _burn_tick
+			_burn_tick = 0.0
+			take_damage(burn_dmg, true, 0.0, false)
+			if not is_alive:
+				return
+
+	if _knockback_vel.length_squared() > 1.0:
+		position += _knockback_vel * delta
+		_knockback_vel = _knockback_vel.lerp(Vector2.ZERO, clampf(delta * 9.0, 0.0, 1.0))
+		position.x = clampf(position.x, bounds.position.x, bounds.end.x)
+		position.y = clampf(position.y, bounds.position.y, bounds.end.y)
+
+	_attack_cd = maxf(0.0, _attack_cd - delta)
+	if stun_timer > 0.0:
+		stun_timer = maxf(0.0, stun_timer - delta)
+		_moving = false
+		_animate_rig(delta)
+		queue_redraw()
+		return
+
+	if _slow_timer > 0.0:
+		_slow_timer = maxf(0.0, _slow_timer - delta)
+		if _slow_timer <= 0.0:
+			_slow_mult = 1.0
+
+	var to_player: Vector2 = target_pos - position
+	var dist_player: float = to_player.length()
+	if not raid_alerted and (dist_player <= aggro_range or hp < max_hp - 0.5):
+		raid_alerted = true
+
+	var move_goal: Vector2 = target_pos
+	var speed_mult: float = 1.0
+	if not raid_alerted:
+		speed_mult = 0.48
+		if _patrol_wait > 0.0:
+			_patrol_wait -= delta
+			_moving = false
+			_animate_rig(delta)
+			queue_redraw()
+			return
+		if position.distance_to(_patrol_target) <= 18.0:
+			_patrol_wait = randf_range(0.9, 2.4)
+			var ang: float = randf() * TAU
+			var rad: float = randf_range(55.0, 140.0)
+			_patrol_target = Vector2(
+				clampf(_patrol_home.x + cos(ang) * rad, bounds.position.x + 20.0, bounds.end.x - 20.0),
+				clampf(_patrol_home.y + sin(ang) * rad * 0.72, bounds.position.y + 20.0, bounds.end.y - 20.0)
+			)
+			_moving = false
+			_animate_rig(delta)
+			queue_redraw()
+			return
+		move_goal = _patrol_target
+
+	var stop_dist: float = (260.0 if _ranged else 54.0) if raid_alerted else 14.0
+	var to_goal: Vector2 = move_goal - position
+	var dist_goal: float = to_goal.length()
+
+	# Face toward movement/target cleanly (native zombie art faces LEFT)
+	if absf(to_goal.x) > 10.0:
+		var sx: float = -_rig_scale if to_goal.x > 0.0 else _rig_scale
+		if _using_rig and _rig_root != null and is_instance_valid(_rig_root):
+			_rig_root.scale.x = sx
+		elif _fallback_sprite != null and is_instance_valid(_fallback_sprite):
+			var base_s: float = absf(_fallback_sprite.scale.x)
+			_fallback_sprite.scale.x = -base_s if to_goal.x > 0.0 else base_s
+
+	if dist_goal > stop_dist:
+		_moving = true
+		var dir: Vector2 = to_goal / maxf(0.001, dist_goal)
+		var eff_speed: float = _speed * _slow_mult * speed_mult * 1.12
+		position += dir * eff_speed * delta
+		position.x = clampf(position.x, bounds.position.x, bounds.end.x)
+		position.y = clampf(position.y, bounds.position.y, bounds.end.y)
+		var gait: Dictionary = GAIT_PROFILES.get(zombie_type, GAIT_PROFILES["walker"])
+		var base_spd: float = maxf(1.0, float(BASE_SPEEDS.get(zombie_type, 76.0)))
+		var freq: float = float(gait.get("freq", 5.0)) * (eff_speed / base_spd)
+		_walk_phase += delta * freq
+	elif raid_alerted:
+		_moving = false
+		if _attack_cd <= 0.0:
+			_attack_cd = _attack_interval
+			_lunge = 1.0
+			_attack_anim_t = 0.44
+			if _ranged:
+				spit_fired.emit(get_head_pos(), target_pos + Vector2(0.0, -32.0), _attack_damage)
 			else:
 				attacked.emit(self, _attack_damage, target_pos)
 

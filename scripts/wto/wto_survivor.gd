@@ -313,6 +313,7 @@ var _phase_offset: float = 0.0
 var _applied_lane_t: float = -1.0
 var _last_weapon_id: String = ""
 var _ammo_initialised: bool = false
+var free_roam: bool = false
 
 
 func _ready() -> void:
@@ -745,7 +746,7 @@ func _finish_reload() -> void:
 
 
 func _sync_lane() -> void:
-	if role == "turret":
+	if role == "turret" or free_roam:
 		return
 	if is_equal_approx(lane_t, _applied_lane_t):
 		return
@@ -753,6 +754,10 @@ func _sync_lane() -> void:
 	var lane_position: Vector2 = IsoMath.survivor_point(lane_t)
 	global_position = IsoMath.clamp_to_slab(lane_position)
 	_walk_impulse = 1.0
+
+
+func pulse_walk(strength: float = 1.0) -> void:
+	_walk_impulse = maxf(_walk_impulse, clampf(strength, 0.0, 1.0))
 
 
 func _update_lean(dt: float) -> void:

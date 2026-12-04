@@ -1460,4 +1460,78 @@ func _verify_wto_p2() -> void:
 			bt_proj.queue_free()
 			await process_frame
 
+		# 11. Phase 5 — Playable Daytime Scavenging & Extraction Loot Raids
+		gs.call("reset_new_game")
+		_check(GameData.LOOT_ZONE_ORDER.size() == 3, "wto-raid: 3 loot zones defined")
+		for zid_v in GameData.LOOT_ZONE_ORDER:
+			var zid: String = String(zid_v)
+			var zdict: Dictionary = GameData.LOOT_ZONES.get(zid, {}) as Dictionary
+			var mtex: Variant = load(String(zdict.get("map_path", "")))
+			_check(mtex is Texture2D and (mtex as Texture2D).get_width() >= 1920,
+				"wto-raid: %s 1920x1080 map texture loads" % zid)
+		_check(bool(gs.call("can_scavenge_today")), "wto-raid: daily raid ready on Day 1")
+		_check(bool(gs.call("is_loot_zone_unlocked", "market")) and not bool(gs.call("is_loot_zone_unlocked", "police")),
+			"wto-raid: market unlocked Day 1, police locked until Day 3")
+
+		# Camp Hub scavenge tent hotspot + zone picker overlay
+		if hub_s != null:
+			var hub_r: Control = hub_s.new() as Control
+			root.add_child(hub_r)
+			await process_frame
+			var dec_r: Control = hub_r.find_child("CampDecor", true, false) as Control
+			_check(dec_r != null and int(dec_r.call("_hit", Vector2(310.0, 625.0))) == 3,
+				"wto-raid: clicking scavenge tent label strap hits scavenge hotspot")
+			hub_r.call("open_panel", "scavenge")
+			await process_frame
+			_check(hub_r.find_child("RaidCard_market", true, false) != null and hub_r.find_child("RaidCard_convoy", true, false) != null,
+				"wto-raid: CampHub scavenge overlay renders all 3 zone cards")
+			var launch_m: Button = hub_r.find_child("LaunchRaid_market", true, false) as Button
+			_check(launch_m != null and not launch_m.disabled, "wto-raid: LaunchRaid_market enabled on Day 1")
+			root.remove_child(hub_r)
+			hub_r.queue_free()
+			await process_frame
+
+		# Full WtoLootRaid lifecycle: loot containers -> extract with 100% haul + 20% sweep bonus
+		var raid_s := _load_script("res://scripts/wto/wto_loot_raid.gd")
+		_check(raid_s != null, "wto-raid: wto_loot_raid.gd compiles cleanly")
+		if raid_s != null:
+			var scrap_before: int = int(gs.get("scrap"))
+			var raid: Node2D = raid_s.new() as Node2D
+			root.add_child(raid)
+			raid.call("start_raid", "market")
+			var r_player: Node2D = raid.get("_player") as Node2D
+			var r_containers: Array = raid.get("_containers") as Array
+			var r_zombies: Array = raid.get("_zombies") as Array
+			_check(r_player != null and bool(r_player.get("free_roam")), "wto-raid: Rex spawns in free_roam mode")
+			_check(r_containers.size() == 7 and r_zombies.size() == 5, "wto-raid: market spawns 7 containers & 5 patrol zombies")
+			for i in 5:
+				raid.call("open_container_direct", r_containers[i])
+			var haul_now: int = int(raid.get("_haul_scrap"))
+			_check(haul_now > 0 and int(raid.get("_containers_opened")) == 5,
+				"wto-raid: opening 5/7 containers accumulates scrap haul")
+			var res: Dictionary = raid.call("finish_raid_for_test", true) as Dictionary
+			_check(bool(res.get("extracted", false)) and int(res.get("extract_bonus", 0)) > 0,
+				"wto-raid: extracting with >=60%% containers grants +20%% sweep bonus")
+			_check(int(gs.get("scrap")) >= scrap_before + haul_now + int(res.get("extract_bonus", 0)),
+				"wto-raid: extracted scrap & bonus deposited into GameState")
+			_check(not bool(gs.call("can_scavenge_today")), "wto-raid: daily raid marked completed after raid")
+			root.remove_child(raid)
+			raid.queue_free()
+			await process_frame
+
+			# Advancing day resets scavenged_today; downed retreat keeps 40% pocket scrap
+			gs.call("advance_day")
+			_check(bool(gs.call("can_scavenge_today")), "wto-raid: advance_day resets daily raid availability")
+			var scrap_pre_down: int = int(gs.get("scrap"))
+			var raid2: Node2D = raid_s.new() as Node2D
+			root.add_child(raid2)
+			raid2.call("start_raid", "market")
+			raid2.set("_haul_scrap", 100)
+			raid2.call("finish_raid_for_test", false)
+			_check(int(gs.get("scrap")) == scrap_pre_down + 40,
+				"wto-raid: downed retreat recovers exactly 40%% emergency pocket scrap")
+			root.remove_child(raid2)
+			raid2.queue_free()
+			await process_frame
+
 		gs.call("reset_new_game")

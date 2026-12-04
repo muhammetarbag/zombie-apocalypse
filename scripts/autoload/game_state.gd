@@ -97,6 +97,9 @@ var total_bosses_killed: int = 0
 var total_crates_opened: int = 0
 var best_headshot_combo: int = 0
 var flawless_nights: int = 0
+var scavenged_today: bool = false
+var total_raids_completed: int = 0
+var total_loot_containers: int = 0
 
 var _night_snapshot: Dictionary = {}
 
@@ -142,6 +145,9 @@ func reset_new_game() -> void:
 	total_crates_opened = 0
 	best_headshot_combo = 0
 	flawless_nights = 0
+	scavenged_today = false
+	total_raids_completed = 0
+	total_loot_containers = 0
 	for weapon_id in GameData.WEAPON_ORDER:
 		var key: String = String(weapon_id)
 		weapon_levels[key] = WEAPON_LEVEL_MIN
@@ -799,8 +805,57 @@ func add_scrap(amount: int, apply_scrap_skill: bool = true) -> void:
 
 func advance_day() -> void:
 	day += 1
+	scavenged_today = false
 	if not endless_mode and day > GameData.CAMPAIGN_DAYS:
 		campaign_won = true
+	save_game()
+	state_changed.emit()
+
+
+func can_scavenge_today() -> bool:
+	return not scavenged_today
+
+
+func is_loot_zone_unlocked(zone_id: String) -> bool:
+	if not GameData.LOOT_ZONES.has(zone_id):
+		return false
+	var zdata: Dictionary = GameData.LOOT_ZONES[zone_id]
+	return day >= int(zdata.get("unlock_day", 1))
+
+
+func apply_raid_rewards(result: Dictionary) -> void:
+	scavenged_today = true
+	var extracted: bool = bool(result.get("extracted", false))
+	var looted_scrap: int = maxi(0, int(result.get("scrap", 0)))
+	var bonus_scrap: int = maxi(0, int(result.get("extract_bonus", 0)))
+	var ammo_gain: int = maxi(0, int(result.get("ammo", 0)))
+	var repair_gain: float = maxf(0.0, float(result.get("repair", 0.0)))
+	var mines_gain: int = maxi(0, int(result.get("landmine", 0)))
+	var spikes_gain: int = maxi(0, int(result.get("spike_strip", 0)))
+	var containers_opened: int = maxi(0, int(result.get("containers_opened", 0)))
+
+	total_loot_containers += containers_opened
+	if extracted:
+		total_raids_completed += 1
+		if looted_scrap + bonus_scrap > 0:
+			add_scrap(looted_scrap + bonus_scrap, false)
+		if ammo_gain > 0:
+			var active_w: String = get_active_weapon_id()
+			weapon_reserve[active_w] = int(weapon_reserve.get(active_w, 0)) + ammo_gain
+		if repair_gain > 0.0:
+			barricade_hp = minf(barricade_max_hp, barricade_hp + repair_gain)
+		if mines_gain > 0:
+			var max_m: int = int((GameData.TRAPS.get("landmine", {}) as Dictionary).get("max_carry", 4))
+			traps_owned["landmine"] = mini(max_m, get_trap_count("landmine") + mines_gain)
+		if spikes_gain > 0:
+			var max_s: int = int((GameData.TRAPS.get("spike_strip", {}) as Dictionary).get("max_carry", 3))
+			traps_owned["spike_strip"] = mini(max_s, get_trap_count("spike_strip") + spikes_gain)
+	else:
+		# Downed: recover 40% emergency pocket scrap, lose heavy backpack items
+		var pocket_scrap: int = int(round(float(looted_scrap) * 0.40))
+		if pocket_scrap > 0:
+			add_scrap(pocket_scrap, false)
+	check_achievements()
 	save_game()
 	state_changed.emit()
 
@@ -902,6 +957,9 @@ func save_game(custom_path: String = "") -> bool:
 		"total_crates_opened": total_crates_opened,
 		"best_headshot_combo": best_headshot_combo,
 		"flawless_nights": flawless_nights,
+		"scavenged_today": scavenged_today,
+		"total_raids_completed": total_raids_completed,
+		"total_loot_containers": total_loot_containers,
 	}
 	file.store_string(JSON.stringify(payload, "\t"))
 	file.close()
@@ -970,6 +1028,9 @@ func load_game(custom_path: String = "") -> bool:
 	total_crates_opened = maxi(0, int(data.get("total_crates_opened", 0)))
 	best_headshot_combo = maxi(0, int(data.get("best_headshot_combo", 0)))
 	flawless_nights = maxi(0, int(data.get("flawless_nights", 0)))
+	scavenged_today = bool(data.get("scavenged_today", false))
+	total_raids_completed = maxi(0, int(data.get("total_raids_completed", 0)))
+	total_loot_containers = maxi(0, int(data.get("total_loot_containers", 0)))
 
 	barricade_tier = clampi(int(data.get("barricade_tier", 0)), 0, _max_tier_index())
 	barricade_max_hp = get_barricade_max_hp()
