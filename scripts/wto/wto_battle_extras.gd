@@ -12,11 +12,36 @@ extends RefCounted
 
 
 class BarricadeVisual extends Node2D:
+	## Exact pixel-measured wooden fence posts on diorama_battle_hd.jpg (1920x1080):
+	## each entry is [ground_base, post_top] tracing the curved 8-bay perimeter fence.
+	const FENCE_POSTS: Array = [
+		[Vector2(194.0, 668.0), Vector2(194.0, 566.0)],
+		[Vector2(388.0, 626.0), Vector2(388.0, 522.0)],
+		[Vector2(552.0, 576.0), Vector2(552.0, 472.0)],
+		[Vector2(744.0, 484.0), Vector2(744.0, 392.0)],
+		[Vector2(804.0, 456.0), Vector2(804.0, 366.0)],
+		[Vector2(914.0, 392.0), Vector2(914.0, 308.0)],
+		[Vector2(980.0, 326.0), Vector2(980.0, 244.0)],
+		[Vector2(1078.0, 224.0), Vector2(1078.0, 138.0)],
+		[Vector2(1128.0, 128.0), Vector2(1128.0, 32.0)],
+	]
+
 	var tier: int = 0
 	var hp_ratio: float = 1.0
 	var _time: float = 0.0
 	var _smoke: Array[Dictionary] = []
 	var _smoke_cd: float = 0.0
+
+	func _fence_point(frac: float, height_u: float = 0.5) -> Vector2:
+		var segs: int = FENCE_POSTS.size() - 1
+		var scaled: float = clampf(frac, 0.0, 1.0) * float(segs)
+		var idx: int = clampi(int(scaled), 0, segs - 1)
+		var local_t: float = clampf(scaled - float(idx), 0.0, 1.0)
+		var b0: Vector2 = FENCE_POSTS[idx][0]
+		var t0: Vector2 = FENCE_POSTS[idx][1]
+		var b1: Vector2 = FENCE_POSTS[idx + 1][0]
+		var t1: Vector2 = FENCE_POSTS[idx + 1][1]
+		return b0.lerp(t0, height_u).lerp(b1.lerp(t1, height_u), local_t)
 
 	func _process(delta: float) -> void:
 		_time += delta
@@ -25,11 +50,10 @@ class BarricadeVisual extends Node2D:
 			_smoke_cd -= delta
 			if _smoke_cd <= 0.0:
 				_smoke_cd = lerpf(0.08, 0.34, clampf(hp_ratio / 0.72, 0.0, 1.0))
-				var t_lane: float = randf_range(0.08, 0.92)
-				var base_p: Vector2 = IsoMath.barricade_point(t_lane) + Vector2(0.0, randf_range(-34.0, -8.0))
+				var base_p: Vector2 = _fence_point(randf_range(0.08, 0.92), randf_range(0.45, 0.85))
 				_smoke.append({
 					"pos": base_p,
-					"vel": Vector2(randf_range(-12.0, 18.0), randf_range(-42.0, -24.0)),
+					"vel": Vector2(randf_range(-10.0, 16.0), randf_range(-40.0, -22.0)),
 					"r": randf_range(6.0, 14.0),
 					"t": 0.0,
 					"dur": randf_range(0.75, 1.30),
@@ -54,79 +78,158 @@ class BarricadeVisual extends Node2D:
 			queue_redraw()
 
 	func _draw() -> void:
-		var a: Vector2 = IsoMath.BARRICADE_A
-		var b: Vector2 = IsoMath.BARRICADE_B
-		var normal: Vector2 = IsoMath.barricade_normal()
+		var ink := Color(0.055, 0.050, 0.045, 0.98)
+		var bay_count: int = FENCE_POSTS.size() - 1
 
-		# Tier 1+: Bolted steel armor plates along the front of the wooden fence
+		# Tier 1+: Opaque comic-inked weathered steel armor plates bolted cleanly between wooden posts
 		if tier >= 1:
-			var plate_count: int = 9
-			for i in plate_count:
-				var t0: float = (float(i) + 0.06) / float(plate_count)
-				var t1: float = (float(i) + 0.94) / float(plate_count)
-				var p0: Vector2 = a.lerp(b, t0) - normal * 4.0
-				var p1: Vector2 = a.lerp(b, t1) - normal * 4.0
-				var top0: Vector2 = p0 + Vector2(0.0, -40.0)
-				var top1: Vector2 = p1 + Vector2(0.0, -40.0)
-				var quad := PackedVector2Array([top0, top1, p1, p0])
-				draw_colored_polygon(quad, Color(0.24, 0.28, 0.32, 0.84))
-				draw_polyline(PackedVector2Array([top0, top1, p1, p0, top0]), Color(0.10, 0.11, 0.13, 0.92), 2.2, true)
-				draw_line(top0 + Vector2(0.0, 3.0), top1 + Vector2(0.0, 3.0), Color(0.56, 0.62, 0.68, 0.65), 1.8, true)
-				# Steel rivets
-				draw_circle(top0.lerp(p0, 0.28).lerp(top1.lerp(p1, 0.28), 0.18), 2.3, Color(0.72, 0.76, 0.80, 0.85))
-				draw_circle(top0.lerp(p0, 0.28).lerp(top1.lerp(p1, 0.28), 0.82), 2.3, Color(0.72, 0.76, 0.80, 0.85))
+			for i in bay_count:
+				var b0: Vector2 = FENCE_POSTS[i][0]
+				var t0: Vector2 = FENCE_POSTS[i][1]
+				var b1: Vector2 = FENCE_POSTS[i + 1][0]
+				var t1: Vector2 = FENCE_POSTS[i + 1][1]
+				var span_len: float = maxf(1.0, b0.distance_to(b1))
+				var pad: float = clampf(9.0 / span_len, 0.04, 0.16)
+				# Bays 2 & 5 sit behind stacked sandbags; keep their bottom tucked above the sandbags
+				var bot_u: float = 0.34 if (i == 2 or i == 5) else 0.12
+				var bot_l: Vector2 = b0.lerp(t0, bot_u).lerp(b1.lerp(t1, bot_u), pad)
+				var bot_r: Vector2 = b0.lerp(t0, bot_u).lerp(b1.lerp(t1, bot_u), 1.0 - pad)
+				var top_l: Vector2 = b0.lerp(t0, 0.90).lerp(b1.lerp(t1, 0.90), pad)
+				var top_r: Vector2 = b0.lerp(t0, 0.90).lerp(b1.lerp(t1, 0.90), 1.0 - pad)
 
-		# Tier 2+: Razor barbed-wire coils mounted along the top rim
+				# Opaque weathered dark-iron armor panel (matches diorama barrel & RV palette)
+				var base_iron := Color(0.24, 0.25, 0.23, 0.96) if (i % 2 == 0) else Color(0.21, 0.23, 0.22, 0.96)
+				var quad := PackedVector2Array([top_l, top_r, bot_r, bot_l])
+				draw_colored_polygon(quad, base_iron)
+
+				# Lower weathered rust / grime wash
+				var mid_l: Vector2 = top_l.lerp(bot_l, 0.56)
+				var mid_r: Vector2 = top_r.lerp(bot_r, 0.56)
+				draw_colored_polygon(PackedVector2Array([mid_l, mid_r, bot_r, bot_l]), Color(0.34, 0.20, 0.12, 0.36))
+
+				# Welded horizontal stiffening ribs + diagonal brace
+				var rib1_l: Vector2 = top_l.lerp(bot_l, 0.34)
+				var rib1_r: Vector2 = top_r.lerp(bot_r, 0.34)
+				var rib2_l: Vector2 = top_l.lerp(bot_l, 0.68)
+				var rib2_r: Vector2 = top_r.lerp(bot_r, 0.68)
+				draw_line(rib1_l, rib1_r, Color(0.11, 0.11, 0.10, 0.80), 2.4, true)
+				draw_line(rib1_l + Vector2(0.0, -2.0), rib1_r + Vector2(0.0, -2.0), Color(0.42, 0.44, 0.40, 0.50), 1.4, true)
+				draw_line(rib2_l, rib2_r, Color(0.11, 0.11, 0.10, 0.80), 2.4, true)
+				draw_line(top_l.lerp(top_r, 0.08), bot_l.lerp(bot_r, 0.92), Color(0.14, 0.14, 0.13, 0.55), 3.0, true)
+
+				# Tier 3 industrial hazard yellow-black stencil stripe on center bays
+				if tier >= 3 and (i == 1 or i == 4 or i == 6):
+					var hz_l: Vector2 = top_l.lerp(bot_l, 0.72).lerp(top_r.lerp(bot_r, 0.72), 0.18)
+					var hz_r: Vector2 = top_l.lerp(bot_l, 0.72).lerp(top_r.lerp(bot_r, 0.72), 0.82)
+					draw_line(hz_l, hz_r, Color(0.86, 0.68, 0.16, 0.88), 5.0, true)
+					for k in 4:
+						var f0: float = (float(k) + 0.15) / 4.0
+						var f1: float = (float(k) + 0.55) / 4.0
+						draw_line(hz_l.lerp(hz_r, f0), hz_l.lerp(hz_r, f1), ink, 5.0, true)
+
+				# Top bevel highlight + crisp thick comic-ink border
+				draw_line(top_l + Vector2(0.0, 2.5), top_r + Vector2(0.0, 2.5), Color(0.50, 0.52, 0.47, 0.62), 2.0, true)
+				draw_polyline(PackedVector2Array([top_l, top_r, bot_r, bot_l, top_l]), ink, 2.8, true)
+
+				# 4 hand-inked steel corner bolts
+				for uv in [Vector2(0.12, 0.18), Vector2(0.88, 0.18), Vector2(0.12, 0.82), Vector2(0.88, 0.82)]:
+					var bp: Vector2 = top_l.lerp(bot_l, uv.y).lerp(top_r.lerp(bot_r, uv.y), uv.x)
+					draw_circle(bp, 3.0, ink)
+					draw_circle(bp + Vector2(-0.5, -0.5), 1.6, Color(0.56, 0.58, 0.54, 0.92))
+
+		# Tier 2+: Angled steel brackets on every fence post + taut rusty barbed wire & razor coils
 		if tier >= 2:
-			var coil_steps: int = 44
-			var wire_pts := PackedVector2Array()
-			for i in range(coil_steps + 1):
-				var frac: float = float(i) / float(coil_steps)
-				var base_p: Vector2 = a.lerp(b, frac) + Vector2(0.0, -46.0)
-				var wave: float = sin(frac * TAU * 11.0) * 9.0
-				var lift: float = cos(frac * TAU * 11.0) * 6.0
-				wire_pts.append(base_p + normal * wave + Vector2(0.0, lift))
-			draw_polyline(wire_pts, Color(0.14, 0.16, 0.18, 0.95), 3.4, true)
-			draw_polyline(wire_pts, Color(0.78, 0.82, 0.86, 0.88), 1.5, true)
+			var bracket_tips: Array[Vector2] = []
+			var bracket_mids: Array[Vector2] = []
+			for i in FENCE_POSTS.size():
+				var ptop: Vector2 = FENCE_POSTS[i][1]
+				var out_arm := Vector2(13.0, -24.0)
+				var tip: Vector2 = ptop + out_arm
+				var mid: Vector2 = ptop + out_arm * 0.52
+				bracket_tips.append(tip)
+				bracket_mids.append(mid)
+				# Bolted iron extension bracket on top of wooden post
+				draw_line(ptop + Vector2(0.0, 8.0), tip, ink, 6.2, true)
+				draw_line(ptop + Vector2(0.0, 8.0), tip, Color(0.32, 0.31, 0.28, 0.98), 3.0, true)
 
-		# Tier 3: Electrified Shock Bunker pylons + live crackling cyan arcs!
+			for i in bay_count:
+				var t0: Vector2 = FENCE_POSTS[i][1]
+				var t1: Vector2 = FENCE_POSTS[i + 1][1]
+				var m0: Vector2 = bracket_mids[i]
+				var m1: Vector2 = bracket_mids[i + 1]
+				var u0: Vector2 = bracket_tips[i]
+				var u1: Vector2 = bracket_tips[i + 1]
+
+				# 3 taut rusty barbed-wire strands
+				for pair in [[t0 + Vector2(4.0, -4.0), t1 + Vector2(4.0, -4.0)], [m0, m1], [u0, u1]]:
+					var s0: Vector2 = pair[0]
+					var s1: Vector2 = pair[1]
+					draw_line(s0, s1, ink, 2.8, true)
+					draw_line(s0, s1, Color(0.52, 0.50, 0.46, 0.92), 1.2, true)
+
+				# Tight razor-wire concertina loops & X-barbs along each bay
+				var bay_len: float = maxf(1.0, u0.distance_to(u1))
+				var coils: int = maxi(2, int(bay_len / 26.0))
+				for c in coils:
+					var f: float = (float(c) + 0.5) / float(coils)
+					var cc: Vector2 = m0.lerp(m1, f) + Vector2(0.0, -2.0)
+					draw_arc(cc, 9.5, 0.0, TAU, 14, ink, 2.4, true)
+					draw_arc(cc, 9.5, 0.2, PI + 0.5, 10, Color(0.58, 0.58, 0.54, 0.85), 1.1, true)
+					# Sharp crossed steel barbs
+					var bp: Vector2 = u0.lerp(u1, f)
+					draw_line(bp + Vector2(-4.0, -4.0), bp + Vector2(4.0, 4.0), ink, 1.8, true)
+					draw_line(bp + Vector2(-4.0, 4.0), bp + Vector2(4.0, -4.0), ink, 1.8, true)
+
+		# Tier 3: Bolted Tesla shock insulators on alternating posts + live crackling cyan arcs!
 		if tier >= 3:
-			var pylons: Array[Vector2] = []
-			for i in 5:
-				var frac: float = 0.08 + float(i) * 0.21
-				var base_p: Vector2 = a.lerp(b, frac)
-				var top_p: Vector2 = base_p + Vector2(0.0, -68.0)
-				pylons.append(top_p)
-				draw_line(base_p, top_p, Color(0.18, 0.22, 0.26, 0.96), 6.0, true)
-				draw_circle(top_p, 6.5, Color(0.16, 0.82, 0.98, 0.92))
-				draw_circle(top_p, 11.0, Color(0.16, 0.82, 0.98, 0.22 + 0.14 * sin(_time * 12.0 + float(i))))
-			for i in range(pylons.size() - 1):
-				var p0: Vector2 = pylons[i]
-				var p1: Vector2 = pylons[i + 1]
+			var pylon_indices: Array[int] = [0, 2, 4, 6, 8]
+			var tips: Array[Vector2] = []
+			for pi in pylon_indices:
+				var ptop: Vector2 = FENCE_POSTS[pi][1]
+				var base_p: Vector2 = ptop + Vector2(0.0, 12.0)
+				var lift_y: float = -22.0 if pi == 8 else -40.0
+				var tip_p: Vector2 = ptop + Vector2(-2.0, lift_y)
+				tips.append(tip_p)
+				# Heavy steel post housing + 2 copper insulator rings
+				draw_line(base_p, tip_p, ink, 9.5, true)
+				draw_line(base_p, tip_p, Color(0.24, 0.26, 0.28, 1.0), 5.2, true)
+				for rf in [0.42, 0.68]:
+					var rp: Vector2 = base_p.lerp(tip_p, rf)
+					draw_line(rp + Vector2(-7.0, 0.0), rp + Vector2(7.0, 0.0), ink, 5.5, true)
+					draw_line(rp + Vector2(-6.0, 0.0), rp + Vector2(6.0, 0.0), Color(0.68, 0.42, 0.22, 0.96), 2.8, true)
+				# Glowing cyan ceramic Tesla orb
+				var glow: float = 0.22 + 0.14 * sin(_time * 11.0 + float(pi))
+				draw_circle(tip_p, 13.0, Color(0.16, 0.84, 1.0, glow))
+				draw_circle(tip_p, 6.2, ink)
+				draw_circle(tip_p, 4.4, Color(0.32, 0.92, 1.0, 0.98))
+
+			for i in range(tips.size() - 1):
+				var p0: Vector2 = tips[i]
+				var p1: Vector2 = tips[i + 1]
 				var arc := PackedVector2Array()
-				var segs: int = 7
+				var segs: int = 8
 				for s in range(segs + 1):
 					var f: float = float(s) / float(segs)
 					var pt: Vector2 = p0.lerp(p1, f)
 					if s > 0 and s < segs:
-						var jitter: float = sin(_time * 28.0 + float(i * 11 + s * 5)) * 8.5
-						pt += Vector2(jitter * 0.5, jitter)
+						var jitter: float = sin(_time * 26.0 + float(i * 13 + s * 7)) * 7.0
+						pt += Vector2(jitter * 0.4, jitter)
 					arc.append(pt)
-				draw_polyline(arc, Color(0.18, 0.72, 1.0, 0.42), 6.0, true)
-				draw_polyline(arc, Color(0.84, 0.98, 1.0, 0.95), 2.0, true)
+				draw_polyline(arc, Color(0.18, 0.74, 1.0, 0.36), 6.0, true)
+				draw_polyline(arc, Color(0.86, 0.98, 1.0, 0.94), 2.0, true)
 
-		# Damage cracks & rising smoke when barricade is below 75% HP
+		# Scorched battle cracks & rising dark smoke when barricade is below 75% HP
 		if hp_ratio < 0.75:
 			var cracks: int = int((1.0 - hp_ratio) * 8.0)
 			for i in cracks:
-				var frac: float = fmod(0.13 + float(i) * 0.23, 0.88)
-				var p: Vector2 = a.lerp(b, frac) + Vector2(0.0, -18.0)
-				draw_line(p + Vector2(-10.0, -14.0), p + Vector2(4.0, 2.0), Color(0.06, 0.04, 0.04, 0.85), 2.5, true)
-				draw_line(p + Vector2(4.0, 2.0), p + Vector2(-5.0, 14.0), Color(0.06, 0.04, 0.04, 0.85), 2.0, true)
+				var frac: float = fmod(0.11 + float(i) * 0.19, 0.88)
+				var p: Vector2 = _fence_point(frac, 0.55)
+				draw_line(p + Vector2(-10.0, -12.0), p + Vector2(4.0, 2.0), Color(0.06, 0.04, 0.04, 0.88), 2.6, true)
+				draw_line(p + Vector2(4.0, 2.0), p + Vector2(-4.0, 13.0), Color(0.06, 0.04, 0.04, 0.88), 2.0, true)
 
 		for pt in _smoke:
 			var u: float = clampf(float(pt["t"]) / float(pt["dur"]), 0.0, 1.0)
-			var col := Color(0.16, 0.14, 0.13, (1.0 - u) * 0.34)
+			var col := Color(0.14, 0.13, 0.12, (1.0 - u) * 0.36)
 			draw_circle(Vector2(pt["pos"]), float(pt["r"]), col)
 
 
