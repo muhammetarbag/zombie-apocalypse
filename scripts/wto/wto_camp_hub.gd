@@ -428,8 +428,8 @@ func _build_radio_banner(parent: Control) -> void:
 	var days_left: int = int(disp.get("days_left", 0))
 	var banner := Panel.new()
 	banner.name = "RadioDispatchBanner"
-	banner.position = Vector2(390.0, 88.0)
-	banner.size = Vector2(1140.0, 56.0)
+	banner.position = Vector2(634.0, 92.0)
+	banner.size = Vector2(1260.0, 58.0)
 	banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	banner.add_theme_stylebox_override("panel", _style(
 		Color(0.11, 0.05, 0.05, 0.90) if urgent else Color(0.05, 0.06, 0.06, 0.88),
@@ -439,12 +439,12 @@ func _build_radio_banner(parent: Control) -> void:
 	var freq_col: Color = CRIMSON_BRIGHT if urgent else Color(0.46, 0.92, 0.54)
 	var countdown_txt: String = Loc.t("radio.countdown_final") if (not GameState.endless_mode and days_left <= 0) \
 		else (Loc.t("radio.countdown_endless") if GameState.endless_mode else Loc.t("radio.countdown_days", [days_left]))
-	var head := _label(banner, Rect2(16.0, 4.0, 1108.0, 18.0),
+	var head := _label(banner, Rect2(16.0, 4.0, 1228.0, 18.0),
 		"● 142.8 MHz  ·  %s  ·  %s" % [Loc.t(String(disp.get("sender_key", "radio.sender.watch"))), countdown_txt],
 		11, freq_col)
 	head.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 
-	var body := _label(banner, Rect2(16.0, 24.0, 1108.0, 26.0),
+	var body := _label(banner, Rect2(16.0, 24.0, 1228.0, 28.0),
 		Loc.t(String(disp.get("msg_key", "radio.day.1"))), 13, BONE)
 	body.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	body.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
