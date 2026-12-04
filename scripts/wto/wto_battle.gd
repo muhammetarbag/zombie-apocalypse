@@ -96,6 +96,7 @@ var _grenade_cd: float = 0.0
 var _molotov_cd: float = 0.0
 var _flame_pool_cd: float = 0.0
 var _dax_repair_timer: float = 6.5
+var _shield_pop_cd: float = 0.0
 
 const COMBO_WINDOW := 4.8
 var _hs_combo: int = 0
@@ -185,6 +186,7 @@ func _process(delta: float) -> void:
 	_grenade_cd = maxf(0.0, _grenade_cd - delta)
 	_molotov_cd = maxf(0.0, _molotov_cd - delta)
 	_flame_pool_cd = maxf(0.0, _flame_pool_cd - delta)
+	_shield_pop_cd = maxf(0.0, _shield_pop_cd - delta)
 	if _hs_combo_timer > 0.0:
 		_hs_combo_timer = maxf(0.0, _hs_combo_timer - delta)
 		if _hs_combo_timer <= 0.0:
@@ -303,7 +305,15 @@ func start_night(day_number: int) -> void:
 			sizes.append(maxi(1, int(entry)))
 	if sizes.is_empty():
 		sizes = GameData.get_wave_sizes(int(config.get("total_count", 24)))
+	var dilemma_mods: Dictionary = GameState.consume_next_night_modifiers() if GameState.has_method("consume_next_night_modifiers") else {}
+	var d_horde_mult: float = clampf(float(dilemma_mods.get("horde_mult", 1.0)), 0.70, 1.50)
+	if not is_equal_approx(d_horde_mult, 1.0):
+		for si in sizes.size():
+			sizes[si] = maxi(3, int(round(float(sizes[si]) * d_horde_mult)))
 	_wave_sizes = sizes
+	var bonus_crates: int = maxi(0, int(dilemma_mods.get("crates", 0)))
+	for _bc in bonus_crates:
+		spawn_supply_crate()
 	_boss_wave = int(config.get("boss_wave", 0))
 	_boss_type = String(config.get("boss_type", "boss"))
 	if _boss_type.is_empty():
@@ -312,7 +322,7 @@ func start_night(day_number: int) -> void:
 	var raw_ev: Variant = config.get("night_event", {})
 	_night_event = (raw_ev as Dictionary).duplicate(true) if raw_ev is Dictionary else {}
 	_event_speed_mult = float(_night_event.get("speed_mult", 1.0))
-	_event_scrap_mult = float(_night_event.get("scrap_mult", 1.0))
+	_event_scrap_mult = float(_night_event.get("scrap_mult", 1.0)) * clampf(float(dilemma_mods.get("scrap_mult", 1.0)), 0.75, 1.50)
 	if _fog_layer != null and is_instance_valid(_fog_layer):
 		var fog_rect: ColorRect = _fog_layer.get_node_or_null("IsoFog") as ColorRect
 		if fog_rect != null and fog_rect.material is ShaderMaterial:
@@ -1188,9 +1198,37 @@ func _spawn_zombie(zombie_type: String) -> void:
 	zombie.attacked.connect(_on_zombie_attacked)
 	zombie.spit_fired.connect(_on_zombie_spit)
 	zombie.exploded.connect(_on_zombie_exploded)
+	zombie.howled.connect(_on_zombie_howled)
+	zombie.shield_deflected.connect(_on_shield_deflected)
 	_zombies.append(zombie)
 	_wave_alive += 1
 	_request_intel(zombie_type)
+
+
+func _on_zombie_howled(howler: WtoZombie, world_pos: Vector2, radius: float, speed_mult: float, duration: float) -> void:
+	if not _running:
+		return
+	_play_sfx("brute_roar")
+	_shake(0.16)
+	var buffed: int = 0
+	for z in _zombies:
+		if z == null or not is_instance_valid(z) or not z.is_alive or z == howler:
+			continue
+		if z.position.distance_to(world_pos) <= radius:
+			z.apply_haste(speed_mult, duration)
+			buffed += 1
+	if _vfx != null and is_instance_valid(_vfx) and howler != null and is_instance_valid(howler):
+		_vfx.spawn_floating_text(howler.get_head_pos() + Vector2(0.0, -24.0),
+			Loc.t("zombie.howl_pop"), Color(1.0, 0.42, 0.16))
+
+
+func _on_shield_deflected(hit_pos: Vector2) -> void:
+	if _shield_pop_cd > 0.0:
+		return
+	_shield_pop_cd = 0.55
+	if _vfx != null and is_instance_valid(_vfx):
+		_vfx.spawn_floating_text(hit_pos + Vector2(0.0, -28.0),
+			Loc.t("zombie.shield_pop"), Color(0.82, 0.88, 0.96))
 
 
 func _spawn_boss() -> void:

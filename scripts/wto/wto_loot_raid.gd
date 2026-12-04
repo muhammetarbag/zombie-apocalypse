@@ -88,6 +88,10 @@ var _containers: Array[LootContainer] = []
 var _zombies: Array[WtoZombie] = []
 var _rockets: Array[Node2D] = []
 var _flames: Array[Node2D] = []
+var _throwables: Array[Node2D] = []
+var _fire_pools: Array[Node2D] = []
+var _grenade_cd: float = 0.0
+var _molotov_cd: float = 0.0
 
 
 func start_raid(zone_id: String = "market") -> void:
@@ -120,6 +124,8 @@ func start_raid(zone_id: String = "market") -> void:
 	_haul_blueprint = ""
 	_haul_rescued = ""
 	_rescue_target_id = ""
+	_grenade_cd = 0.0
+	_molotov_cd = 0.0
 	_containers_opened = 0
 	_zombies_killed = 0
 	_finished = false
@@ -325,6 +331,8 @@ func _process(delta: float) -> void:
 	_trauma = maxf(0.0, _trauma - dt * 1.9)
 	_damage_flash = maxf(0.0, _damage_flash - dt * 2.6)
 	_invuln_timer = maxf(0.0, _invuln_timer - dt)
+	_grenade_cd = maxf(0.0, _grenade_cd - dt)
+	_molotov_cd = maxf(0.0, _molotov_cd - dt)
 	_update_camera_shake()
 
 	if not _running or _paused or _finished:
@@ -358,6 +366,12 @@ func _unhandled_input(event: InputEvent) -> void:
 				get_viewport().set_input_as_handled()
 				if _player != null:
 					_player.swap_weapon()
+			KEY_G:
+				get_viewport().set_input_as_handled()
+				try_throw("grenade")
+			KEY_F:
+				get_viewport().set_input_as_handled()
+				try_throw("molotov")
 			KEY_1, KEY_KP_1:
 				get_viewport().set_input_as_handled()
 				if _player != null:
@@ -626,6 +640,108 @@ func _update_projectiles(dt: float) -> void:
 		flame.call("tick_flame", dt, _zombies, empty_crates, hit_cb)
 		if not is_instance_valid(flame) or not bool(flame.get("is_active")):
 			_flames.erase(flame)
+
+	for th in _throwables.duplicate():
+		if th == null or not is_instance_valid(th) or not bool(th.get("is_active")):
+			_throwables.erase(th)
+			continue
+		th.call("tick_thrown", dt)
+		if not is_instance_valid(th) or not bool(th.get("is_active")):
+			_throwables.erase(th)
+
+	var empty_barrels: Array = []
+	var pool_cb := Callable(self, "_on_fire_pool_damage")
+	for pool in _fire_pools.duplicate():
+		if pool == null or not is_instance_valid(pool) or not bool(pool.get("is_active")):
+			_fire_pools.erase(pool)
+			continue
+		pool.call("tick_pool", dt, _zombies, empty_barrels, pool_cb)
+		if not is_instance_valid(pool) or not bool(pool.get("is_active")):
+			_fire_pools.erase(pool)
+
+
+func try_throw(kind: String) -> bool:
+	if not _running or _paused or _finished:
+		return false
+	if not GameData.THROWABLES.has(kind):
+		return false
+	var cd_left: float = _grenade_cd if kind == "grenade" else _molotov_cd
+	if cd_left > 0.0:
+		return false
+	if GameState.get_throwable_count(kind) <= 0:
+		_play_sfx("dry_fire")
+		return false
+	if not GameState.consume_throwable(kind):
+		return false
+
+	var info: Dictionary = GameData.THROWABLES[kind]
+	var cd: float = float(info.get("cooldown", 3.5))
+	if kind == "grenade":
+		_grenade_cd = cd
+	else:
+		_molotov_cd = cd
+
+	var origin: Vector2 = _player.get_muzzle_pos() if (_player != null and is_instance_valid(_player)) else _extract_pos
+	var target: Vector2 = Vector2(
+		clampf(_aim_pos.x, _bounds.position.x, _bounds.end.x),
+		clampf(_aim_pos.y, _bounds.position.y, _bounds.end.y)
+	)
+	var radius: float = float(info.get("radius", info.get("pool_radius", 130.0)))
+	var proj := WtoBattleExtras.ThrownProjectile.new()
+	proj.name = "RaidThrown_%s_%d" % [kind, _throwables.size()]
+	var parent_n: Node = _vfx_layer if (_vfx_layer != null and is_instance_valid(_vfx_layer)) else self
+	parent_n.add_child(proj)
+	proj.setup(origin, target, kind, radius)
+	proj.detonated.connect(_on_throwable_detonated)
+	_throwables.append(proj)
+	_play_sfx("melee")
+	return true
+
+
+func _on_throwable_detonated(proj: Node2D, pos: Vector2, kind: String) -> void:
+	_throwables.erase(proj)
+	var info: Dictionary = GameData.THROWABLES.get(kind, {})
+	if kind == "molotov":
+		_play_sfx("flamethrower")
+		_shake(0.18)
+		var pool_r: float = float(info.get("pool_radius", 116.0))
+		var pool_dur: float = float(info.get("pool_duration", 6.0))
+		var pool_dps: float = float(info.get("pool_dps", 44.0))
+		var burn_dps: float = float(info.get("burn_dps", 22.0))
+		var burn_dur: float = float(info.get("burn_duration", 3.2))
+		var slow_m: float = float(info.get("slow_mult", 0.78))
+		var impact_dmg: float = float(info.get("impact_damage", 32.0))
+		if _world != null and is_instance_valid(_world):
+			var pool := WtoBattleExtras.FirePool.new()
+			pool.name = "RaidFirePool_%d" % _fire_pools.size()
+			_world.add_child(pool)
+			pool.setup(pos, pool_r, pool_dur, pool_dps, burn_dps, burn_dur, slow_m)
+			_fire_pools.append(pool)
+		for z in _zombies.duplicate():
+			if z == null or not is_instance_valid(z) or not z.is_alive:
+				continue
+			if pos.distance_to(z.position) <= pool_r + float(z.hit_radius):
+				z.alert_to_raid()
+				z.take_damage(impact_dmg, false, 14.0, false, 0.5)
+				z.apply_burn(burn_dps, burn_dur)
+				if _vfx != null and is_instance_valid(_vfx):
+					_vfx.spawn_damage_number(z.get_body_pos(), int(round(impact_dmg)), false, false)
+	else:
+		var dmg: float = float(info.get("damage", 185.0)) * float(_mods.get("damage_mult", 1.0))
+		var radius: float = float(info.get("radius", 170.0))
+		_play_sfx("rpg_boom")
+		_apply_splash(pos, radius, dmg)
+		# Explosion alerts nearby zombies
+		for z in _zombies:
+			if z != null and is_instance_valid(z) and z.is_alive:
+				if z.position.distance_to(pos) <= 520.0:
+					z.alert_to_raid()
+
+
+func _on_fire_pool_damage(pos: Vector2, dmg: float) -> void:
+	GameState.record_combat_stat(dmg)
+	if _vfx != null and is_instance_valid(_vfx):
+		_vfx.spawn_damage_number(pos, int(round(dmg)), false, false)
 
 
 func _update_laser() -> void:
@@ -1071,6 +1187,14 @@ func _update_visuals() -> void:
 				prompt = Loc.t("raid.hud.search_hint")
 				action_progress = 0.0
 				action_kind = "hint"
+		var objectives: Array[Dictionary] = []
+		for c in _containers:
+			if c == null or not is_instance_valid(c) or c.opened:
+				continue
+			if c.kind == "rescue":
+				objectives.append({"pos": c.position, "label": "SOS " + c.special_label, "color": Color(1.0, 0.90, 0.24, 0.96)})
+			elif c.kind == "blueprint":
+				objectives.append({"pos": c.position, "label": Loc.t("raid.tag.blueprint"), "color": Color(0.32, 0.92, 1.0, 0.96)})
 		_hud_draw.update_hud({
 			"hp": _player_hp,
 			"max_hp": PLAYER_MAX_HP,
@@ -1094,6 +1218,11 @@ func _update_visuals() -> void:
 			"mouse": get_viewport().get_mouse_position(),
 			"player_pos": _player.position,
 			"extract_pos": _extract_pos,
+			"objectives": objectives,
+			"grenade_count": GameState.get_throwable_count("grenade"),
+			"molotov_count": GameState.get_throwable_count("molotov"),
+			"grenade_cd": _grenade_cd,
+			"molotov_cd": _molotov_cd,
 			"show_crosshair": _running and not _paused and not _finished,
 			"zone_name": Loc.t(String(_zone.get("name_key", ""))),
 		})
@@ -1393,7 +1522,7 @@ class RaidHudDraw extends Node2D:
 		draw_string(font, Vector2(760.0, 76.0), String(_data.get("zone_name", "")).to_upper(),
 			HORIZONTAL_ALIGNMENT_CENTER, 400.0, 13, Color(0.78, 0.76, 0.72))
 
-		# 3) Extraction directional chevron near player when player is away from extract pad
+		# 3) Directional compass chevrons around Rex for Extract Zone + SOS + Blueprint Cache
 		var ppos: Vector2 = _data.get("player_pos", Vector2.ZERO)
 		var epos: Vector2 = _data.get("extract_pos", Vector2.ZERO)
 		if ppos.distance_to(epos) > 130.0 and (int(_data.get("opened", 0)) > 0 or urgent):
@@ -1404,6 +1533,23 @@ class RaidHudDraw extends Node2D:
 			draw_colored_polygon(tri, Color(0.38, 0.96, 0.50, 0.92))
 			draw_string(font, tip + Vector2(-42.0, -14.0), Loc.t("raid.hud.extract_zone"),
 				HORIZONTAL_ALIGNMENT_CENTER, 84.0, 11, Color(0.48, 0.98, 0.56))
+		var objs: Variant = _data.get("objectives", [])
+		if objs is Array:
+			for obj_entry in (objs as Array):
+				if not (obj_entry is Dictionary):
+					continue
+				var od: Dictionary = obj_entry as Dictionary
+				var opos: Vector2 = od.get("pos", Vector2.ZERO)
+				if ppos.distance_to(opos) <= 135.0:
+					continue
+				var odir: Vector2 = (opos - ppos).normalized()
+				var otip: Vector2 = ppos + Vector2(0.0, -64.0) + odir * 84.0
+				var operp := Vector2(-odir.y, odir.x)
+				var ocol: Color = od.get("color", Color(1.0, 0.90, 0.24, 0.96))
+				var otri := PackedVector2Array([otip, otip - odir * 16.0 + operp * 9.0, otip - odir * 16.0 - operp * 9.0])
+				draw_colored_polygon(otri, ocol)
+				draw_string(font, otip + Vector2(-48.0, -13.0), String(od.get("label", "")),
+					HORIZONTAL_ALIGNMENT_CENTER, 96.0, 11, ocol)
 
 		# 4) Center-bottom interaction prompt + chunky horizontal progress bar!
 		var prompt: String = String(_data.get("prompt", ""))
@@ -1440,6 +1586,31 @@ class RaidHudDraw extends Node2D:
 		draw_rect(Rect2(430.0, 1034.0, 1060.0, 28.0), Color(0.04, 0.04, 0.04, 0.78))
 		draw_string(font, Vector2(430.0, 1053.0), Loc.t("raid.hud.controls"),
 			HORIZONTAL_ALIGNMENT_CENTER, 1060.0, 12, Color(0.90, 0.88, 0.82, 0.96))
+
+		# 5b) Bottom-right: Raid Tactical Gear ([G] Grenade & [F] Molotov)
+		var tb_rect := Rect2(1576.0, 954.0, 320.0, 100.0)
+		draw_rect(tb_rect, Color(0.05, 0.048, 0.046, 0.90))
+		draw_rect(tb_rect, Color(0.46, 0.36, 0.26, 0.85), false, 2.0)
+		draw_string(font, Vector2(1576.0, 976.0), Loc.t("tactical.raid_belt"),
+			HORIZONTAL_ALIGNMENT_CENTER, 320.0, 11, Color(0.98, 0.80, 0.36))
+		var g_cnt: int = int(_data.get("grenade_count", 0))
+		var m_cnt: int = int(_data.get("molotov_count", 0))
+		var g_cd: float = float(_data.get("grenade_cd", 0.0))
+		var m_cd: float = float(_data.get("molotov_cd", 0.0))
+		var g_box := Rect2(1588.0, 988.0, 144.0, 54.0)
+		var m_box := Rect2(1740.0, 988.0, 144.0, 54.0)
+		var g_ready: bool = g_cnt > 0 and g_cd <= 0.05
+		var m_ready: bool = m_cnt > 0 and m_cd <= 0.05
+		draw_rect(g_box, Color(0.18, 0.09, 0.07, 0.95) if g_ready else Color(0.09, 0.09, 0.09, 0.88))
+		draw_rect(g_box, Color(0.84, 0.26, 0.16, 0.95) if g_ready else Color(0.32, 0.30, 0.28, 0.7), false, 2.0)
+		var g_txt: String = ("[G] %.1fs" % g_cd) if g_cd > 0.05 else "[G] %s x%d" % [Loc.t("tactical.grenade.short"), g_cnt]
+		draw_string(font, Vector2(1588.0, 1020.0), g_txt, HORIZONTAL_ALIGNMENT_CENTER, 144.0, 13,
+			Color(0.98, 0.80, 0.36) if g_ready else Color(0.56, 0.54, 0.50))
+		draw_rect(m_box, Color(0.18, 0.10, 0.06, 0.95) if m_ready else Color(0.09, 0.09, 0.09, 0.88))
+		draw_rect(m_box, Color(0.90, 0.48, 0.14, 0.95) if m_ready else Color(0.32, 0.30, 0.28, 0.7), false, 2.0)
+		var m_txt: String = ("[F] %.1fs" % m_cd) if m_cd > 0.05 else "[F] %s x%d" % [Loc.t("tactical.molotov.short"), m_cnt]
+		draw_string(font, Vector2(1740.0, 1020.0), m_txt, HORIZONTAL_ALIGNMENT_CENTER, 144.0, 13,
+			Color(0.98, 0.80, 0.36) if m_ready else Color(0.56, 0.54, 0.50))
 
 		# 6) Reactive Crosshair
 		if bool(_data.get("show_crosshair", false)):

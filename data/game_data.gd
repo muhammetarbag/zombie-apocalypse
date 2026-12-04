@@ -887,6 +887,78 @@ const ZOMBIES: Dictionary = {
 		"world_attack_range": 1.25,
 		"world_explode_radius": 3.0,
 	},
+	"shielder": {
+		"id": "shielder",
+		"name": "Riot Shielder",
+		"name_key": "zombie.shielder.name",
+		"subtitle_key": "zombie.shielder.subtitle",
+		"role_key": "zombie.shielder.role",
+		"hp_label_key": "zombie.shielder.hp_label",
+		"speed_label_key": "zombie.shielder.speed_label",
+		"threat_key": "zombie.shielder.threat",
+		"tip_key": "zombie.shielder.tip",
+		"ability_key": "zombie.shielder.ability",
+		"max_hp": 155.0,
+		"speed": 26.0,
+		"attack_damage": 14.0,
+		"attack_interval": 1.35,
+		"attack_range": 30.0,
+		"scrap_reward": 24,
+		"radius": 24.0,
+		"height": 84.0,
+		"head_offset_y": -64.0,
+		"head_radius": 11.0,
+		"color": Color(0.24, 0.28, 0.30),
+		"accent_color": Color(0.92, 0.74, 0.22),
+		"explodes": false,
+		"ranged": false,
+		"armor": 0.78,
+		"has_shield": true,
+		"sprite_path": "res://assets/wto/zombie_shielder.png",
+		"world_height": 2.05,
+		"world_radius": 0.56,
+		"world_speed": 1.05,
+		"world_attack_range": 0.95,
+		"world_explode_radius": 0.0,
+	},
+	"howler": {
+		"id": "howler",
+		"name": "Horde Howler",
+		"name_key": "zombie.howler.name",
+		"subtitle_key": "zombie.howler.subtitle",
+		"role_key": "zombie.howler.role",
+		"hp_label_key": "zombie.howler.hp_label",
+		"speed_label_key": "zombie.howler.speed_label",
+		"threat_key": "zombie.howler.threat",
+		"tip_key": "zombie.howler.tip",
+		"ability_key": "zombie.howler.ability",
+		"max_hp": 92.0,
+		"speed": 34.0,
+		"attack_damage": 8.0,
+		"attack_interval": 1.5,
+		"attack_range": 26.0,
+		"scrap_reward": 26,
+		"radius": 20.0,
+		"height": 76.0,
+		"head_offset_y": -58.0,
+		"head_radius": 10.0,
+		"color": Color(0.26, 0.22, 0.24),
+		"accent_color": Color(1.0, 0.34, 0.16),
+		"explodes": false,
+		"ranged": false,
+		"is_howler": true,
+		"howl_interval": 6.5,
+		"howl_radius": 380.0,
+		"howl_speed_mult": 1.38,
+		"howl_duration": 4.5,
+		"armor": 0.0,
+		"sprite_path": "res://assets/wto/zombie_howler.png",
+		"world_height": 1.85,
+		"world_radius": 0.44,
+		"world_speed": 1.42,
+		"world_attack_range": 0.85,
+		"world_explode_radius": 0.0,
+	},
 }
 
 
@@ -1272,7 +1344,7 @@ const NIGHT_EVENTS: Dictionary = {
 		"scrap_mult": 1.15,
 		"elite_bonus": 0.06,
 		"fog_amount": 0.62,
-		"force_weights": {"runner": 0.58, "walker": 0.24, "spitter": 0.12, "bloater": 0.06},
+		"force_weights": {"runner": 0.52, "walker": 0.22, "spitter": 0.12, "howler": 0.08, "bloater": 0.06},
 	},
 	"armored_push": {
 		"id": "armored_push",
@@ -1285,7 +1357,7 @@ const NIGHT_EVENTS: Dictionary = {
 		"scrap_mult": 1.20,
 		"elite_bonus": 0.14,
 		"fog_amount": 0.64,
-		"force_weights": {"brute": 0.34, "bloater": 0.24, "walker": 0.24, "spitter": 0.18},
+		"force_weights": {"brute": 0.28, "shielder": 0.22, "bloater": 0.20, "walker": 0.16, "spitter": 0.14},
 	},
 	"dense_fog": {
 		"id": "dense_fog",
@@ -1366,15 +1438,15 @@ static func get_wave_config(day: int) -> Dictionary:
 	elif d == 2:
 		weights = {"walker": 0.64, "runner": 0.30, "spitter": 0.06}
 	elif d <= 4:
-		weights = {"walker": 0.48, "runner": 0.32, "spitter": 0.20}
+		weights = {"walker": 0.44, "runner": 0.28, "spitter": 0.16, "shielder": 0.12}
 	elif d <= 6:
-		weights = {"walker": 0.36, "runner": 0.28, "spitter": 0.18, "brute": 0.18}
+		weights = {"walker": 0.30, "runner": 0.24, "spitter": 0.14, "brute": 0.12, "shielder": 0.12, "howler": 0.08}
 	elif d <= 9:
-		weights = {"walker": 0.28, "runner": 0.25, "spitter": 0.18, "brute": 0.17, "bloater": 0.12}
+		weights = {"walker": 0.22, "runner": 0.22, "spitter": 0.14, "brute": 0.14, "bloater": 0.10, "shielder": 0.10, "howler": 0.08}
 	elif d <= 14:
-		weights = {"walker": 0.20, "runner": 0.26, "spitter": 0.18, "brute": 0.20, "bloater": 0.16}
+		weights = {"walker": 0.16, "runner": 0.22, "spitter": 0.14, "brute": 0.16, "bloater": 0.12, "shielder": 0.11, "howler": 0.09}
 	else:
-		weights = {"walker": 0.14, "runner": 0.26, "spitter": 0.18, "brute": 0.24, "bloater": 0.18}
+		weights = {"walker": 0.12, "runner": 0.22, "spitter": 0.14, "brute": 0.18, "bloater": 0.12, "shielder": 0.12, "howler": 0.10}
 
 	var elite_chance: float = 0.0 if d <= 1 else clampf(0.05 + float(d - 2) * 0.016 + float(night_event.get("elite_bonus", 0.0)), 0.0, 0.45)
 	var wave_sizes := get_wave_sizes(total_count - (1 if boss_day else 0))

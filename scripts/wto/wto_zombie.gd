@@ -12,6 +12,8 @@ signal spit_fired(origin: Vector2, target_pos: Vector2, damage: float)
 signal exploded(pos: Vector2, radius: float, damage: float, source: WtoZombie)
 signal boss_enraged(boss: WtoZombie)
 signal boss_special(boss: WtoZombie, special_kind: String)
+signal howled(howler: WtoZombie, world_pos: Vector2, radius: float, speed_mult: float, duration: float)
+signal shield_deflected(hit_pos: Vector2)
 
 const SPRITE_PATTERN := "res://assets/wto/zombie_%s.png"
 const RIG_META_PATH := "res://assets/wto/rig/rig_meta.json"
@@ -24,6 +26,8 @@ const HEIGHTS := {
 	"brute": 172.0,
 	"spitter": 134.0,
 	"bloater": 156.0,
+	"shielder": 158.0,
+	"howler": 138.0,
 	"boss": 265.0,
 	"acid_titan": 272.0,
 }
@@ -33,6 +37,8 @@ const HIT_RADII := {
 	"brute": 48.0,
 	"spitter": 34.0,
 	"bloater": 46.0,
+	"shielder": 44.0,
+	"howler": 34.0,
 	"boss": 78.0,
 	"acid_titan": 80.0,
 }
@@ -42,6 +48,8 @@ const BASE_SPEEDS := {
 	"brute": 68.0,
 	"spitter": 98.0,
 	"bloater": 76.0,
+	"shielder": 64.0,
+	"howler": 96.0,
 	"boss": 56.0,
 	"acid_titan": 54.0,
 }
@@ -184,6 +192,12 @@ var raid_alerted: bool = false
 var is_elite: bool = false
 var boss_phase: int = 1
 var _boss_special_cd: float = 9.5
+var _is_howler: bool = false
+var _has_shield: bool = false
+var _howl_cd: float = 3.8
+var _howl_pulse: float = 0.0
+var _haste_timer: float = 0.0
+var _haste_mult: float = 1.0
 var _patrol_home: Vector2 = Vector2.ZERO
 var _patrol_target: Vector2 = Vector2.ZERO
 var _patrol_wait: float = 0.0
@@ -244,6 +258,12 @@ func setup(p_type: String, p_lane_t: float, p_target_t: float, hp_scale: float =
 	_knockback_vel = Vector2.ZERO
 	boss_phase = 1
 	_boss_special_cd = 9.5
+	_is_howler = bool(stats.get("is_howler", false))
+	_has_shield = bool(stats.get("has_shield", false))
+	_howl_cd = 3.2
+	_howl_pulse = 0.0
+	_haste_timer = 0.0
+	_haste_mult = 1.0
 	_death_timer = -1.0
 	_moving = true
 	_time = 0.0
@@ -465,12 +485,18 @@ func tick_zombie(delta: float) -> void:
 
 	var target_pos: Vector2 = IsoMath.barricade_point(target_t)
 	var dist_barricade: float = IsoMath.dist_to_barricade(position)
-	var stop_dist: float = _ranged_stop_dist if _ranged else (30.0 if is_boss else 14.0)
+	var stop_dist: float = 350.0 if _is_howler else (_ranged_stop_dist if _ranged else (30.0 if is_boss else 14.0))
 
 	if _slow_timer > 0.0:
 		_slow_timer = maxf(0.0, _slow_timer - delta)
 		if _slow_timer <= 0.0:
 			_slow_mult = 1.0
+	if _haste_timer > 0.0:
+		_haste_timer = maxf(0.0, _haste_timer - delta)
+		if _haste_timer <= 0.0:
+			_haste_mult = 1.0
+	if _howl_pulse > 0.0:
+		_howl_pulse = maxf(0.0, _howl_pulse - delta * 1.45)
 
 	if dist_barricade > stop_dist:
 		_moving = true
@@ -480,7 +506,7 @@ func tick_zombie(delta: float) -> void:
 		var lateral: Vector2 = Vector2(-dir.y, dir.x)
 		var sway_fade: float = clampf((dist_barricade - stop_dist) / 210.0, 0.0, 1.0)
 		var sway_v: float = cos(_time * _sway_speed + _sway_phase) * _sway_amp * sway_fade
-		var eff_speed: float = _speed * _slow_mult
+		var eff_speed: float = _speed * _slow_mult * _haste_mult
 		position += (dir * eff_speed + lateral * sway_v * _slow_mult) * delta
 
 		var gait: Dictionary = GAIT_PROFILES.get(zombie_type, GAIT_PROFILES["walker"])
@@ -489,7 +515,15 @@ func tick_zombie(delta: float) -> void:
 		_walk_phase += delta * freq
 	else:
 		_moving = false
-		if _attack_cd <= 0.0:
+		if _is_howler:
+			_howl_cd -= delta
+			if _howl_cd <= 0.0:
+				_howl_cd = float(stats.get("howl_interval", 6.5))
+				_howl_pulse = 1.0
+				_lunge = 0.85
+				howled.emit(self, position, float(stats.get("howl_radius", 380.0)),
+					float(stats.get("howl_speed_mult", 1.38)), float(stats.get("howl_duration", 4.5)))
+		elif _attack_cd <= 0.0:
 			_attack_cd = _attack_interval
 			_lunge = 1.0
 			_attack_anim_t = 0.44
@@ -673,6 +707,11 @@ func _animate_rig(_delta: float) -> void:
 
 	if not _using_rig or _rig_root == null or not is_instance_valid(_rig_root):
 		if _fallback_sprite != null and is_instance_valid(_fallback_sprite):
+			var bob_y: float = -absf(sin(_walk_phase)) * (6.5 if _moving else 1.5)
+			var lean_rot: float = sin(_walk_phase) * (0.055 if _moving else 0.015) + _hit_react * 0.14 - _lunge * 0.10
+			var lunge_v: Vector2 = IsoMath.approach_dir() * (_lunge * 14.0)
+			_fallback_sprite.position = Vector2(0.0, -sprite_height * 0.5 + bob_y) + lunge_v
+			_fallback_sprite.rotation = lean_rot
 			_fallback_sprite.modulate = tint
 		return
 
@@ -799,6 +838,20 @@ func _draw() -> void:
 	if not is_alive:
 		return
 
+	if _howl_pulse > 0.01:
+		var h_u: float = 1.0 - _howl_pulse
+		var h_r: float = lerpf(36.0, float(stats.get("howl_radius", 380.0)), h_u)
+		draw_set_transform(Vector2(0.0, -18.0), 0.0, Vector2(1.0, 0.52))
+		draw_arc(Vector2.ZERO, h_r, 0.0, TAU, 36, Color(1.0, 0.34, 0.16, _howl_pulse * 0.78), 5.0, true)
+		draw_arc(Vector2.ZERO, h_r * 0.72, 0.0, TAU, 28, Color(1.0, 0.76, 0.24, _howl_pulse * 0.45), 2.8, true)
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+	if _haste_timer > 0.0:
+		var hpulse: float = 0.5 + 0.5 * sin(_time * 9.0)
+		draw_set_transform(Vector2(0.0, 2.0), 0.0, Vector2(1.0, 0.46))
+		draw_arc(Vector2.ZERO, hit_radius * 1.28, 0.0, TAU, 20, Color(1.0, 0.44, 0.16, 0.45 + 0.35 * hpulse), 2.4, true)
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
 	if is_elite:
 		var epulse: float = 0.55 + 0.45 * sin(_time * 6.5)
 		draw_set_transform(Vector2(0.0, 2.0), 0.0, Vector2(1.0, 0.46))
@@ -845,8 +898,11 @@ func take_damage(amount: float, is_headshot: bool = false, knockback: float = 0.
 		return
 	var applied: float = amount
 	if not is_headshot:
-		var eff_armor: float = clampf(float(stats.get("armor", 0.0)), 0.0, 0.80) * (1.0 - clampf(armor_pierce, 0.0, 1.0))
+		var raw_armor: float = clampf(float(stats.get("armor", 0.0)), 0.0, 0.80)
+		var eff_armor: float = raw_armor * (1.0 - clampf(armor_pierce, 0.0, 1.0))
 		applied *= 1.0 - eff_armor
+		if _has_shield and eff_armor >= 0.45:
+			shield_deflected.emit(get_body_pos())
 	hp = maxf(0.0, hp - applied)
 	_flash = 1.0
 	_hit_react = 1.0
@@ -903,6 +959,14 @@ func apply_slow(speed_mult: float, duration: float) -> void:
 		clamped = lerpf(clamped, 1.0, 0.45)
 	_slow_mult = minf(_slow_mult, clamped)
 	_slow_timer = maxf(_slow_timer, duration)
+
+
+func apply_haste(speed_mult: float, duration: float) -> void:
+	if not is_alive or duration <= 0.0 or speed_mult <= 1.0:
+		return
+	_haste_mult = maxf(_haste_mult, clampf(speed_mult, 1.0, 1.65))
+	_haste_timer = maxf(_haste_timer, duration)
+	queue_redraw()
 
 
 func _die(was_headshot: bool) -> void:

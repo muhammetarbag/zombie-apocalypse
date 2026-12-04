@@ -72,7 +72,8 @@ func _show_title() -> void:
 	var status := _status_line()
 	if not status.is_empty():
 		_subheading(column, status, 12, COLD)
-	_spacer(column, 10)
+	_build_records_strip(column)
+	_spacer(column, 8)
 
 	_build_difficulty_selector(column)
 	_spacer(column, 12)
@@ -201,13 +202,58 @@ func _start_battle() -> void:
 func _on_night_survived(kills: int, headshots: int, scrap_earned: int) -> void:
 	GameState.advance_day()
 	if GameState.campaign_won:
+		GameState.record_current_run(true)
 		_show_victory(kills, headshots, scrap_earned)
 	else:
+		if GameState.endless_mode:
+			GameState.record_current_run(false)
 		show_workshop()
 
 
 func _on_shelter_fallen() -> void:
+	GameState.record_current_run(false)
 	_show_game_over()
+
+
+func _build_records_strip(column: VBoxContainer) -> void:
+	var rec: Dictionary = GameState.load_records()
+	var best_day: int = int(rec.get("best_day", 0))
+	var best_kills: int = int(rec.get("best_kills", 0))
+	var best_combo: int = int(rec.get("best_combo", 0))
+	var victories: int = int(rec.get("total_victories", 0))
+	if best_day <= 0 and best_kills <= 0:
+		return
+	var panel := PanelContainer.new()
+	panel.name = "RecordsStrip"
+	var st := StyleBoxFlat.new()
+	st.bg_color = Color(0.055, 0.062, 0.072, 0.88)
+	st.border_color = Color(0.86, 0.66, 0.28, 0.72)
+	st.set_border_width_all(1)
+	st.set_corner_radius_all(5)
+	st.content_margin_left = 14.0
+	st.content_margin_right = 14.0
+	st.content_margin_top = 8.0
+	st.content_margin_bottom = 8.0
+	panel.add_theme_stylebox_override("panel", st)
+	column.add_child(panel)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 3)
+	panel.add_child(vbox)
+
+	var hdr := Label.new()
+	hdr.text = Loc.t("records.title").to_upper()
+	hdr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hdr.add_theme_font_size_override("font_size", 11)
+	hdr.add_theme_color_override("font_color", ACCENT)
+	vbox.add_child(hdr)
+
+	var line := Label.new()
+	line.text = Loc.t("records.summary", [best_day, best_kills, best_combo, victories])
+	line.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	line.add_theme_font_size_override("font_size", 12)
+	line.add_theme_color_override("font_color", TEXT_MAIN)
+	vbox.add_child(line)
 
 
 func _show_victory(kills: int, headshots: int, scrap_earned: int,
@@ -224,8 +270,9 @@ func _show_victory(kills: int, headshots: int, scrap_earned: int,
 	var screen := _new_screen(TITLE_BG_JPG)
 	var column := _menu_column(screen)
 	_heading(column, Loc.t("victory.title"), 46, ACCENT)
+	_subheading(column, Loc.t("victory.evac_banner"), 14, Color(0.46, 0.94, 0.52))
 	_subheading(column, Loc.t("victory.body"), 12, TEXT_DIM)
-	_spacer(column, 16)
+	_spacer(column, 12)
 
 	var lines: Array[String] = []
 	if show_last_stand:
@@ -235,7 +282,9 @@ func _show_victory(kills: int, headshots: int, scrap_earned: int,
 	lines.append(Loc.t("victory.headshots", [GameState.total_headshots]))
 	lines.append("%s %d" % [Loc.t("hud.scrap"), GameState.scrap])
 	_body(column, "\n".join(lines))
-	_spacer(column, 20)
+	_spacer(column, 8)
+	_build_records_strip(column)
+	_spacer(column, 14)
 	_menu_button(column, Loc.t("victory.endless"), _start_endless, true)
 	_menu_button(column, Loc.t("menu.settings"), _open_settings, false)
 	_menu_button(column, Loc.t("victory.main_menu"), show_title, false)

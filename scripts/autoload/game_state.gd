@@ -8,6 +8,7 @@ signal state_changed()
 signal achievement_unlocked(ach_id: String, reward_scrap: int)
 
 const DEFAULT_SAVE_PATH := "user://save_zombie_apocalypse.json"
+const RECORDS_PATH := "user://records_zombie_apocalypse.json"
 const SAVE_VERSION := 1
 const WEAPON_SLOTS := 2
 const BASE_SCRAP := 40
@@ -105,6 +106,11 @@ var total_loot_containers: int = 0
 var tutorial_camp_done: bool = false
 var tutorial_battle_done: bool = false
 var tutorial_raid_done: bool = false
+var dilemma_seen_ids: Array[String] = []
+var dilemma_resolved_day: int = 0
+var next_night_crates: int = 0
+var next_night_horde_mult: float = 1.0
+var next_night_scrap_mult: float = 1.0
 
 var _night_snapshot: Dictionary = {}
 
@@ -158,6 +164,11 @@ func reset_new_game() -> void:
 	tutorial_camp_done = false
 	tutorial_battle_done = false
 	tutorial_raid_done = false
+	dilemma_seen_ids.clear()
+	dilemma_resolved_day = 0
+	next_night_crates = 0
+	next_night_horde_mult = 1.0
+	next_night_scrap_mult = 1.0
 	for weapon_id in GameData.WEAPON_ORDER:
 		var key: String = String(weapon_id)
 		weapon_levels[key] = WEAPON_LEVEL_MIN
@@ -976,6 +987,169 @@ func start_endless() -> void:
 	state_changed.emit()
 
 
+# ------------------------------------------------------- Morning Camp Dilemmas
+
+func has_pending_dilemma() -> bool:
+	if day < 2:
+		return false
+	if dilemma_resolved_day >= day:
+		return false
+	# Trigger on even days (2, 4, 6, 8, 10, 12, 14, 16...) so camp stays punchy without feeling spammy
+	return day % 2 == 0
+
+
+func can_afford_dilemma_option(option: Dictionary) -> bool:
+	var effects: Dictionary = option.get("effects", {}) as Dictionary
+	if int(effects.get("scrap", 0)) < 0 and scrap < -int(effects.get("scrap", 0)):
+		return false
+	if int(effects.get("grenade", 0)) < 0 and get_throwable_count("grenade") < -int(effects.get("grenade", 0)):
+		return false
+	if int(effects.get("molotov", 0)) < 0 and get_throwable_count("molotov") < -int(effects.get("molotov", 0)):
+		return false
+	if int(effects.get("landmine", 0)) < 0 and get_trap_count("landmine") < -int(effects.get("landmine", 0)):
+		return false
+	if float(effects.get("ammo_pct", 0.0)) < 0.0:
+		var wid: String = get_active_weapon_id()
+		var cur_r: int = int(weapon_reserve.get(wid, 0))
+		var pack: int = maxi(12, get_ammo_pack_amount(wid))
+		var needed: int = maxi(1, int(ceil(float(pack) * (absf(float(effects.get("ammo_pct", 0.0))) / 20.0))))
+		if cur_r < needed:
+			return false
+	return true
+
+
+func apply_dilemma_option(dilemma: Dictionary, option_index: int) -> Dictionary:
+	var options: Array = dilemma.get("options", [])
+	if option_index < 0 or option_index >= options.size():
+		return {}
+	var opt: Dictionary = options[option_index]
+	var effects: Dictionary = (opt.get("effects", {}) as Dictionary).duplicate(true)
+	var d_id: String = String(dilemma.get("id", ""))
+	if not d_id.is_empty() and not dilemma_seen_ids.has(d_id):
+		dilemma_seen_ids.append(d_id)
+	dilemma_resolved_day = day
+
+	for raw_k in effects.keys():
+		var k: String = String(raw_k)
+		var v: Variant = effects[raw_k]
+		match k:
+			"scrap":
+				var amt: int = int(v)
+				if amt > 0:
+					add_scrap(amt, false)
+				elif amt < 0:
+					scrap = maxi(0, scrap + amt)
+			"ammo_pct":
+				var wid: String = get_active_weapon_id()
+				var cur_r: int = int(weapon_reserve.get(wid, 0))
+				var pack: int = maxi(12, get_ammo_pack_amount(wid))
+				var delta_ammo: int = int(round(float(pack) * (float(v) / 20.0)))
+				weapon_reserve[wid] = maxi(0, cur_r + delta_ammo)
+			"grenade":
+				var max_g: int = int((GameData.THROWABLES.get("grenade", {}) as Dictionary).get("max_owned", 5))
+				throwables_owned["grenade"] = clampi(get_throwable_count("grenade") + int(v), 0, max_g)
+			"molotov":
+				var max_m: int = int((GameData.THROWABLES.get("molotov", {}) as Dictionary).get("max_owned", 5))
+				throwables_owned["molotov"] = clampi(get_throwable_count("molotov") + int(v), 0, max_m)
+			"landmine":
+				var max_l: int = int((GameData.TRAPS.get("landmine", {}) as Dictionary).get("max_owned", 4))
+				traps_owned["landmine"] = clampi(get_trap_count("landmine") + int(v), 0, max_l)
+			"repair_hp":
+				barricade_hp = clampf(barricade_hp + float(v), maxf(25.0, barricade_max_hp * 0.15), barricade_max_hp)
+			"next_night_crates":
+				next_night_crates = clampi(next_night_crates + int(v), 0, 3)
+			"next_night_horde_mult":
+				next_night_horde_mult = clampf(next_night_horde_mult * float(v), 0.70, 1.50)
+			"next_night_scrap_mult":
+				next_night_scrap_mult = clampf(next_night_scrap_mult * float(v), 0.75, 1.50)
+			"grant_blueprint":
+				if bool(v):
+					var bp: String = pick_next_blueprint_candidate()
+					if not bp.is_empty():
+						unlock_blueprint(bp)
+					else:
+						add_scrap(50, false)
+
+	save_game()
+	state_changed.emit()
+	return {
+		"dilemma_id": d_id,
+		"option_index": option_index,
+		"effects": effects,
+		"outcome_text": CampDilemmas.localized(opt.get("outcome", {}), Loc.language),
+	}
+
+
+func consume_next_night_modifiers() -> Dictionary:
+	var out := {
+		"crates": next_night_crates,
+		"horde_mult": next_night_horde_mult,
+		"scrap_mult": next_night_scrap_mult,
+	}
+	next_night_crates = 0
+	next_night_horde_mult = 1.0
+	next_night_scrap_mult = 1.0
+	return out
+
+
+# ------------------------------------------------------- Persistent Hall of Fame
+
+func load_records(custom_path: String = "") -> Dictionary:
+	var target: String = RECORDS_PATH if custom_path.is_empty() else custom_path
+	var defaults := {
+		"version": 1,
+		"best_day": 0,
+		"best_endless_day": 0,
+		"best_kills": 0,
+		"best_headshots": 0,
+		"best_combo": 0,
+		"best_scrap": 0,
+		"total_victories": 0,
+		"total_runs": 0,
+	}
+	if not FileAccess.file_exists(target):
+		return defaults
+	var f: FileAccess = FileAccess.open(target, FileAccess.READ)
+	if f == null:
+		return defaults
+	var parsed: Variant = JSON.parse_string(f.get_as_text())
+	f.close()
+	if not (parsed is Dictionary):
+		return defaults
+	var d: Dictionary = parsed as Dictionary
+	for k in defaults.keys():
+		defaults[k] = maxi(0, int(d.get(k, defaults[k])))
+	defaults["version"] = maxi(1, int(d.get("version", 1)))
+	return defaults
+
+
+func save_records(records: Dictionary, custom_path: String = "") -> bool:
+	var target: String = RECORDS_PATH if custom_path.is_empty() else custom_path
+	var f: FileAccess = FileAccess.open(target, FileAccess.WRITE)
+	if f == null:
+		return false
+	f.store_string(JSON.stringify(records, "\t"))
+	f.close()
+	return true
+
+
+func record_current_run(victory: bool = false, custom_path: String = "") -> Dictionary:
+	var rec: Dictionary = load_records(custom_path)
+	var survived_days: int = maxi(1, day - 1) if not victory else maxi(day - 1, GameData.CAMPAIGN_DAYS)
+	rec["best_day"] = maxi(int(rec.get("best_day", 0)), survived_days)
+	if endless_mode or survived_days > GameData.CAMPAIGN_DAYS:
+		rec["best_endless_day"] = maxi(int(rec.get("best_endless_day", 0)), survived_days)
+	rec["best_kills"] = maxi(int(rec.get("best_kills", 0)), total_kills)
+	rec["best_headshots"] = maxi(int(rec.get("best_headshots", 0)), total_headshots)
+	rec["best_combo"] = maxi(int(rec.get("best_combo", 0)), best_headshot_combo)
+	rec["best_scrap"] = maxi(int(rec.get("best_scrap", 0)), total_scrap_earned)
+	rec["total_runs"] = int(rec.get("total_runs", 0)) + 1
+	if victory:
+		rec["total_victories"] = int(rec.get("total_victories", 0)) + 1
+	save_records(rec, custom_path)
+	return rec
+
+
 func take_night_snapshot() -> void:
 	_night_snapshot = {
 		"barricade_hp": barricade_hp,
@@ -1074,6 +1248,11 @@ func save_game(custom_path: String = "") -> bool:
 		"tutorial_camp_done": tutorial_camp_done,
 		"tutorial_battle_done": tutorial_battle_done,
 		"tutorial_raid_done": tutorial_raid_done,
+		"dilemma_seen_ids": dilemma_seen_ids,
+		"dilemma_resolved_day": dilemma_resolved_day,
+		"next_night_crates": next_night_crates,
+		"next_night_horde_mult": next_night_horde_mult,
+		"next_night_scrap_mult": next_night_scrap_mult,
 	}
 	file.store_string(JSON.stringify(payload, "\t"))
 	file.close()
@@ -1156,6 +1335,11 @@ func load_game(custom_path: String = "") -> bool:
 	tutorial_camp_done = bool(data.get("tutorial_camp_done", false))
 	tutorial_battle_done = bool(data.get("tutorial_battle_done", false))
 	tutorial_raid_done = bool(data.get("tutorial_raid_done", false))
+	dilemma_seen_ids = _to_string_array(data.get("dilemma_seen_ids", []))
+	dilemma_resolved_day = maxi(0, int(data.get("dilemma_resolved_day", 0)))
+	next_night_crates = clampi(int(data.get("next_night_crates", 0)), 0, 3)
+	next_night_horde_mult = clampf(float(data.get("next_night_horde_mult", 1.0)), 0.70, 1.50)
+	next_night_scrap_mult = clampf(float(data.get("next_night_scrap_mult", 1.0)), 0.75, 1.50)
 
 	barricade_tier = clampi(int(data.get("barricade_tier", 0)), 0, _max_tier_index())
 	barricade_max_hp = get_barricade_max_hp()

@@ -1857,4 +1857,101 @@ func _verify_wto_p2() -> void:
 			hub_r.queue_free()
 			await process_frame
 
+		# 16. Paket 4: Shielder & Howler Zombies, Camp Dilemmas, Raid Throwables + Compass & Persistent Records
+		_check(GameData.ZOMBIES.has("shielder") and GameData.ZOMBIES.has("howler"),
+			"wto-p8: shielder and howler zombies registered in GameData")
+		_check(FileAccess.file_exists("res://assets/wto/zombie_shielder.png")
+			and FileAccess.file_exists("res://assets/wto/zombie_howler.png"),
+			"wto-p8: custom comic-ink PNG sprites exist for shielder and howler")
+		var w6_p8: Dictionary = GameData.get_wave_config(6)
+		var ww6: Dictionary = w6_p8.get("weights", {}) as Dictionary
+		_check(float(ww6.get("shielder", 0.0)) > 0.0 and float(ww6.get("howler", 0.0)) > 0.0,
+			"wto-p8: Day 6 standard wave config spawns both shielder and howler")
+
+		# Shielder frontal block vs headshot/armor_pierce + Howler haste buff
+		var zs := WtoZombie.new()
+		var zh := WtoZombie.new()
+		root.add_child(zs)
+		root.add_child(zh)
+		zs.setup("shielder", 0.5, 0.5, 1.0)
+		zh.setup("howler", 0.5, 0.5, 1.0)
+		var shield_hp0: float = zs.hp
+		zs.take_damage(100.0, false, 0.0, false, 0.0)
+		var body_dmg_taken: float = shield_hp0 - zs.hp
+		var shield_hp1: float = zs.hp
+		zs.take_damage(100.0, true, 0.0, false, 0.0)
+		var head_dmg_taken: float = shield_hp1 - zs.hp
+		_check(body_dmg_taken < 30.0 and head_dmg_taken > 90.0,
+			"wto-p8: shielder deflects ~78%% body damage but takes full headshot damage")
+		zs.apply_haste(1.38, 4.5)
+		_check(float(zs.get("_haste_mult")) >= 1.35 and float(zs.get("_haste_timer")) > 4.0,
+			"wto-p8: howler haste buff boosts zombie movement speed")
+		root.remove_child(zs)
+		root.remove_child(zh)
+		zs.queue_free()
+		zh.queue_free()
+		await process_frame
+
+		# Morning Camp Dilemmas + CampDilemmaOverlay
+		_check(CampDilemmas.DILEMMAS.size() >= 10, "wto-p8: 10 TR/EN morning camp dilemmas loaded")
+		gs.call("reset_new_game")
+		gs.set("day", 2)
+		gs.set("tutorial_camp_done", true)
+		_check(bool(gs.call("has_pending_dilemma")), "wto-p8: Day 2 triggers morning camp dilemma")
+		var dcard: Dictionary = CampDilemmas.get_dilemma_for_day(2, gs.get("dilemma_seen_ids") as Array)
+		_check(not dcard.is_empty(), "wto-p8: get_dilemma_for_day returns valid card")
+		var scrap_pre_d: int = int(gs.get("scrap"))
+		var dres: Dictionary = gs.call("apply_dilemma_option", dcard, 0) as Dictionary
+		_check(not dres.is_empty() and not bool(gs.call("has_pending_dilemma")),
+			"wto-p8: resolving dilemma marks day resolved and prevents re-trigger")
+		var nmods: Dictionary = gs.call("consume_next_night_modifiers") as Dictionary
+		_check(nmods.has("horde_mult") and nmods.has("crates") and nmods.has("scrap_mult"),
+			"wto-p8: consume_next_night_modifiers returns structured battle modifiers")
+		# Verify ammo cost guard caught by independent Copilot audit
+		var w_act: String = String(gs.call("get_active_weapon_id"))
+		var w_res_dict: Dictionary = gs.get("weapon_reserve") as Dictionary
+		w_res_dict[w_act] = 0
+		_check(not bool(gs.call("can_afford_dilemma_option", {"effects": {"ammo_pct": -18.0, "scrap": 35}})),
+			"wto-p8: dilemma option with negative ammo_pct is blocked when reserve is insufficient")
+
+		# Raid throwables (G/F) + objective compass arrows
+		if raid_p7_s != null:
+			gs.call("reset_new_game")
+			gs.set("tutorial_raid_done", true)
+			var rp8: Node2D = raid_p7_s.new() as Node2D
+			root.add_child(rp8)
+			rp8.call("start_raid", "market")
+			_check(bool(rp8.call("try_throw", "grenade")), "wto-p8: raid supports [G] frag grenade throw")
+			_check(bool(rp8.call("try_throw", "molotov")), "wto-p8: raid supports [F] molotov throw")
+			for _f8 in 20:
+				rp8.call("_update_projectiles", 0.06)
+			_check((rp8.get("_fire_pools") as Array).size() >= 1,
+				"wto-p8: raid molotov creates ground FirePool")
+			rp8.call("_update_visuals")
+			var hud_r8: Dictionary = (rp8.get("_hud_draw") as Node2D).get("_data") as Dictionary
+			_check((hud_r8.get("objectives", []) as Array).size() >= 1,
+				"wto-p8: raid HUD receives SOS/Blueprint objective compass targets")
+			root.remove_child(rp8)
+			rp8.queue_free()
+			await process_frame
+
+		# Persistent Hall of Fame Records survive reset_new_game()
+		var tmp_rec_path := "user://test_records_p8.json"
+		if FileAccess.file_exists(tmp_rec_path):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_rec_path))
+		gs.call("reset_new_game")
+		gs.set("day", 16)
+		gs.set("total_kills", 321)
+		gs.set("best_headshot_combo", 14)
+		var rec_saved: Dictionary = gs.call("record_current_run", true, tmp_rec_path) as Dictionary
+		gs.call("reset_new_game")
+		var rec_loaded: Dictionary = gs.call("load_records", tmp_rec_path) as Dictionary
+		_check(int(rec_loaded.get("best_day", 0)) >= 15
+			and int(rec_loaded.get("best_kills", 0)) == 321
+			and int(rec_loaded.get("best_combo", 0)) == 14
+			and int(rec_loaded.get("total_victories", 0)) == 1,
+			"wto-p8: persistent Hall of Fame records survive reset_new_game()")
+		if FileAccess.file_exists(tmp_rec_path):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_rec_path))
+
 		gs.call("reset_new_game")

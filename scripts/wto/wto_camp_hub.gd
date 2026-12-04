@@ -157,6 +157,27 @@ func _ready() -> void:
 	set_process(true)
 	if not GameState.tutorial_camp_done:
 		call_deferred("open_camp_tutorial", false)
+	elif GameState.has_pending_dilemma():
+		call_deferred("open_morning_dilemma")
+
+
+func open_morning_dilemma() -> void:
+	if _overlay_host == null or not is_instance_valid(_overlay_host):
+		return
+	if _overlay_host.find_child("CampDilemmaOverlay", true, false) != null:
+		return
+	var card_data: Dictionary = CampDilemmas.get_dilemma_for_day(GameState.day, GameState.dilemma_seen_ids)
+	if card_data.is_empty():
+		return
+	var ov := CampDilemmaOverlay.new()
+	ov.name = "CampDilemmaOverlay"
+	_overlay_host.add_child(ov)
+	ov.setup(card_data)
+	ov.resolved.connect(func(_res: Dictionary) -> void:
+		if is_instance_valid(ov):
+			ov.queue_free()
+		_rebuild()
+	)
 
 
 func _exit_tree() -> void:
@@ -1387,7 +1408,7 @@ func _build_upgrade_panel() -> void:
 		var center: Vector2 = entry.get("center", Vector2.ZERO)
 		var level: int = int(entry.get("level", 0))
 		var max_level: int = int(entry.get("max", 1))
-		var pill := _label(canvas, Rect2(center.x + 12.0, center.y - 50.0, 44.0, 18.0),
+		var pill := _label(canvas, Rect2(center.x + 12.0, center.y - 58.0, 44.0, 18.0),
 			"%d/%d" % [level, max_level], 9, GOLD if level > 0 else BONE_DIM)
 		pill.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		pill.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
