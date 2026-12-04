@@ -1396,9 +1396,12 @@ func set_combat_modifiers(mods: Dictionary) -> void:
 func _ai_range() -> float:
 	if role == "turret":
 		return 680.0 + _turret_range_bonus
+	var weapon_max: float = float(stats.get("max_range", 0.0))
+	if weapon_max > 0.0:
+		return weapon_max
 	if role == "ally":
-		return 640.0
-	return 760.0
+		return 1350.0
+	return 1650.0
 
 
 func _read_player_weapon_id() -> String:

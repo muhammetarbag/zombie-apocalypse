@@ -1642,4 +1642,32 @@ func _verify_wto_p2() -> void:
 			hub_ev.queue_free()
 			await process_frame
 
+		# Auto-Aim & Ally range regression: reaches distant Spitters across 1920x1080 arena,
+		# while respecting Flamethrower max_range (450px)
+		gs.call("reset_new_game")
+		gs.set("day", 12)
+		gs.set("scrap", 2000)
+		gs.call("buy_weapon", "flamethrower")
+		if true:
+			var sp_test := WtoSurvivor.new()
+			root.add_child(sp_test)
+			sp_test.call("setup_player")
+			_check(float(sp_test.call("_ai_range")) >= 1500.0,
+				"wto-fix: player Auto-Aim range reaches distant Spitters across 1920x1080 street")
+			gs.call("equip_weapon", 0, "flamethrower")
+			gs.set("active_slot", 0)
+			sp_test.call("refresh_weapon")
+			_check(is_equal_approx(float(sp_test.call("_ai_range")), 450.0),
+				"wto-fix: player Auto-Aim respects flamethrower 450px max_range")
+			var ally_test := WtoSurvivor.new()
+			root.add_child(ally_test)
+			ally_test.call("setup_ally", 0, "Dax", "smg")
+			_check(float(ally_test.call("_ai_range")) >= 1250.0,
+				"wto-fix: ally AI range reaches distant Spitters across 1920x1080 street")
+			root.remove_child(sp_test)
+			root.remove_child(ally_test)
+			sp_test.queue_free()
+			ally_test.queue_free()
+			await process_frame
+
 		gs.call("reset_new_game")
