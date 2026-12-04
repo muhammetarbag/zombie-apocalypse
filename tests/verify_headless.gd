@@ -1597,4 +1597,49 @@ func _verify_wto_p2() -> void:
 			raid_t.queue_free()
 			await process_frame
 
+		# 13. Survival Balance: Steep HP curve, Night Events, Elites, Auto-Aim Rebalance
+		var w1: Dictionary = GameData.get_wave_config(1)
+		var w4: Dictionary = GameData.get_wave_config(4)
+		var w10: Dictionary = GameData.get_wave_config(10)
+		var w15: Dictionary = GameData.get_wave_config(15)
+		_check(int(w1.get("total_count", 0)) >= 30 and float(w1.get("spawn_interval", 9.0)) <= 0.85,
+			"wto-bal: Night 1 horde tightened (>=30 zombies, <=0.85s interval)")
+		_check(float(w10.get("hp_scale", 0.0)) >= 2.8 and float(w15.get("hp_scale", 0.0)) >= 4.9,
+			"wto-bal: steep zombie HP curve scales to >=2.8x Day 10 and >=4.9x Day 15")
+		var ev4: Dictionary = w4.get("night_event", {}) as Dictionary
+		_check(String(ev4.get("id", "")) == "blood_moon", "wto-bal: Day 4 triggers Blood Moon night event")
+		_check(String((GameData.get_night_event(5) as Dictionary).get("id", "")) == "runner_rush",
+			"wto-bal: Day 5 triggers Runner Stampede night event")
+		_check(String((GameData.get_night_event(7) as Dictionary).get("id", "")) == "armored_push",
+			"wto-bal: Day 7 triggers Armored Push night event")
+		_check(String((GameData.get_night_event(8) as Dictionary).get("id", "")) == "dense_fog",
+			"wto-bal: Day 8 triggers Dense Fog night event")
+
+		# Elite zombie boost check
+		var ez := WtoZombie.new()
+		root.add_child(ez)
+		ez.setup("walker", 0.5, 0.5, 1.0)
+		var base_hp: float = ez.max_hp
+		var base_spd: float = float(ez.get("_speed"))
+		ez.make_elite()
+		_check(ez.is_elite and is_equal_approx(ez.max_hp, base_hp * 2.4) and float(ez.get("_speed")) > base_spd * 1.2,
+			"wto-bal: make_elite boosts HP 2.4x and speed >1.2x")
+		root.remove_child(ez)
+		ez.queue_free()
+		await process_frame
+
+		# Camp Hub Night Event Warning banner on Day 4
+		gs.call("reset_new_game")
+		gs.set("day", 4)
+		gs.set("tutorial_camp_done", true)
+		if hub_s != null:
+			var hub_ev: Control = hub_s.new() as Control
+			root.add_child(hub_ev)
+			await process_frame
+			_check(hub_ev.find_child("NightEventBanner", true, false) != null,
+				"wto-bal: Camp Hub shows crimson NightEventBanner on Blood Moon Day 4")
+			root.remove_child(hub_ev)
+			hub_ev.queue_free()
+			await process_frame
+
 		gs.call("reset_new_game")

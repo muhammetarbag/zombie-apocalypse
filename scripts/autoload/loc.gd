@@ -581,6 +581,17 @@ const STRINGS: Dictionary = {
 	"tut.raid.task2": {"en": "Approach a glowing crate and HOLD [E] to search", "tr": "Parlayan sandığa yaklaş ve [E] BASILI TUT"},
 	"tut.raid.task3": {"en": "Return to the green EXTRACT ZONE before sunset", "tr": "Gün batmadan yeşil ÇIKIŞ BÖLGESİ'ne dön"},
 	"raid.hud.searching_pct": {"en": "SEARCHING... %d%%", "tr": "ARAŞTIRILIYOR... %d%%"},
+	# Night Events & Elite Threats
+	"event.blood_moon.name": {"en": "BLOOD MOON", "tr": "KANLI AY"},
+	"event.blood_moon.desc": {"en": "+32% speed, +35% horde size, +25% scrap", "tr": "+%32 hız, +%35 sürü boyutu, +%25 hurda"},
+	"event.runner_rush.name": {"en": "RUNNER STAMPEDE", "tr": "KOŞUCU BASKINI"},
+	"event.runner_rush.desc": {"en": "Swarm of fast runners, rapid spawns, +15% scrap", "tr": "Hızlı koşucu sürüsü, sık doğuş, +%15 hurda"},
+	"event.armored_push.name": {"en": "ARMORED PUSH", "tr": "ZIRHLI DALGA"},
+	"event.armored_push.desc": {"en": "Heavy Brutes & Bloaters, +32% zombie HP, +20% scrap", "tr": "Ağır Dev ve Şişkin dalgası, +%32 zombi canı, +%20 hurda"},
+	"event.dense_fog.name": {"en": "DENSE FOG", "tr": "YOĞUN SİS"},
+	"event.dense_fog.desc": {"en": "Heavy mist, high Elite chance, +25% scrap", "tr": "Kalın sis, yüksek Elit zombi şansı, +%25 hurda"},
+	"event.warning_prefix": {"en": "TONIGHT'S EVENT", "tr": "BU GECEKİ OLAY"},
+	"zombie.elite_tag": {"en": "ELITE", "tr": "ELİT"},
 }
 
 

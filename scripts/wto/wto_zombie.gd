@@ -35,13 +35,13 @@ const HIT_RADII := {
 	"acid_titan": 80.0,
 }
 const BASE_SPEEDS := {
-	"walker": 76.0,
-	"runner": 146.0,
-	"brute": 56.0,
-	"spitter": 82.0,
-	"bloater": 62.0,
-	"boss": 46.0,
-	"acid_titan": 44.0,
+	"walker": 92.0,
+	"runner": 178.0,
+	"brute": 68.0,
+	"spitter": 98.0,
+	"bloater": 76.0,
+	"boss": 56.0,
+	"acid_titan": 54.0,
 }
 
 ## Biomechanical gait profiles per zombie archetype (radians / pixels in rig space).
@@ -179,6 +179,7 @@ var _death_timer: float = -1.0
 var _moving: bool = true
 var _time: float = 0.0
 var raid_alerted: bool = false
+var is_elite: bool = false
 var _patrol_home: Vector2 = Vector2.ZERO
 var _patrol_target: Vector2 = Vector2.ZERO
 var _patrol_wait: float = 0.0
@@ -211,6 +212,7 @@ func setup(p_type: String, p_lane_t: float, p_target_t: float, hp_scale: float =
 	max_hp = maxf(1.0, float(stats.get("max_hp", 70.0)) * maxf(0.1, hp_scale))
 	hp = max_hp
 	is_alive = true
+	is_elite = false
 	stun_timer = 0.0
 	sprite_height = float(HEIGHTS.get(zombie_type, 134.0))
 	hit_radius = float(HIT_RADII.get(zombie_type, 34.0))
@@ -501,6 +503,25 @@ func tick_zombie(delta: float) -> void:
 	queue_redraw()
 
 
+func make_elite() -> void:
+	if is_elite or is_boss:
+		return
+	is_elite = true
+	max_hp *= 2.4
+	hp = max_hp
+	_speed *= 1.24
+	_attack_damage *= 1.35
+	sprite_height *= 1.12
+	hit_radius *= 1.10
+	_rig_scale *= 1.12
+	if _rig_root != null and is_instance_valid(_rig_root):
+		var sign_x: float = -1.0 if _rig_root.scale.x < 0.0 else 1.0
+		_rig_root.scale = Vector2(sign_x * _rig_scale, _rig_scale)
+	elif _fallback_sprite != null and is_instance_valid(_fallback_sprite):
+		_fallback_sprite.scale *= 1.12
+	queue_redraw()
+
+
 func setup_raid_patrol(home_pos: Vector2) -> void:
 	position = home_pos
 	_patrol_home = home_pos
@@ -623,7 +644,7 @@ func tick_chase(delta: float, target_pos: Vector2, bounds: Rect2, aggro_range: f
 
 
 func _animate_rig(_delta: float) -> void:
-	var tint: Color = Color.WHITE
+	var tint: Color = Color(1.24, 0.80, 0.76, 1.0) if is_elite else Color.WHITE
 	if _burn_timer > 0.0:
 		var pulse: float = 0.42 + 0.18 * sin(_time * 18.0)
 		tint = tint.lerp(Color(1.42, 0.58, 0.18, 1.0), pulse)
@@ -761,6 +782,20 @@ func _draw() -> void:
 	if not is_alive:
 		return
 
+	if is_elite:
+		var epulse: float = 0.55 + 0.45 * sin(_time * 6.5)
+		draw_set_transform(Vector2(0.0, 2.0), 0.0, Vector2(1.0, 0.46))
+		draw_arc(Vector2.ZERO, hit_radius * 1.38, 0.0, TAU, 24, Color(0.98, 0.22, 0.16, 0.72 + 0.26 * epulse), 3.4, true)
+		draw_arc(Vector2.ZERO, hit_radius * 1.16, 0.0, TAU, 24, Color(0.98, 0.78, 0.24, 0.45 + 0.35 * epulse), 2.0, true)
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		var ew: float = 78.0
+		var eh: float = 8.0
+		var etop: float = -sprite_height - 16.0
+		var eratio: float = clampf(hp / maxf(1.0, max_hp), 0.0, 1.0)
+		draw_rect(Rect2(-ew * 0.5 - 2.0, etop - 2.0, ew + 4.0, eh + 4.0), Color(0.05, 0.03, 0.03, 0.92))
+		draw_rect(Rect2(-ew * 0.5, etop, ew * eratio, eh), Color(1.0, 0.32, 0.18, 1.0))
+		draw_rect(Rect2(-ew * 0.5 - 2.0, etop - 2.0, ew + 4.0, eh + 4.0), Color(0.98, 0.78, 0.28, 0.90), false, 1.4)
+
 	if hp < max_hp - 0.01:
 		var ratio: float = clampf(hp / maxf(1.0, max_hp), 0.0, 1.0)
 		var arc_r: float = hit_radius * 1.24
@@ -835,7 +870,7 @@ func _die(was_headshot: bool) -> void:
 	hp = 0.0
 	_death_timer = DEATH_DURATION
 	set_process(true)
-	var reward: int = int(stats.get("scrap_reward", 10))
+	var reward: int = int(stats.get("scrap_reward", 10)) * (2 if is_elite else 1)
 	died.emit(self, was_headshot, reward)
 	if bool(stats.get("explodes", false)):
 		var rad: float = float(stats.get("explode_radius", 160.0))

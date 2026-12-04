@@ -221,9 +221,9 @@ func _build_scene() -> void:
 
 	# Spawn Patrol Zombies scaled to current day + difficulty
 	var diff: Dictionary = GameState.get_difficulty_data()
-	var hp_mult: float = (0.78 + float(GameState.day - 1) * 0.045) * float(diff.get("hp_mult", 1.0))
-	var spd_mult: float = 0.88 * float(diff.get("speed_mult", 1.0))
-	var dmg_mult: float = float(diff.get("damage_mult", 1.0))
+	var hp_mult: float = (1.02 + float(GameState.day - 1) * 0.08) * float(diff.get("hp_mult", 1.0))
+	var spd_mult: float = 1.08 * float(diff.get("speed_mult", 1.0))
+	var dmg_mult: float = 1.15 * float(diff.get("damage_mult", 1.0))
 	var raw_zombies: Array = _zone.get("zombies", []) as Array
 	for i in raw_zombies.size():
 		var zspec: Dictionary = raw_zombies[i] as Dictionary
@@ -434,6 +434,11 @@ func _update_search_and_extract(dt: float) -> void:
 		if holding_e:
 			_search_progress = minf(1.0, _search_progress + dt / search_dur)
 			_active_container.set_search_ratio(_search_progress)
+			# Rummaging noise wakes zombies very close to the crate
+			for z in _zombies:
+				if z != null and is_instance_valid(z) and z.is_alive and not z.raid_alerted:
+					if z.position.distance_to(ppos) <= 240.0:
+						z.alert_to_raid()
 			if _search_progress >= 1.0:
 				_open_container(_active_container)
 				_active_container = null
@@ -734,7 +739,7 @@ func _on_melee_shoved(origin: Vector2, radius: float, damage: float) -> void:
 
 
 func _on_zombie_attacked(_zombie: WtoZombie, damage: float, _hit_pos: Vector2) -> void:
-	_damage_player(damage * 0.85)
+	_damage_player(damage * 1.15)
 
 
 func _on_zombie_spit(origin: Vector2, target_pos: Vector2, damage: float) -> void:

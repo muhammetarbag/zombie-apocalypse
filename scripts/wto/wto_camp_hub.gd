@@ -733,8 +733,26 @@ func _build_bottom_bar() -> void:
 	_bottom_root = _stage_control("BottomBar")
 	var wave: Dictionary = GameData.get_wave_config(GameState.day)
 	var hostiles: int = int(wave.get("total_count", 0))
-	var status := _label(_bottom_root, Rect2(560.0, 928.0, 800.0, 22.0),
-		_night_stamp_text(hostiles), 11, GOLD_DIM)
+	var night_ev: Dictionary = wave.get("night_event", {}) as Dictionary
+	var stamp_txt: String = _night_stamp_text(hostiles)
+	var stamp_col: Color = GOLD_DIM
+	if not night_ev.is_empty():
+		stamp_txt = "%s  ·  %s: %s (%s)" % [
+			stamp_txt,
+			Loc.t("event.warning_prefix"),
+			Loc.t(String(night_ev.get("name_key", ""))),
+			Loc.t(String(night_ev.get("desc_key", ""))),
+		]
+		stamp_col = CRIMSON_BRIGHT
+		var warn_bg := Panel.new()
+		warn_bg.name = "NightEventBanner"
+		warn_bg.position = Vector2(560.0, 922.0)
+		warn_bg.size = Vector2(800.0, 26.0)
+		warn_bg.add_theme_stylebox_override("panel", _style(Color(0.22, 0.04, 0.04, 0.92), CRIMSON_BRIGHT, 4, 1))
+		warn_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_bottom_root.add_child(warn_bg)
+	var status := _label(_bottom_root, Rect2(560.0, 926.0, 800.0, 22.0),
+		stamp_txt, 11, stamp_col)
 	status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var start := _button(_bottom_root, Rect2(740.0, 954.0, 440.0, 88.0),
 		_loc("camp.start", "START", "BAŞLA"), "start", _on_start_pressed, 36)

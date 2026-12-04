@@ -473,7 +473,7 @@ func get_laser_dir() -> Vector2:
 	return _aim_dir.normalized() if _aim_dir.length_squared() > 0.01 else IsoMath.fire_dir()
 
 
-func try_fire(target_pos: Vector2) -> bool:
+func try_fire(target_pos: Vector2, from_auto_ai: bool = false) -> bool:
 	_ensure_nodes()
 	if is_reloading:
 		return false
@@ -487,7 +487,8 @@ func try_fire(target_pos: Vector2) -> bool:
 			start_reload()
 		return false
 	mag = maxi(0, mag - 1)
-	var rate: float = maxf(0.05, _stat_float("fire_rate", 2.0) * _fire_rate_mult)
+	var auto_penalty: float = 0.80 if (from_auto_ai and role == "player") else 1.0
+	var rate: float = maxf(0.05, _stat_float("fire_rate", 2.0) * _fire_rate_mult * auto_penalty)
 	_fire_cooldown = 1.0 / rate
 	_aim_hold_timer = AIM_HOLD_DURATION
 	_flash_timer = 0.07
@@ -609,7 +610,11 @@ func tick_ai(delta: float, zombies: Array) -> void:
 		return
 	var body: Vector2 = _target_body(target)
 	var head: Vector2 = _target_head(target)
-	set_aim_pos(head if global_position.distance_squared_to(head) < global_position.distance_squared_to(body) else body)
+	# Auto-Aim aims at center mass (manual aiming earns headshots & combo!)
+	if role == "player":
+		set_aim_pos(body)
+	else:
+		set_aim_pos(head if global_position.distance_squared_to(head) < global_position.distance_squared_to(body) else body)
 	var aim_vec: Vector2 = aim_pos - get_muzzle_pos()
 	if aim_vec.length_squared() < 1.0:
 		return
@@ -617,9 +622,10 @@ func tick_ai(delta: float, zombies: Array) -> void:
 	if distance > _ai_range():
 		return
 	var spread_rad: float = deg_to_rad(_stat_float("spread_deg", 2.0))
-	var wobble: float = spread_rad * (1.35 - clampf(accuracy, 0.35, 1.0)) * randf_range(-1.0, 1.0)
+	var wobble_scale: float = 1.65 if role == "player" else (1.35 - clampf(accuracy, 0.35, 1.0))
+	var wobble: float = spread_rad * wobble_scale * randf_range(-1.0, 1.0)
 	var aim_point: Vector2 = get_muzzle_pos() + aim_vec.rotated(wobble)
-	try_fire(aim_point)
+	try_fire(aim_point, role == "player")
 
 
 func get_reload_progress() -> float:

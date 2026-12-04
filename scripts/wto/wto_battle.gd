@@ -97,6 +97,10 @@ var _diff_hp_mult: float = 1.0
 var _diff_speed_mult: float = 1.0
 var _diff_dmg_mult: float = 1.0
 var _diff_scrap_mult: float = 1.0
+var _event_speed_mult: float = 1.0
+var _event_scrap_mult: float = 1.0
+var _elite_chance: float = 0.0
+var _night_event: Dictionary = {}
 var _boss_music_active: bool = false
 
 var _day: int = 1
@@ -276,8 +280,19 @@ func start_night(day_number: int) -> void:
 	_boss_type = String(config.get("boss_type", "boss"))
 	if _boss_type.is_empty():
 		_boss_type = "boss"
+	_elite_chance = float(config.get("elite_chance", 0.0))
+	var raw_ev: Variant = config.get("night_event", {})
+	_night_event = (raw_ev as Dictionary).duplicate(true) if raw_ev is Dictionary else {}
+	_event_speed_mult = float(_night_event.get("speed_mult", 1.0))
+	_event_scrap_mult = float(_night_event.get("scrap_mult", 1.0))
+	if _fog_layer != null and is_instance_valid(_fog_layer):
+		var fog_rect: ColorRect = _fog_layer.get_node_or_null("IsoFog") as ColorRect
+		if fog_rect != null and fog_rect.material is ShaderMaterial:
+			(fog_rect.material as ShaderMaterial).set_shader_parameter("fog_amount",
+				float(_night_event.get("fog_amount", 0.56)))
 	if _atmosphere != null and is_instance_valid(_atmosphere):
-		_atmosphere.configure(_day)
+		var ev_tint: Color = _night_event.get("tint", Color(0.0, 0.0, 0.0, 0.0))
+		_atmosphere.configure(_day, ev_tint)
 	_spawn_turret()
 	_update_visual_extras()
 
@@ -289,7 +304,14 @@ func start_night(day_number: int) -> void:
 	get_tree().paused = false
 	_apply_mouse_mode()
 
-	_hud.show_wave_banner(Loc.t("wto.night_start", [_day]), Loc.t("wto.night_start_sub"), GOLD)
+	var banner_title: String = Loc.t("wto.night_start", [_day])
+	var banner_sub: String = Loc.t("wto.night_start_sub")
+	var banner_col: Color = GOLD
+	if not _night_event.is_empty():
+		banner_title = "%s · %s" % [banner_title, Loc.t(String(_night_event.get("name_key", "")))]
+		banner_sub = Loc.t(String(_night_event.get("desc_key", "")))
+		banner_col = CRIMSON
+	_hud.show_wave_banner(banner_title, banner_sub, banner_col)
 	_update_hud(1.0)
 	if not GameState.tutorial_battle_done:
 		_open_battle_tutorial()
@@ -1009,7 +1031,7 @@ func _open_night_summary() -> void:
 	_stop_battle_music()
 	var flawless_bonus: int = 0
 	if not _barricade_took_damage and GameState.barricade_hp >= GameState.barricade_max_hp - 0.5:
-		flawless_bonus = 25 + _day * 8
+		flawless_bonus = 18 + _day * 6
 		_scrap_earned += flawless_bonus
 		GameState.add_scrap(flawless_bonus, false)
 		GameState.flawless_nights += 1
@@ -1073,7 +1095,9 @@ func _spawn_zombie(zombie_type: String) -> void:
 	zombie.name = "Zombie_%s_%d" % [zombie_type, _zombies.size()]
 	zombie.position = IsoMath.spawn_point(lane_t)
 	_world.add_child(zombie)
-	zombie.setup(zombie_type, lane_t, target_t, _hp_scale * _diff_hp_mult, _diff_speed_mult, _diff_dmg_mult)
+	zombie.setup(zombie_type, lane_t, target_t, _hp_scale * _diff_hp_mult, _diff_speed_mult * _event_speed_mult, _diff_dmg_mult)
+	if _elite_chance > 0.0 and randf() < _elite_chance:
+		zombie.make_elite()
 	zombie.died.connect(_on_zombie_died)
 	zombie.attacked.connect(_on_zombie_attacked)
 	zombie.spit_fired.connect(_on_zombie_spit)
@@ -1210,7 +1234,7 @@ func _on_crate_broken(crate: Node2D, world_pos: Vector2, reward_kind: String) ->
 			if _vfx != null and is_instance_valid(_vfx):
 				_vfx.spawn_floating_text(world_pos, Loc.t("crate.repair", [int(round(heal))]), Color(0.48, 0.94, 0.48))
 		_:
-			var bonus_scrap: int = 30 + _day * 4
+			var bonus_scrap: int = 20 + _day * 3
 			_scrap_earned += bonus_scrap
 			GameState.add_scrap(bonus_scrap)
 			if _vfx != null and is_instance_valid(_vfx):
@@ -1744,7 +1768,7 @@ func _on_zombie_died(zombie: WtoZombie, was_headshot: bool, scrap_reward: int) -
 	_vfx.spawn_blood(body_pos, Vector2.UP, true)
 	var reward: int = 0
 	if scrap_reward > 0:
-		var total_mult: float = _mod_float("scrap_mult", 1.0) * _diff_scrap_mult * _combo_scrap_mult()
+		var total_mult: float = _mod_float("scrap_mult", 1.0) * _diff_scrap_mult * _event_scrap_mult * _combo_scrap_mult()
 		reward = int(round(float(scrap_reward) * total_mult))
 	if reward > 0:
 		_scrap_earned += reward

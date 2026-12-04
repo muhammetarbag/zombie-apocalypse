@@ -146,11 +146,12 @@ class AtmosphereOverlay extends CanvasLayer:
 		_canvas.name = "AtmosDraw"
 		add_child(_canvas)
 
-	func configure(day_num: int) -> void:
+	func configure(day_num: int, event_tint: Color = Color(0.0, 0.0, 0.0, 0.0)) -> void:
 		_day = maxi(1, day_num)
 		_lightning_cd = randf_range(7.0, 14.0)
 		if _canvas != null:
 			_canvas.set_rain_intensity(clampf(0.28 + float(_day - 1) * 0.12, 0.28, 1.0))
+			_canvas.set_event_tint(event_tint)
 
 	func set_combat_mood(boss_alive: bool, hp_ratio: float) -> void:
 		_boss_active = boss_alive
@@ -177,6 +178,11 @@ class _AtmosDraw extends Node2D:
 	var _low_hp: float = 1.0
 	var _flash: float = 0.0
 	var _time: float = 0.0
+	var _event_tint: Color = Color(0.0, 0.0, 0.0, 0.0)
+
+	func set_event_tint(col: Color) -> void:
+		_event_tint = col
+		queue_redraw()
 
 	func set_rain_intensity(intensity: float) -> void:
 		_intensity = clampf(intensity, 0.0, 1.0)
@@ -222,6 +228,10 @@ class _AtmosDraw extends Node2D:
 			var u: float = clampf(float(sp["t"]) / float(sp["dur"]), 0.0, 1.0)
 			var r: float = 3.0 + u * 10.0
 			draw_arc(Vector2(sp["pos"]), r, 0.0, TAU, 10, Color(0.78, 0.86, 0.96, (1.0 - u) * 0.24), 1.2, true)
+
+		# Event atmospheric wash (e.g. Blood Moon crimson sky / Dense Fog mist)
+		if _event_tint.a > 0.01:
+			draw_rect(Rect2(0.0, 0.0, 1920.0, 1080.0), _event_tint)
 
 		# Lightning sky flash
 		if _flash > 0.01:

@@ -200,7 +200,7 @@ const WEAPONS: Dictionary = {
 		"knockback": 10.0,
 		"world_knockback": 0.35,
 		"world_blast_radius": 0.0,
-		"start_reserve": 120,
+		"start_reserve": 144,
 		"ammo_pack_amount": 36,
 		"ammo_cost": 10,
 		"unlock_cost": 0,
@@ -231,7 +231,7 @@ const WEAPONS: Dictionary = {
 		"knockback": 28.0,
 		"world_knockback": 1.60,
 		"world_blast_radius": 0.0,
-		"start_reserve": 48,
+		"start_reserve": 32,
 		"ammo_pack_amount": 16,
 		"ammo_cost": 18,
 		"unlock_cost": 75,
@@ -262,7 +262,7 @@ const WEAPONS: Dictionary = {
 		"knockback": 6.0,
 		"world_knockback": 0.22,
 		"world_blast_radius": 0.0,
-		"start_reserve": 224,
+		"start_reserve": 160,
 		"ammo_pack_amount": 64,
 		"ammo_cost": 20,
 		"unlock_cost": 110,
@@ -293,7 +293,7 @@ const WEAPONS: Dictionary = {
 		"knockback": 22.0,
 		"world_knockback": 1.10,
 		"world_blast_radius": 0.0,
-		"start_reserve": 64,
+		"start_reserve": 44,
 		"ammo_pack_amount": 20,
 		"ammo_cost": 24,
 		"unlock_cost": 165,
@@ -324,7 +324,7 @@ const WEAPONS: Dictionary = {
 		"knockback": 12.0,
 		"world_knockback": 0.45,
 		"world_blast_radius": 0.0,
-		"start_reserve": 210,
+		"start_reserve": 135,
 		"ammo_pack_amount": 60,
 		"ammo_cost": 28,
 		"unlock_cost": 240,
@@ -355,7 +355,7 @@ const WEAPONS: Dictionary = {
 		"knockback": 32.0,
 		"world_knockback": 1.80,
 		"world_blast_radius": 0.0,
-		"start_reserve": 30,
+		"start_reserve": 20,
 		"ammo_pack_amount": 10,
 		"ammo_cost": 32,
 		"unlock_cost": 290,
@@ -389,7 +389,7 @@ const WEAPONS: Dictionary = {
 		"burn_dps": 24.0,
 		"burn_duration": 3.4,
 		"max_range": 450.0,
-		"start_reserve": 240,
+		"start_reserve": 150,
 		"ammo_pack_amount": 90,
 		"ammo_cost": 34,
 		"unlock_cost": 310,
@@ -420,7 +420,7 @@ const WEAPONS: Dictionary = {
 		"knockback": 45.0,
 		"world_knockback": 3.40,
 		"world_blast_radius": 3.2,
-		"start_reserve": 4,
+		"start_reserve": 3,
 		"ammo_pack_amount": 2,
 		"ammo_cost": 45,
 		"unlock_cost": 360,
@@ -606,12 +606,12 @@ const ZOMBIES: Dictionary = {
 	"walker": {
 		"id": "walker",
 		"name": "Walker",
-		"max_hp": 70.0,
+		"max_hp": 76.0,
 		"speed": 46.0,
-		"attack_damage": 12.0,
-		"attack_interval": 1.1,
+		"attack_damage": 16.0,
+		"attack_interval": 1.0,
 		"attack_range": 26.0,
-		"scrap_reward": 6,
+		"scrap_reward": 4,
 		"radius": 18.0,
 		"height": 68.0,
 		"head_offset_y": -52.0,
@@ -635,12 +635,12 @@ const ZOMBIES: Dictionary = {
 	"runner": {
 		"id": "runner",
 		"name": "Runner",
-		"max_hp": 45.0,
+		"max_hp": 52.0,
 		"speed": 115.0,
-		"attack_damage": 9.0,
-		"attack_interval": 0.7,
+		"attack_damage": 12.0,
+		"attack_interval": 0.65,
 		"attack_range": 24.0,
-		"scrap_reward": 8,
+		"scrap_reward": 6,
 		"radius": 15.0,
 		"height": 60.0,
 		"head_offset_y": -46.0,
@@ -664,12 +664,12 @@ const ZOMBIES: Dictionary = {
 	"brute": {
 		"id": "brute",
 		"name": "Brute",
-		"max_hp": 290.0,
+		"max_hp": 330.0,
 		"speed": 30.0,
-		"attack_damage": 28.0,
-		"attack_interval": 1.6,
+		"attack_damage": 38.0,
+		"attack_interval": 1.5,
 		"attack_range": 34.0,
-		"scrap_reward": 18,
+		"scrap_reward": 14,
 		"radius": 26.0,
 		"height": 88.0,
 		"head_offset_y": -68.0,
@@ -693,12 +693,12 @@ const ZOMBIES: Dictionary = {
 	"spitter": {
 		"id": "spitter",
 		"name": "Spitter",
-		"max_hp": 65.0,
+		"max_hp": 74.0,
 		"speed": 42.0,
-		"attack_damage": 14.0,
-		"attack_interval": 2.3,
+		"attack_damage": 19.0,
+		"attack_interval": 2.0,
 		"attack_range": 310.0,
-		"scrap_reward": 12,
+		"scrap_reward": 9,
 		"radius": 17.0,
 		"height": 66.0,
 		"head_offset_y": -50.0,
@@ -722,12 +722,12 @@ const ZOMBIES: Dictionary = {
 	"bloater": {
 		"id": "bloater",
 		"name": "Bloater",
-		"max_hp": 155.0,
+		"max_hp": 180.0,
 		"speed": 34.0,
-		"attack_damage": 22.0,
-		"attack_interval": 1.5,
+		"attack_damage": 28.0,
+		"attack_interval": 1.4,
 		"attack_range": 28.0,
-		"scrap_reward": 15,
+		"scrap_reward": 12,
 		"radius": 24.0,
 		"height": 76.0,
 		"head_offset_y": -56.0,
@@ -762,12 +762,12 @@ const ZOMBIES: Dictionary = {
 		"tip_key": "zombie.boss.tip",
 		"ability_key": "zombie.boss.ability",
 		"boss_banner_key": "wto.boss_incoming",
-		"max_hp": 480.0,
+		"max_hp": 620.0,
 		"speed": 26.0,
-		"attack_damage": 38.0,
-		"attack_interval": 2.1,
+		"attack_damage": 52.0,
+		"attack_interval": 1.9,
 		"attack_range": 40.0,
-		"scrap_reward": 90,
+		"scrap_reward": 60,
 		"radius": 34.0,
 		"height": 112.0,
 		"head_offset_y": -88.0,
@@ -802,12 +802,12 @@ const ZOMBIES: Dictionary = {
 		"tip_key": "zombie.acid_titan.tip",
 		"ability_key": "zombie.acid_titan.ability",
 		"boss_banner_key": "wto.boss_incoming",
-		"max_hp": 560.0,
+		"max_hp": 720.0,
 		"speed": 24.0,
-		"attack_damage": 26.0,
-		"attack_interval": 2.4,
+		"attack_damage": 36.0,
+		"attack_interval": 2.1,
 		"attack_range": 42.0,
-		"scrap_reward": 115,
+		"scrap_reward": 75,
 		"radius": 35.0,
 		"height": 114.0,
 		"head_offset_y": -88.0,
@@ -1189,47 +1189,137 @@ static func get_wave_sizes(total: int) -> Array[int]:
 	return sizes
 
 
+# --- Night Modifiers (escalating tactical pressure from Day 4+) ---
+const NIGHT_EVENTS: Dictionary = {
+	"blood_moon": {
+		"id": "blood_moon",
+		"name_key": "event.blood_moon.name",
+		"desc_key": "event.blood_moon.desc",
+		"count_mult": 1.35,
+		"speed_mult": 1.32,
+		"hp_mult": 1.10,
+		"interval_mult": 0.80,
+		"scrap_mult": 1.25,
+		"elite_bonus": 0.08,
+		"fog_amount": 0.68,
+		"tint": Color(0.75, 0.10, 0.08, 0.22),
+	},
+	"runner_rush": {
+		"id": "runner_rush",
+		"name_key": "event.runner_rush.name",
+		"desc_key": "event.runner_rush.desc",
+		"count_mult": 1.28,
+		"speed_mult": 1.22,
+		"hp_mult": 1.0,
+		"interval_mult": 0.76,
+		"scrap_mult": 1.15,
+		"elite_bonus": 0.06,
+		"fog_amount": 0.62,
+		"force_weights": {"runner": 0.58, "walker": 0.24, "spitter": 0.12, "bloater": 0.06},
+	},
+	"armored_push": {
+		"id": "armored_push",
+		"name_key": "event.armored_push.name",
+		"desc_key": "event.armored_push.desc",
+		"count_mult": 1.12,
+		"speed_mult": 1.04,
+		"hp_mult": 1.32,
+		"interval_mult": 0.90,
+		"scrap_mult": 1.20,
+		"elite_bonus": 0.14,
+		"fog_amount": 0.64,
+		"force_weights": {"brute": 0.34, "bloater": 0.24, "walker": 0.24, "spitter": 0.18},
+	},
+	"dense_fog": {
+		"id": "dense_fog",
+		"name_key": "event.dense_fog.name",
+		"desc_key": "event.dense_fog.desc",
+		"count_mult": 1.22,
+		"speed_mult": 1.16,
+		"hp_mult": 1.12,
+		"interval_mult": 0.84,
+		"scrap_mult": 1.25,
+		"elite_bonus": 0.18,
+		"fog_amount": 0.90,
+		"tint": Color(0.06, 0.09, 0.12, 0.30),
+	},
+}
+
+const NIGHT_EVENT_SCHEDULE: Dictionary = {
+	4: "blood_moon",
+	5: "runner_rush",
+	7: "armored_push",
+	8: "dense_fog",
+	10: "blood_moon",
+	11: "runner_rush",
+	13: "armored_push",
+	14: "dense_fog",
+}
+
+
+static func get_night_event(day: int) -> Dictionary:
+	var d := maxi(1, day)
+	if is_boss_day(d):
+		return {}
+	if NIGHT_EVENT_SCHEDULE.has(d):
+		var eid: String = String(NIGHT_EVENT_SCHEDULE[d])
+		return (NIGHT_EVENTS[eid] as Dictionary).duplicate(true)
+	if d > CAMPAIGN_DAYS:
+		var cycle: Array[String] = ["blood_moon", "runner_rush", "armored_push", "dense_fog"]
+		var pick: String = cycle[(d - CAMPAIGN_DAYS) % cycle.size()]
+		return (NIGHT_EVENTS[pick] as Dictionary).duplicate(true)
+	return {}
+
+
 static func get_wave_config(day: int) -> Dictionary:
 	var d := maxi(1, day)
 	var is_final := (d == CAMPAIGN_DAYS)
 	var is_endless := (d > CAMPAIGN_DAYS)
 	var boss_day := is_boss_day(d)
+	var night_event: Dictionary = get_night_event(d)
 
-	# Horde density: 22 zombies on night 1 growing to 66+ by night 15, then a
-	# steady escalation through the endless waves to fill the 1920x1080 diorama.
-	var total_count: int
+	# True survival horde density: 30 zombies Night 1 -> 96+ Night 15 -> steep endless escalation
+	var base_count: int
 	if is_endless:
-		total_count = 72 + (d - CAMPAIGN_DAYS) * 7
+		base_count = 104 + (d - CAMPAIGN_DAYS) * 10
 	else:
-		total_count = 22 + (d - 1) * 3 + (4 if is_final else 0)
+		base_count = 30 + int(round(float(d - 1) * 4.5)) + (8 if is_final else 0)
+	var total_count: int = maxi(16, int(round(float(base_count) * float(night_event.get("count_mult", 1.0)))))
 
-	var spawn_interval := maxf(0.20, 1.12 - float(d - 1) * 0.062)
+	var spawn_interval := maxf(0.14, (0.82 - float(d - 1) * 0.046) * float(night_event.get("interval_mult", 1.0)))
 
+	# Steep HP curve matching player tree/weapon/squad/turret DPS progression:
+	# Day 1 = 1.0x, Day 5 = 1.60x, Day 10 = 2.90x, Day 15 = 5.00x, Endless +0.65x/night
 	var hp_scale: float
 	if d <= 5:
-		hp_scale = 1.0 + float(d - 1) * 0.05
+		hp_scale = 1.0 + float(d - 1) * 0.15
+	elif d <= 10:
+		hp_scale = 1.60 + float(d - 5) * 0.26
 	elif d <= CAMPAIGN_DAYS:
-		hp_scale = 1.2 + float(d - 5) * 0.08
+		hp_scale = 2.90 + float(d - 10) * 0.42
 	else:
-		hp_scale = 2.0 + float(d - CAMPAIGN_DAYS) * 0.18
+		hp_scale = 5.00 + float(d - CAMPAIGN_DAYS) * 0.65
+	hp_scale *= float(night_event.get("hp_mult", 1.0))
 
-	# Night 1 is a walker wall with a couple of runners mixed in across the lanes.
 	var weights: Dictionary
-	if d == 1:
-		weights = {"walker": 0.87, "runner": 0.13}
+	if night_event.has("force_weights"):
+		weights = (night_event["force_weights"] as Dictionary).duplicate(true)
+	elif d == 1:
+		weights = {"walker": 0.80, "runner": 0.20}
 	elif d == 2:
-		weights = {"walker": 0.74, "runner": 0.26}
+		weights = {"walker": 0.64, "runner": 0.30, "spitter": 0.06}
 	elif d <= 4:
-		weights = {"walker": 0.55, "runner": 0.28, "spitter": 0.17}
+		weights = {"walker": 0.48, "runner": 0.32, "spitter": 0.20}
 	elif d <= 6:
-		weights = {"walker": 0.42, "runner": 0.26, "spitter": 0.18, "brute": 0.14}
+		weights = {"walker": 0.36, "runner": 0.28, "spitter": 0.18, "brute": 0.18}
 	elif d <= 9:
-		weights = {"walker": 0.34, "runner": 0.24, "spitter": 0.17, "brute": 0.14, "bloater": 0.11}
+		weights = {"walker": 0.28, "runner": 0.25, "spitter": 0.18, "brute": 0.17, "bloater": 0.12}
 	elif d <= 14:
-		weights = {"walker": 0.24, "runner": 0.26, "spitter": 0.18, "brute": 0.18, "bloater": 0.14}
+		weights = {"walker": 0.20, "runner": 0.26, "spitter": 0.18, "brute": 0.20, "bloater": 0.16}
 	else:
-		weights = {"walker": 0.18, "runner": 0.27, "spitter": 0.18, "brute": 0.21, "bloater": 0.16}
+		weights = {"walker": 0.14, "runner": 0.26, "spitter": 0.18, "brute": 0.24, "bloater": 0.18}
 
+	var elite_chance: float = 0.0 if d <= 1 else clampf(0.05 + float(d - 2) * 0.016 + float(night_event.get("elite_bonus", 0.0)), 0.0, 0.45)
 	var wave_sizes := get_wave_sizes(total_count - (1 if boss_day else 0))
 
 	var boss_type_name := ""
@@ -1250,6 +1340,8 @@ static func get_wave_config(day: int) -> Dictionary:
 		"is_boss_day": boss_day,
 		"boss_type": boss_type_name,
 		"boss_wave": WAVES_PER_NIGHT if boss_day else 0,
+		"elite_chance": elite_chance,
+		"night_event": night_event,
 	}
 
 
@@ -1270,7 +1362,7 @@ const LOOT_ZONES: Dictionary = {
 		"bounds": Rect2(240.0, 220.0, 1480.0, 680.0),
 		"extract_pos": Vector2(430.0, 680.0),
 		"spawn_pos": Vector2(470.0, 650.0),
-		"scrap_range": Vector2i(22, 38),
+		"scrap_range": Vector2i(18, 32),
 		"ammo_chance": 0.45,
 		"repair_chance": 0.32,
 		"trap_chance": 0.18,
@@ -1303,7 +1395,7 @@ const LOOT_ZONES: Dictionary = {
 		"bounds": Rect2(360.0, 210.0, 1340.0, 640.0),
 		"extract_pos": Vector2(520.0, 690.0),
 		"spawn_pos": Vector2(560.0, 660.0),
-		"scrap_range": Vector2i(36, 58),
+		"scrap_range": Vector2i(30, 48),
 		"ammo_chance": 0.58,
 		"repair_chance": 0.34,
 		"trap_chance": 0.32,
@@ -1339,7 +1431,7 @@ const LOOT_ZONES: Dictionary = {
 		"bounds": Rect2(260.0, 210.0, 1440.0, 670.0),
 		"extract_pos": Vector2(450.0, 350.0),
 		"spawn_pos": Vector2(490.0, 380.0),
-		"scrap_range": Vector2i(54, 88),
+		"scrap_range": Vector2i(46, 72),
 		"ammo_chance": 0.68,
 		"repair_chance": 0.36,
 		"trap_chance": 0.45,
